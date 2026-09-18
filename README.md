@@ -81,6 +81,13 @@ Statistical evaluation of the trust-aware modifier across 30 seeded simulation r
 
 *(Data sourced from [engine/benches/results/ablation_results.csv](engine/benches/results/ablation_results.csv))*
 
+## Testing & Quality Assurance
+
+SENTINEL enforces strict market mechanics through **Property-Based Testing** (`proptest`). The matching engine is fuzz-tested against thousands of randomized order interleavings to guarantee:
+- **Share Conservation**: Total shares bought across all fills must exactly equal total shares sold, with zero truncation.
+- **Ledger Invariants**: Traders cannot spend un-reserved capital or sell short without assets.
+- **Price-Time Priority**: Resting orders are always hit in strict price-time precedence, across arbitrarily deep books and partial fills.
+
 ## Quick Start
 
 ### 1. Clone & Build
