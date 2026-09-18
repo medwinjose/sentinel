@@ -7,18 +7,18 @@ use sentinel_core::order::{Order, Side};
 fn populate_book(seed: u64, num_orders: usize) -> OrderBook {
     let mut book = OrderBook::new();
     let mut rng = StdRng::seed_from_u64(seed);
-    
+
     for i in 0..num_orders {
         // Spread is between 99_900 and 100_100
         let is_bid = rng.random_bool(0.5);
         let side = if is_bid { Side::Bid } else { Side::Ask };
-        
+
         let price = if is_bid {
             rng.random_range(90_000..=99_900)
         } else {
             rng.random_range(100_100..=110_000)
         };
-        
+
         book.add_limit_order(Order {
             id: i as u64,
             side,
@@ -60,10 +60,7 @@ fn bench_lob(c: &mut Criterion) {
     // Benchmark 2: Cancel (resting order)
     group.bench_function("cancel", |b| {
         b.iter_batched(
-            || {
-                let book = populate_book(42, num_initial_orders);
-                book
-            },
+            || populate_book(42, num_initial_orders),
             |mut book| {
                 // Cancel an order near the middle of the insertion sequence
                 book.cancel_order(10_000).unwrap();
