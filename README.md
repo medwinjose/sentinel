@@ -68,16 +68,17 @@ The core order book matching engine is highly optimized, exhibiting sub-microsec
 
 ## Key Results
 
-Statistical evaluation of the trust-aware modifier across 30 seeded simulation runs demonstrates a reduction in adverse selection cost, though it was not statistically significant at the 95% confidence level under the current parameterisation.
+Multi-regime ablation study (N=500 seeds per regime, Rayon-parallelised) comparing the unmodified Avellaneda-Stoikov baseline against the trust-aware modifier across three market conditions:
 
-**Ablation Study (N=30)**:
-- **Mean P&L Difference**: +331,441.38 ticks
-- **Mean AS Cost Difference**: -36,750.83 ticks
-- **t-statistic**: -2.16
-- **95% CI**: [-71613.87, -1887.79]
-- **Statistically significant?**: `false`
+| Regime | Mean AS Cost Δ | Welch's t | 95% CI | p < 0.01? |
+| :--- | :--- | :--- | :--- | :--- |
+| **Extreme Toxicity** | +10,844 ticks | 3.50 | [7,070 – 14,618] | ✓ |
+| Low Volatility | -8,211 ticks | -0.55 | [-22,183 – 5,762] | ✗ |
+| Medium Volatility | -421 ticks | -0.03 | [-16,745 – 15,902] | ✗ |
 
-*(Data sourced from [engine/benches/results/ablation_results.csv](engine/benches/results/ablation_results.csv))*
+The trust-aware modifier significantly reduces adverse selection cost when toxic flow is high (Extreme Toxicity regime: spoofer λ₀=10, informed λ₀=5). In calmer regimes the modifier's spread-widening costs offset its protective benefit — this is the expected trade-off.
+
+*(Data sourced from [engine/benches/results/sweep_results.csv](engine/benches/results/sweep_results.csv))*
 
 ## Testing & Quality Assurance
 
