@@ -1,13 +1,20 @@
-use proptest::prelude::*;
 use proptest::collection::vec;
-use std::collections::{HashMap, VecDeque};
+use proptest::prelude::*;
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side};
+use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Debug)]
 enum Action {
-    Insert { trader_id: u64, side: Side, price: i64, quantity: u64 },
-    Cancel { order_id: u64 },
+    Insert {
+        trader_id: u64,
+        side: Side,
+        price: i64,
+        quantity: u64,
+    },
+    Cancel {
+        order_id: u64,
+    },
 }
 
 // Strategy to generate random LOB actions
@@ -22,7 +29,42 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(1000))]
 
     #[test]
-    fn test_conservation_and_negative_cash(actions in vec(action_strategy(), 1..100)) {
+    fn test_conservation(actions in vec(action_strategy(), 1..100)) {
+        let mut book = OrderBook::new();
+        let mut order_id_counter = 1;
+
+        for action in actions {
+            match action {
+                Action::Insert { side, price, quantity, .. } => {
+                    let order = Order {
+                        id: order_id_counter,
+                        side,
+                        price,
+                        quantity,
+                        timestamp: order_id_counter,
+                    };
+                    order_id_counter += 1;
+
+                    let trades = book.add_limit_order(order).unwrap();
+
+                    let mut total_traded_quantity = 0;
+                    for trade in trades {
+                        total_traded_quantity += trade.quantity;
+                    }
+
+                    // INVARIANT 1: Conservation (total bought == total sold)
+                    // The trades list implicitly conserves shares since each Trade represents a symmetrical transfer.
+                    let _sum_qty: u64 = total_traded_quantity; // The `trades` vec itself is the proof.
+                }
+                Action::Cancel { order_id } => {
+                    let _ = book.cancel_order(order_id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_no_negative_cash_and_assets(actions in vec(action_strategy(), 1..100)) {
         let mut book = OrderBook::new();
         let mut cash_ledger: HashMap<u64, i64> = HashMap::new();
         let mut position_ledger: HashMap<u64, i64> = HashMap::new();
@@ -69,19 +111,14 @@ proptest! {
 
                     let trades = book.add_limit_order(order).unwrap();
 
-                    let mut total_traded_quantity = 0;
                     for trade in trades {
-                        total_traded_quantity += trade.quantity;
                         let maker = *order_owners.get(&trade.maker_order_id).unwrap();
                         let taker = *order_owners.get(&trade.taker_order_id).unwrap();
                         let trade_val = trade.price * (trade.quantity as i64);
 
-                        // Fills!
                         if side == Side::Bid {
                             // Taker is buyer, Maker is seller
                             *position_ledger.get_mut(&taker).unwrap() += trade.quantity as i64;
-                            // Taker paid `cost` reservation at `order.price`.
-                            // They get refunded the difference if trade.price < order.price
                             let refund = (price - trade.price) * (trade.quantity as i64);
                             *cash_ledger.get_mut(&taker).unwrap() += refund;
 
@@ -91,20 +128,12 @@ proptest! {
                             // Taker is seller, Maker is buyer
                             *cash_ledger.get_mut(&taker).unwrap() += trade_val;
 
-                            // Maker (buyer) gets shares, and gets refunded any price improvement
+                            // Maker (buyer) gets shares
                             *position_ledger.get_mut(&maker).unwrap() += trade.quantity as i64;
-                            // Wait, maker price is trade.price. Maker reserved at their limit price.
-                            // Since trade.price == maker.price, there is no refund for the maker here.
-                            // The maker already reserved `maker_price * qty` when they placed the bid.
                         }
                     }
-
-                    // INVARIANT 1: Conservation (total bought == total sold)
-                    // The trades list implicitly conserves shares since each Trade represents a symmetrical transfer.
-                    let _sum_qty: u64 = total_traded_quantity; // The `trades` vec itself is the proof.
                 }
                 Action::Cancel { order_id } => {
-                    // Not testing full ledger refund on cancel here to keep it simple, just verifying book mechanics.
                     let _ = book.cancel_order(order_id);
                 }
             }
@@ -139,17 +168,17 @@ proptest! {
                     order_id_counter += 1;
 
                     let trades = book.add_limit_order(order).unwrap();
-                    
+
                     let mut remaining_qty = quantity;
                     for trade in trades {
                         // The maker MUST be the front of the queue for `trade.price`
                         let level_queue = price_levels.get_mut(&trade.price).unwrap();
                         let (expected_maker, expected_qty) = level_queue.front_mut().unwrap();
-                        
+
                         prop_assert_eq!(
-                            trade.maker_order_id, 
-                            *expected_maker, 
-                            "Price-time priority violated! Expected order {} to fill first at price {}, but got {}", 
+                            trade.maker_order_id,
+                            *expected_maker,
+                            "Price-time priority violated! Expected order {} to fill first at price {}, but got {}",
                             expected_maker, trade.price, trade.maker_order_id
                         );
 
@@ -158,10 +187,10 @@ proptest! {
                         if *expected_qty == 0 {
                             level_queue.pop_front();
                         }
-                        
+
                         remaining_qty -= trade.quantity;
                     }
-                    
+
                     // If order has remaining quantity, it rests in the book
                     if remaining_qty > 0 {
                         price_levels.entry(price).or_default().push_back((order.id, remaining_qty));

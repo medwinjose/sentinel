@@ -7,17 +7,15 @@
 [![Rust](https://img.shields.io/badge/Rust-1.80+-orange.svg)](https://www.rust-lang.org/)
 [![Python](https://img.shields.io/badge/Python-3.14+-blue.svg)](https://www.python.org/)
 
-## The Problem
+## Overview
+
+SENTINEL is a personal research environment I built to study adversarial market microstructures and develop robust liquidity provision strategies. 
 
 In modern electronic limit order books (LOBs), automated market makers (MMs) provide critical liquidity. However, this liquidity provision is constantly under attack by adversarial actors — informed traders picking off stale quotes and spoofers injecting toxic, deceptive order flow to manipulate the spread. 
 
-Just as distributed systems must withstand Byzantine fault injections to maintain consensus, an autonomous market maker must withstand toxic order flow injections to maintain solvency. When an MM cannot discern between genuine noise and adversarial attacks, it suffers severe adverse selection, leading to catastrophic inventory accumulation or spread blowout.
+I built SENTINEL to model these dynamics. It combines a custom high-performance Limit Order Book (LOB) written in Rust with a Python data pipeline that calibrates self-exciting Hawkes processes from Binance data.
 
-## The Solution
-
-**SENTINEL** is a comprehensive research environment for studying these adversarial market microstructures and developing robust, trust-aware liquidity provision strategies. 
-
-It provides:
+### Features
 - **High-Performance LOB Core**: A strict, zero-allocation (steady state), deterministic matching engine written in Rust, achieving sub-microsecond latency.
 - **Hawkes-Calibrated Noise Flow**: A Python data pipeline that calibrates multidimensional Hawkes processes from empirical Binance L2 data, projecting realistic self-exciting arrival rates into the simulator.
 - **Three-Agent Ecology**: Rust agents simulating distinct market participants:
@@ -57,7 +55,7 @@ graph TD
     end
 ```
 
-## Performance (LOB Core Latency)
+## Performance Benchmarks
 
 The core order book matching engine is highly optimized, exhibiting sub-microsecond latency for standard operations on a pre-populated book (N=20,000 orders).
 
@@ -113,9 +111,3 @@ cd ../monitoring
 docker-compose up -d
 ```
 Access Grafana at [http://localhost:3000](http://localhost:3000) (default login: `admin`/`admin`).
-
-## Documentation & Papers
-
-- [PROGRESS.md](docs/PROGRESS.md): Detailed session continuity log and implementation history.
-- [STATE.md](docs/STATE.md): Current technical state and architectural decisions.
-- *Research paper draft pending.*

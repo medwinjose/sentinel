@@ -1,29 +1,24 @@
 # Contributing to SENTINEL
 
-Thank you for your interest in contributing to SENTINEL! This project is a strict, deterministic market microstructure simulator and high-performance limit order book (LOB) engine.
+Thanks for checking out SENTINEL. Since this is currently a solo research project and portfolio piece, I am not actively looking for large feature additions. However, if you spot a bug or want to tweak the LOB engine, feel free to open an issue or pull request.
 
-## Hard Constraints for Contributions
+## Engineering Principles
 
-We maintain several non-negotiable constraints to preserve the engine's integrity and deterministic guarantees:
+I maintain a few personal engineering principles for this project to preserve the engine's integrity and deterministic guarantees. If you open a PR, please keep these in mind:
 
-1. **Zero `unwrap()` / `expect()` in Production Code**
-   - The LOB and agent logic must gracefully handle all error states. Return `Result` or use safe fallbacks. `unwrap()` is strictly forbidden outside of `#[cfg(test)]` modules.
+1. **Zero `unwrap()` in Production**
+   - The LOB and agent logic must gracefully handle all error states. Return `Result` or use safe fallbacks. `unwrap()` is fine in `#[cfg(test)]` modules.
    
 2. **Deterministic Execution**
    - The simulation must be 100% reproducible given the same random seed.
-   - Do not rely on OS entropy (`thread_rng`), global system time, or multithreading race conditions for agent logic. Use explicitly passed, seeded random number generators (e.g., `StdRng::seed_from_u64`).
+   - Do not rely on OS entropy (`thread_rng`), global system time, or multithreading race conditions for agent logic.
 
-3. **Zero Clippy Warnings**
-   - Your code must pass `cargo clippy --workspace --all-targets -- -D warnings` and the metrics equivalent cleanly.
+3. **Pass Lints & Formatter**
+   - Ensure `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` pass cleanly.
 
-4. **Formatting**
-   - Your code must be formatted with `cargo fmt`.
+## Running the Test Suite
 
-## Workflow
-
-1. Fork the repository and create a feature branch.
-2. Ensure your changes adhere to the constraints above.
-3. Run the full validation suite locally:
+To run the validation suite locally:
    ```bash
    cd engine
    cargo fmt --check

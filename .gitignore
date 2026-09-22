@@ -25,6 +25,11 @@ data/*
 .env.*
 .vscode/
 .idea/
+
+# Internal documentation
+docs/PROGRESS.md
+docs/STATE.md
+
 *.swp
 .DS_Store
 Thumbs.db

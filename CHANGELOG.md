@@ -8,16 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Core Engine**: High-performance Rust limit order book (LOB) core with sub-microsecond latency and zero production `unwrap()`s.
-- **Python Pipeline**: Binance L2 data pipeline with `aggTrades` pagination and Parquet event standardisation.
-- **Hawkes Calibration**: Maximum Likelihood Estimation (MLE) engine using L-BFGS-B and boundary/degeneracy detection for empirical crypto order flow.
-- **Agent Ecology**: `NoiseTrader`, `InformedTrader`, and `Spoofer` agents projecting dynamic stochastic order flow.
-- **Trust Scorer**: Real-time evaluation of agent behaviour (toxicity, cancel ratios) computing a $[0, 1]$ trust score.
-- **Market Maker**: Trust-aware Avellaneda-Stoikov market maker that dynamically scales risk aversion based on market toxicity.
-- **Monitoring**: Real-time metrics export (`metrics` feature flag) with `tiny_http`/`prometheus` and a fully provisioned Grafana dashboard via Docker Compose.
-- **Statistical Analysis**: Multi-seed automated ablation tests comparing the baseline AS model against the trust-aware modifier.
-- **CI/CD**: GitHub Actions workflow running cargo checks, clippy, and the test suite across feature flags.
+- **Core Engine**: Implemented high-performance Limit Order Book (LOB) matching engine in Rust.
+- **Python Pipeline**: Built a data pipeline to fetch and process Binance L2 aggTrades.
+- **Hawkes Calibration**: Added Maximum Likelihood Estimation (MLE) to fit Hawkes processes to empirical crypto order flow.
+- **Agent Ecology**: Added `NoiseTrader`, `InformedTrader`, and `Spoofer` agents for LOB simulation.
+- **Trust Scorer**: Added real-time toxicity and cancel-ratio evaluation metrics.
+- **Market Maker**: Built a trust-aware Avellaneda-Stoikov market maker.
+- **Monitoring**: Wired up Prometheus metrics export and a local Grafana dashboard.
+- **Statistical Analysis**: Setup Rayon-based multi-seed ablation tests.
 
 ### Fixed
-- Replaced arbitrary magic clamp numbers in the A-S variance estimator with physically meaningful circuit breakers derived from the tick scale (`MAX_TICK_RETURN`, `MAX_VARIANCE`).
-- Resolved a positive feedback loop caused by thin-book conditions inflating the EWMA variance estimate.
+- Fixed AS variance estimator blowing up in thin-book conditions by adding tick-derived clamps.
