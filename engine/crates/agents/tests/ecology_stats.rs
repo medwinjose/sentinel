@@ -558,3 +558,175 @@ fn test_variance_stability_regression() {
         );
     }
 }
+
+/// Result of a two-sample Welch's t-test comparing paired AS cost distributions.
+struct WelchResult {
+    mean_base: f64,
+    mean_mod: f64,
+    mean_diff: f64,
+    t_stat: f64,
+    /// Lower bound of 95% CI on the paired difference.
+    ci_low: f64,
+    /// Upper bound of 95% CI on the paired difference.
+    ci_high: f64,
+    /// True if |t| > 2.576 (approximate p < 0.01 for large N).
+    significant_at_001: bool,
+}
+
+/// Compute Welch's t-test between two independent samples of AS costs.
+///
+/// Returns t-statistic, 95% CI on the mean difference, and a significance flag.
+/// The t-test uses Welch's approximation (unequal variances) with df large enough
+/// that the normal approximation z=2.576 for p<0.01 is accurate.
+fn welch_t_test(base_costs: &[f64], mod_costs: &[f64]) -> WelchResult {
+    let n = base_costs.len() as f64;
+    let mean_base = base_costs.iter().sum::<f64>() / n;
+    let mean_mod = mod_costs.iter().sum::<f64>() / n;
+
+    let var_base = base_costs
+        .iter()
+        .map(|&x| (x - mean_base).powi(2))
+        .sum::<f64>()
+        / (n - 1.0);
+    let var_mod = mod_costs
+        .iter()
+        .map(|&x| (x - mean_mod).powi(2))
+        .sum::<f64>()
+        / (n - 1.0);
+
+    let se = (var_base / n + var_mod / n).sqrt();
+    let t_stat = if se > 0.0 {
+        (mean_base - mean_mod) / se
+    } else {
+        0.0
+    };
+
+    // 95% CI on the paired difference
+    let diffs: Vec<f64> = base_costs
+        .iter()
+        .zip(mod_costs.iter())
+        .map(|(&b, &m)| b - m)
+        .collect();
+    let mean_diff = diffs.iter().sum::<f64>() / n;
+    let var_diff = diffs
+        .iter()
+        .map(|&d| (d - mean_diff).powi(2))
+        .sum::<f64>()
+        / (n - 1.0);
+    let se_diff = (var_diff / n).sqrt();
+
+    /// z-critical for 95% two-sided CI.
+    const Z_95: f64 = 1.96;
+    /// |t| threshold for approximate p < 0.01 (two-sided) at large df.
+    const T_CRIT_001: f64 = 2.576;
+
+    WelchResult {
+        mean_base,
+        mean_mod,
+        mean_diff,
+        t_stat,
+        ci_low: mean_diff - Z_95 * se_diff,
+        ci_high: mean_diff + Z_95 * se_diff,
+        significant_at_001: t_stat.abs() > T_CRIT_001,
+    }
+}
+
+/// Phase-boundary sweep: vary spoofer activity (λ₀) and noise flow (λ₀) across a 2D grid.
+///
+/// For each grid cell, run N seeds of the paired ablation (baseline vs trust-modified A-S)
+/// and record the Welch's t-statistic and significance. This maps the region of
+/// (spoofer-activity, noise-flow) space where the trust modifier helps vs hurts.
+///
+/// Grid dimensions:
+///   - spoofer_lambda_0: 6 levels from 0.0 to 10.0 in steps of 2.0
+///     Rationale: covers "no spoofer" (0.0) through the default (1.0) to "extreme" (10.0).
+///   - noise_lambda_0: 5 levels from 0.2 to 1.8 in steps of 0.4
+///     Rationale: covers thin-book (0.2) to dense (1.8) noise environments.
+///   Total: 30 grid cells.
+#[test]
+#[ignore] // Long-running: ~10-20 min depending on machine. Run with `cargo test -- --ignored`.
+fn test_phase_boundary_sweep() {
+    /// Number of seeds per grid cell. 1000 gives tight CIs and reliable significance.
+    const NUM_SEEDS: usize = 1000;
+    const STEPS: usize = 5000;
+
+    // 6 spoofer-activity levels: 0, 2, 4, 6, 8, 10
+    // Step size = 2.0. Six levels spans the range from "no spoofing" to the existing
+    // Extreme_Tox regime's λ₀=10.
+    let spoofer_lambdas: Vec<f64> = (0..6).map(|i| i as f64 * 2.0).collect();
+
+    // 5 noise-flow levels: 0.2, 0.6, 1.0, 1.4, 1.8
+    // Step size = 0.4. Five levels covers thin-book (0.2) through dense noise (1.8).
+    let noise_lambdas: Vec<f64> = (0..5).map(|i| 0.2 + i as f64 * 0.4).collect();
+
+    let results_dir = Path::new("../../benches/results");
+    if !results_dir.exists() {
+        std::fs::create_dir_all(results_dir).expect("Failed to create results directory");
+    }
+
+    let mut file =
+        File::create(results_dir.join("phase_boundary_results.csv"))
+            .expect("Failed to create phase_boundary_results.csv");
+    writeln!(
+        file,
+        "spoofer_lambda0,noise_lambda0,num_seeds,mean_base_as,mean_mod_as,mean_as_diff,welch_t,ci_low,ci_high,significant_p001"
+    )
+    .expect("Failed to write CSV header");
+
+    for &spoofer_l0 in &spoofer_lambdas {
+        for &noise_l0 in &noise_lambdas {
+            let cfg = SimulationConfig {
+                regime_name: "sweep",
+                noise_lambda_0: noise_l0,
+                noise_alpha: 0.5,
+                noise_beta: 1.5,
+                noise_qty: 50,
+                inf_lambda_0: 1.0,
+                inf_alpha: 0.5,
+                inf_beta: 1.5,
+                spoofer_lambda_0: spoofer_l0,
+                spoofer_alpha: 0.5,
+                spoofer_beta: 1.5,
+                mm_gamma: 1.0,
+            };
+
+            let seeds: Vec<u64> = (100..100 + NUM_SEEDS as u64).collect();
+
+            let batch: Vec<_> = seeds
+                .par_iter()
+                .map(|&seed| {
+                    let res_base = run_ecology(seed, 0.0, STEPS, &cfg);
+                    let res_mod = run_ecology(seed, 10.0, STEPS, &cfg);
+                    (res_base.adverse_selection_cost, res_mod.adverse_selection_cost)
+                })
+                .collect();
+
+            let base_costs: Vec<f64> = batch.iter().map(|(b, _)| *b).collect();
+            let mod_costs: Vec<f64> = batch.iter().map(|(_, m)| *m).collect();
+
+            let w = welch_t_test(&base_costs, &mod_costs);
+
+            println!(
+                "spoofer_l0={:.1} noise_l0={:.1}: t={:.3} sig={}",
+                spoofer_l0, noise_l0, w.t_stat, w.significant_at_001
+            );
+
+            writeln!(
+                file,
+                "{:.1},{:.1},{},{:.2},{:.2},{:.2},{:.4},{:.2},{:.2},{}",
+                spoofer_l0,
+                noise_l0,
+                NUM_SEEDS,
+                w.mean_base,
+                w.mean_mod,
+                w.mean_diff,
+                w.t_stat,
+                w.ci_low,
+                w.ci_high,
+                w.significant_at_001
+            )
+            .expect("Failed to write CSV row");
+        }
+    }
+}
+

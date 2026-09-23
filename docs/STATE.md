@@ -1,6 +1,6 @@
 # SENTINEL Current State
 
-**Last Updated:** Session 13 (2026-09-18)
+**Last Updated:** Session 18 (2026-09-23)
 
 ### Completed Components
 - [x] High-performance Rust Limit Order Book (LOB) core
@@ -14,9 +14,11 @@
 - [x] Grafana + Prometheus Monitoring Scaffold
 - [x] Live Simulation Metrics Export
 - [x] CRCI-Parity Repo Polish (CI, README, CHANGELOG, LICENSE, CONTRIBUTING, SECURITY)
+- [x] Phase-Boundary Ablation Sweep (N=1000, 2D Grid)
 
 ### Active Work
-- None. (Sessions 1-13 fully implemented, polished, and verified).
+- [ ] Part 3: Adaptive RL Spoofer
+- [ ] Part 4: Lock-Free Ring Buffer + Multi-Crate Split
 
 ### Known Issues
 - None.

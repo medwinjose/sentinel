@@ -80,6 +80,14 @@ The trust-aware modifier significantly reduces adverse selection cost when toxic
 
 *(Data sourced from [engine/benches/results/sweep_results.csv](engine/benches/results/sweep_results.csv))*
 
+### Phase-Boundary Analysis (N=1000 per cell)
+
+To map the exact profitability boundary, a 2D parameter sweep was conducted over Spoofer Activity (λ₀ = 0 to 10) and Noise Flow (λ₀ = 0.2 to 1.8). At N=1000 seeds per cell (30,000 paired simulations total):
+- The trust-aware modifier achieves statistically significant outperformance (p < 0.01) against the baseline strictly in the **high-toxicity, low-to-medium noise** phase space (Spoofer λ₀ ≥ 8, Noise λ₀ ≤ 1.0).
+- As noise flow increases, the signal-to-noise ratio degrades, causing the Trust Scorer to generate false positives. This shifts the phase boundary, requiring proportionally extreme toxicity to justify the modifier's spread-widening cost.
+
+*(See full grid in [engine/benches/results/phase_boundary_results.csv](engine/benches/results/phase_boundary_results.csv) and heatmap in [engine/benches/results/phase_boundary.png](engine/benches/results/phase_boundary.png))*
+
 ## Testing & Quality Assurance
 
 SENTINEL enforces strict market mechanics through **Property-Based Testing** (`proptest`). The matching engine is fuzz-tested against thousands of randomized order interleavings to guarantee:
