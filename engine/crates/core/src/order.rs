@@ -16,6 +16,12 @@ pub struct Order {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboundMessage {
+    Place(Order),
+    Cancel(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trade {
     pub maker_order_id: u64,
     pub taker_order_id: u64,

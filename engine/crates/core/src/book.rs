@@ -1,7 +1,8 @@
-use crate::order::{BookError, Order, Side, Trade};
+use crate::order::{BookError, InboundMessage, Order, Side, Trade};
+use crossbeam_queue::ArrayQueue;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
-#[derive(Debug, Default)]
 pub struct OrderBook {
     /// Bids ordered by price ascending (best bid is max price, accessed via iter().rev())
     bids: BTreeMap<i64, VecDeque<Order>>,
@@ -9,6 +10,15 @@ pub struct OrderBook {
     asks: BTreeMap<i64, VecDeque<Order>>,
     /// Fast lookup to support cancellation
     orders: HashMap<u64, Order>,
+
+    /// Inbound Lock-Free Queue (LMAX Disruptor Pattern)
+    inbound_queue: Arc<ArrayQueue<InboundMessage>>,
+}
+
+impl Default for OrderBook {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl OrderBook {
@@ -17,6 +27,7 @@ impl OrderBook {
             bids: BTreeMap::new(),
             asks: BTreeMap::new(),
             orders: HashMap::new(),
+            inbound_queue: Arc::new(ArrayQueue::new(65536)), // Capacity of 65k
         }
     }
 
@@ -33,6 +44,24 @@ impl OrderBook {
             (Some(b), Some(a)) => Some(a - b),
             _ => None,
         }
+    }
+
+    /// Enqueue a message to the lock-free ring buffer (producer)
+    pub fn enqueue_message(&self, msg: InboundMessage) -> Result<(), InboundMessage> {
+        self.inbound_queue.push(msg)
+    }
+
+    /// Drain the inbound ring buffer and apply all messages (consumer)
+    pub fn process_inbound(&mut self) -> Vec<Result<Vec<Trade>, BookError>> {
+        let mut results = Vec::new();
+        while let Some(msg) = self.inbound_queue.pop() {
+            let res = match msg {
+                InboundMessage::Place(order) => self.add_limit_order(order),
+                InboundMessage::Cancel(id) => self.cancel_order(id).map(|_| vec![]),
+            };
+            results.push(res);
+        }
+        results
     }
 
     pub fn add_limit_order(&mut self, mut order: Order) -> Result<Vec<Trade>, BookError> {
