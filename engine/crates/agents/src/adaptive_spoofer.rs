@@ -208,10 +208,14 @@ impl AdaptiveSpoofer {
                 self.next_order_id += 1;
                 Some(AgentAction::PlaceOrder(order))
             }
-            RLAction::CancelOldest => self.open_orders.pop_front().map(|id| AgentAction::CancelOrder {
-                timestamp: current_time as u64,
-                order_id: id,
-            }),
+            RLAction::CancelOldest => {
+                self.open_orders
+                    .pop_front()
+                    .map(|id| AgentAction::CancelOrder {
+                        timestamp: current_time as u64,
+                        order_id: id,
+                    })
+            }
             RLAction::Hold => None,
         }
     }

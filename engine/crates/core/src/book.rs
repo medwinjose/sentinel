@@ -1,7 +1,6 @@
 use crate::order::{BookError, InboundMessage, Order, Side, Trade};
-use crossbeam_queue::ArrayQueue;
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::Arc;
 
 pub struct OrderBook {
     /// Bids ordered by price ascending (best bid is max price, accessed via iter().rev())
@@ -12,7 +11,8 @@ pub struct OrderBook {
     orders: HashMap<u64, Order>,
 
     /// Inbound Lock-Free Queue (LMAX Disruptor Pattern)
-    inbound_queue: Arc<ArrayQueue<InboundMessage>>,
+    inbound_producer: Producer<InboundMessage>,
+    inbound_consumer: Consumer<InboundMessage>,
 }
 
 impl Default for OrderBook {
@@ -23,11 +23,13 @@ impl Default for OrderBook {
 
 impl OrderBook {
     pub fn new() -> Self {
+        let (producer, consumer) = RingBuffer::new(65536);
         Self {
             bids: BTreeMap::new(),
             asks: BTreeMap::new(),
             orders: HashMap::new(),
-            inbound_queue: Arc::new(ArrayQueue::new(65536)), // Capacity of 65k
+            inbound_producer: producer,
+            inbound_consumer: consumer,
         }
     }
 
@@ -47,14 +49,16 @@ impl OrderBook {
     }
 
     /// Enqueue a message to the lock-free ring buffer (producer)
-    pub fn enqueue_message(&self, msg: InboundMessage) -> Result<(), InboundMessage> {
-        self.inbound_queue.push(msg)
+    pub fn enqueue_message(&mut self, msg: InboundMessage) -> Result<(), InboundMessage> {
+        self.inbound_producer.push(msg).map_err(|e| match e {
+            rtrb::PushError::Full(m) => m,
+        })
     }
 
     /// Drain the inbound ring buffer and apply all messages (consumer)
     pub fn process_inbound(&mut self) -> Vec<Result<Vec<Trade>, BookError>> {
         let mut results = Vec::new();
-        while let Some(msg) = self.inbound_queue.pop() {
+        while let Ok(msg) = self.inbound_consumer.pop() {
             let res = match msg {
                 InboundMessage::Place(order) => self.add_limit_order(order),
                 InboundMessage::Cancel(id) => self.cancel_order(id).map(|_| vec![]),

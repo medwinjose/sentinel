@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 crossbeam-queue = "0.3.14"
+rtrb = "0.4.0"
 
 [dev-dependencies]
 rand = "0.10.2"
@@ -15,4 +16,8 @@ proptest = "1.5.0"
 
 [[bench]]
 name = "lob_benchmark"
+harness = false
+
+[[bench]]
+name = "ring_buffer_bench"
 harness = false

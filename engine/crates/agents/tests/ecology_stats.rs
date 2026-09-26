@@ -560,6 +560,7 @@ fn test_variance_stability_regression() {
 }
 
 /// Result of a two-sample Welch's t-test comparing paired AS cost distributions.
+#[allow(dead_code)]
 struct WelchResult {
     mean_base: f64,
     mean_mod: f64,
@@ -608,11 +609,7 @@ fn welch_t_test(base_costs: &[f64], mod_costs: &[f64]) -> WelchResult {
         .map(|(&b, &m)| b - m)
         .collect();
     let mean_diff = diffs.iter().sum::<f64>() / n;
-    let var_diff = diffs
-        .iter()
-        .map(|&d| (d - mean_diff).powi(2))
-        .sum::<f64>()
-        / (n - 1.0);
+    let var_diff = diffs.iter().map(|&d| (d - mean_diff).powi(2)).sum::<f64>() / (n - 1.0);
     let se_diff = (var_diff / n).sqrt();
 
     /// z-critical for 95% two-sided CI.
@@ -642,7 +639,7 @@ fn welch_t_test(base_costs: &[f64], mod_costs: &[f64]) -> WelchResult {
 ///     Rationale: covers "no spoofer" (0.0) through the default (1.0) to "extreme" (10.0).
 ///   - noise_lambda_0: 5 levels from 0.2 to 1.8 in steps of 0.4
 ///     Rationale: covers thin-book (0.2) to dense (1.8) noise environments.
-///   Total: 30 grid cells.
+///     Total: 30 grid cells.
 #[test]
 #[ignore] // Long-running: ~10-20 min depending on machine. Run with `cargo test -- --ignored`.
 fn test_phase_boundary_sweep() {
@@ -664,14 +661,10 @@ fn test_phase_boundary_sweep() {
         std::fs::create_dir_all(results_dir).expect("Failed to create results directory");
     }
 
-    let mut file =
-        File::create(results_dir.join("phase_boundary_results.csv"))
-            .expect("Failed to create phase_boundary_results.csv");
-    writeln!(
-        file,
-        "spoofer_lambda0,noise_lambda0,num_seeds,mean_base_as,mean_mod_as,mean_as_diff,welch_t,ci_low,ci_high,significant_p001"
-    )
-    .expect("Failed to write CSV header");
+    let mut file = File::create(results_dir.join("phase_boundary_results.csv"))
+        .expect("Failed to create phase_boundary_results.csv");
+    writeln!(file, "spoofer_lambda0,noise_lambda0,seed,base_as,mod_as")
+        .expect("Failed to write CSV header");
 
     for &spoofer_l0 in &spoofer_lambdas {
         for &noise_l0 in &noise_lambdas {
@@ -697,7 +690,10 @@ fn test_phase_boundary_sweep() {
                 .map(|&seed| {
                     let res_base = run_ecology(seed, 0.0, STEPS, &cfg);
                     let res_mod = run_ecology(seed, 10.0, STEPS, &cfg);
-                    (res_base.adverse_selection_cost, res_mod.adverse_selection_cost)
+                    (
+                        res_base.adverse_selection_cost,
+                        res_mod.adverse_selection_cost,
+                    )
                 })
                 .collect();
 
@@ -711,22 +707,14 @@ fn test_phase_boundary_sweep() {
                 spoofer_l0, noise_l0, w.t_stat, w.significant_at_001
             );
 
-            writeln!(
-                file,
-                "{:.1},{:.1},{},{:.2},{:.2},{:.2},{:.4},{:.2},{:.2},{}",
-                spoofer_l0,
-                noise_l0,
-                NUM_SEEDS,
-                w.mean_base,
-                w.mean_mod,
-                w.mean_diff,
-                w.t_stat,
-                w.ci_low,
-                w.ci_high,
-                w.significant_at_001
-            )
-            .expect("Failed to write CSV row");
+            for (seed, (b, m)) in seeds.iter().zip(batch.iter()) {
+                writeln!(
+                    file,
+                    "{:.1},{:.1},{},{:.2},{:.2}",
+                    spoofer_l0, noise_l0, seed, b, m
+                )
+                .expect("Failed to write CSV row");
+            }
         }
     }
 }
-

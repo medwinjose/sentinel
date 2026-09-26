@@ -128,6 +128,19 @@ fn test_adaptive_spoofer_training() {
             prev_trust = new_trust;
             spoofer_pnl = 0.0; // Reset step PnL
         }
+
+        let mut all_qs = Vec::new();
+        for qs in agent.q_table.values() {
+            all_qs.extend_from_slice(qs);
+        }
+        if all_qs.len() > 1 {
+            let mean = all_qs.iter().sum::<f64>() / all_qs.len() as f64;
+            let var =
+                all_qs.iter().map(|q| (q - mean) * (q - mean)).sum::<f64>() / all_qs.len() as f64;
+            println!("Epoch {}, Q_Var {}", episode, var);
+        } else {
+            println!("Epoch {}, Q_Var 0.0", episode);
+        }
     }
 
     assert!(
