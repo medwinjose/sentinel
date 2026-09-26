@@ -560,16 +560,8 @@ fn test_variance_stability_regression() {
 }
 
 /// Result of a two-sample Welch's t-test comparing paired AS cost distributions.
-#[allow(dead_code)]
 struct WelchResult {
-    mean_base: f64,
-    mean_mod: f64,
-    mean_diff: f64,
     t_stat: f64,
-    /// Lower bound of 95% CI on the paired difference.
-    ci_low: f64,
-    /// Upper bound of 95% CI on the paired difference.
-    ci_high: f64,
     /// True if |t| > 2.576 (approximate p < 0.01 for large N).
     significant_at_001: bool,
 }
@@ -602,28 +594,11 @@ fn welch_t_test(base_costs: &[f64], mod_costs: &[f64]) -> WelchResult {
         0.0
     };
 
-    // 95% CI on the paired difference
-    let diffs: Vec<f64> = base_costs
-        .iter()
-        .zip(mod_costs.iter())
-        .map(|(&b, &m)| b - m)
-        .collect();
-    let mean_diff = diffs.iter().sum::<f64>() / n;
-    let var_diff = diffs.iter().map(|&d| (d - mean_diff).powi(2)).sum::<f64>() / (n - 1.0);
-    let se_diff = (var_diff / n).sqrt();
-
-    /// z-critical for 95% two-sided CI.
-    const Z_95: f64 = 1.96;
     /// |t| threshold for approximate p < 0.01 (two-sided) at large df.
     const T_CRIT_001: f64 = 2.576;
 
     WelchResult {
-        mean_base,
-        mean_mod,
-        mean_diff,
         t_stat,
-        ci_low: mean_diff - Z_95 * se_diff,
-        ci_high: mean_diff + Z_95 * se_diff,
         significant_at_001: t_stat.abs() > T_CRIT_001,
     }
 }
