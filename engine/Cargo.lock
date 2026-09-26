@@ -754,10 +754,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sentinel-sim"
-version = "0.1.0"
-
-[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
