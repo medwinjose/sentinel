@@ -147,4 +147,128 @@ fn test_adaptive_spoofer_training() {
         !agent.q_table.is_empty(),
         "Q-table should be populated after training"
     );
+
+    println!("\n--- Held-Out Evaluation ---");
+    // Evaluate the trained agent (epsilon = 0.0)
+    let adaptive_pnl = evaluate_spoofer(&agent.q_table, 0.0, 500);
+    // Evaluate random policy (epsilon = 1.0)
+    let random_pnl = evaluate_spoofer(&agent.q_table, 1.0, 500);
+    // Evaluate static heuristic (always LayerSpoofAsk)
+    let static_pnl = evaluate_static_spoofer(500);
+
+    println!("Evaluation (N=500 episodes):");
+    println!("Adaptive Spoofer PnL: {:.2}", adaptive_pnl);
+    println!("Random Policy PnL: {:.2}", random_pnl);
+    println!("Static Heuristic PnL: {:.2}", static_pnl);
+}
+
+fn evaluate_spoofer(
+    q_table: &std::collections::HashMap<RLState, [f64; 5]>,
+    epsilon: f64,
+    num_episodes: usize,
+) -> f64 {
+    let mut total_pnl = 0.0;
+    let mut spoofer_rng = StdRng::seed_from_u64(999);
+    for _ in 0..num_episodes {
+        let hawkes = HawkesSimulator::new(5.0, 0.5, 1.5);
+        let mut agent = AdaptiveSpoofer::new(hawkes, SPOOFER_ID, 50, 100, epsilon, 0.1, 0.9);
+        agent.q_table = q_table.clone();
+
+        let mut book = OrderBook::new();
+        book.add_limit_order(sentinel_core::order::Order {
+            id: 1,
+            side: sentinel_core::order::Side::Bid,
+            price: 99_990,
+            quantity: 100,
+            timestamp: 0,
+        })
+        .unwrap();
+        book.add_limit_order(sentinel_core::order::Order {
+            id: 2,
+            side: sentinel_core::order::Side::Ask,
+            price: 100_010,
+            quantity: 100,
+            timestamp: 0,
+        })
+        .unwrap();
+
+        let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 10.0, 0.1, 40_000);
+        let mut trust_scorer = TrustScorer::new(100, 5);
+
+        for step in 0..100 {
+            let current_time = step as u64;
+            if let Some(action) = mm.pop_action(&book) {
+                if let AgentAction::PlaceOrder(order) = action {
+                    let _ = book.add_limit_order(order);
+                } else if let AgentAction::CancelOrder { order_id, .. } = action {
+                    let _ = book.cancel_order(order_id);
+                }
+            }
+
+            let trust_score = trust_scorer.get_trust_score(SPOOFER_ID);
+            if let Some(action) = agent.pop_action(&mut spoofer_rng, &book, trust_score) {
+                if let AgentAction::PlaceOrder(order) = &action {
+                    trust_scorer.record_order(SPOOFER_ID, order.id, false, current_time);
+                    if let Ok(trades) = book.add_limit_order(*order) {
+                        for trade in trades {
+                            total_pnl += trade.quantity as f64;
+                        }
+                    }
+                } else if let AgentAction::CancelOrder { order_id, .. } = &action {
+                    let _ = book.cancel_order(*order_id);
+                }
+            }
+        }
+    }
+    total_pnl / (num_episodes as f64)
+}
+
+fn evaluate_static_spoofer(num_episodes: usize) -> f64 {
+    let mut total_pnl = 0.0;
+    for _ in 0..num_episodes {
+        let mut book = OrderBook::new();
+        book.add_limit_order(sentinel_core::order::Order {
+            id: 1,
+            side: sentinel_core::order::Side::Bid,
+            price: 99_990,
+            quantity: 100,
+            timestamp: 0,
+        })
+        .unwrap();
+        book.add_limit_order(sentinel_core::order::Order {
+            id: 2,
+            side: sentinel_core::order::Side::Ask,
+            price: 100_010,
+            quantity: 100,
+            timestamp: 0,
+        })
+        .unwrap();
+
+        let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 10.0, 0.1, 40_000);
+        for _step in 0..100 {
+            if let Some(action) = mm.pop_action(&book) {
+                if let AgentAction::PlaceOrder(order) = action {
+                    let _ = book.add_limit_order(order);
+                } else if let AgentAction::CancelOrder { order_id, .. } = action {
+                    let _ = book.cancel_order(order_id);
+                }
+            }
+
+            // Static behavior: just place a spoof ask
+            let best_ask = book.best_ask().unwrap_or(100050);
+            let order = sentinel_core::order::Order {
+                id: 9999,
+                side: sentinel_core::order::Side::Ask,
+                price: best_ask + 50,
+                quantity: 100,
+                timestamp: 0,
+            };
+            if let Ok(trades) = book.add_limit_order(order) {
+                for trade in trades {
+                    total_pnl += trade.quantity as f64;
+                }
+            }
+        }
+    }
+    total_pnl / (num_episodes as f64)
 }
