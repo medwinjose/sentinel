@@ -46,10 +46,8 @@ struct SimulationConfig {
     pub mm_gamma: f64,
 }
 
-#[allow(dead_code)]
 struct SimulationResult {
     pnl: f64,
-    inventory: i64,
     adverse_selection_cost: f64,
     inventory_variance: f64,
 }
@@ -224,7 +222,6 @@ fn run_ecology(
 
     SimulationResult {
         pnl: mm.get_pnl(current_mid),
-        inventory: mm.get_inventory(),
         adverse_selection_cost: mm.get_adverse_selection_cost(),
         inventory_variance: inv_variance.max(0.0),
     }

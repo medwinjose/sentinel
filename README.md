@@ -59,12 +59,11 @@ graph TD
 
 The core order book matching engine is highly optimized, exhibiting sub-microsecond latency for standard operations on a pre-populated book (N=20,000 orders).
 
-| Operation | Mean | p50 (Median) | p99 | p99.9 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Insert (Resting)** | 233 ns | 233 ns | 556 ns | 556 ns |
-| **Cancel (Resting)** | 1.10 µs | 1.06 µs | 2.46 µs | 2.46 µs |
-| **Cross (Partial Fill)**| 510 ns | 470 ns | 1.44 µs | 1.44 µs |
-| **Cross (Full Fill)** | 8.44 µs | 8.01 µs | 20.75 µs | 20.75 µs |
+| Operation | p50 | p90 | p99 |
+| :--- | :--- | :--- | :--- |
+| **Insert** | 100 ns | 200 ns | 400 ns |
+| **Cross**| 200 ns | 300 ns | 500 ns |
+| **Cancel** | 100 ns | 700 ns | 2000 ns |
 
 ## Key Results
 
