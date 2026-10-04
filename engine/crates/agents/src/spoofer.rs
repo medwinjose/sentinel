@@ -11,6 +11,17 @@ use std::collections::VecDeque;
 /// the trust/toxicity scorer. It is NOT an endorsement or how-to for market manipulation.
 /// The spoofer places large limit orders away from the touch, not intended to fill,
 /// and cancels them after a random dwell time.
+pub struct SpooferConfig {
+    pub p_bid: f64,
+    pub distance_from_touch: i64,
+    pub min_qty: u64,
+    pub max_qty: u64,
+    pub start_order_id: u64,
+    pub min_dwell_time: f64,
+    pub max_dwell_time: f64,
+    pub p_accidental_fill: f64,
+}
+
 pub struct Spoofer {
     hawkes: HawkesSimulator,
     p_bid: f64,
@@ -29,28 +40,17 @@ pub struct Spoofer {
 }
 
 impl Spoofer {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        hawkes: HawkesSimulator,
-        p_bid: f64,
-        distance_from_touch: i64,
-        min_qty: u64,
-        max_qty: u64,
-        start_order_id: u64,
-        min_dwell_time: f64,
-        max_dwell_time: f64,
-        p_accidental_fill: f64,
-    ) -> Self {
+    pub fn new(hawkes: HawkesSimulator, config: SpooferConfig) -> Self {
         Self {
             hawkes,
-            p_bid,
-            distance_from_touch,
-            min_qty,
-            max_qty,
-            next_order_id: start_order_id,
-            min_dwell_time,
-            max_dwell_time,
-            p_accidental_fill,
+            p_bid: config.p_bid,
+            distance_from_touch: config.distance_from_touch,
+            min_qty: config.min_qty,
+            max_qty: config.max_qty,
+            next_order_id: config.start_order_id,
+            min_dwell_time: config.min_dwell_time,
+            max_dwell_time: config.max_dwell_time,
+            p_accidental_fill: config.p_accidental_fill,
             cancel_queue: VecDeque::new(),
             next_arrival_time: None,
         }
@@ -145,7 +145,17 @@ mod tests {
 
     fn setup_agent() -> (Spoofer, StdRng) {
         let hawkes = HawkesSimulator::new(1.0, 0.5, 1.5);
-        let agent = Spoofer::new(hawkes, 0.5, 50, 100, 500, 1, 0.1, 0.5, 0.05);
+        let config = SpooferConfig {
+            p_bid: 0.5,
+            distance_from_touch: 50,
+            min_qty: 100,
+            max_qty: 500,
+            start_order_id: 1,
+            min_dwell_time: 0.1,
+            max_dwell_time: 0.5,
+            p_accidental_fill: 0.05,
+        };
+        let agent = Spoofer::new(hawkes, config);
         let rng = StdRng::seed_from_u64(42);
         (agent, rng)
     }
