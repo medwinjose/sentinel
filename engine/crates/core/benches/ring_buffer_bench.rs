@@ -1,6 +1,6 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use crossbeam_queue::ArrayQueue;
-use rtrb::RingBuffer;
+use std::sync::mpsc::sync_channel;
 use std::sync::Arc;
 use std::thread;
 
@@ -32,19 +32,19 @@ fn bench_spsc(c: &mut Criterion) {
         });
     });
 
-    group.bench_function("rtrb_RingBuffer", |b| {
+    group.bench_function("std_mpsc_sync_channel", |b| {
         b.iter(|| {
-            let (mut producer, mut consumer) = RingBuffer::new(capacity);
+            let (producer, consumer) = sync_channel(capacity);
 
             let prod_thread = thread::spawn(move || {
                 for i in 0..n_messages {
-                    while producer.push(i).is_err() {}
+                    while producer.try_send(i).is_err() {}
                 }
             });
 
             let mut received = 0;
             while received < n_messages {
-                if let Ok(msg) = consumer.pop() {
+                if let Ok(msg) = consumer.try_recv() {
                     black_box(msg);
                     received += 1;
                 }
