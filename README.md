@@ -11,7 +11,7 @@
 
 SENTINEL is a personal research environment I built to study adversarial market microstructures and develop robust liquidity provision strategies. 
 
-In modern electronic limit order books (LOBs), automated market makers (MMs) provide critical liquidity. However, this liquidity provision is constantly under attack by adversarial actors — informed traders picking off stale quotes and spoofers injecting toxic, deceptive order flow to manipulate the spread. 
+In modern electronic limit order books (LOBs), automated market makers (MMs) provide critical liquidity. However, this liquidity provision is constantly under attack by adversarial actors - informed traders picking off stale quotes and spoofers injecting toxic, deceptive order flow to manipulate the spread. 
 
 I built SENTINEL to model these dynamics. It combines a custom high-performance Limit Order Book (LOB) written in Rust with a Python data pipeline that calibrates self-exciting Hawkes processes from Binance data.
 
@@ -59,11 +59,12 @@ graph TD
 
 The core order book matching engine is highly optimized, exhibiting sub-microsecond latency for standard operations on a pre-populated book (N=20,000 orders).
 
-| Operation | p50 | p90 | p99 |
-| :--- | :--- | :--- | :--- |
-| **Insert** | 100 ns | 200 ns | 400 ns |
-| **Cross**| 200 ns | 300 ns | 500 ns |
-| **Cancel** | 100 ns | 700 ns | 2000 ns |
+| Operation | p50 (Mean) | Notes |
+| :--- | :--- | :--- |
+| **Insert** | 243 ns | Criterion batch size (SmallInput) |
+| **Cross (Partial)**| 531 ns | Crossing best ask with qty=1 |
+| **Cross (Full)**| 7.61 μs | Deep crossing (walking multiple levels) |
+| **Cancel** | 1.12 μs | Canceling middle of book |
 
 ## Key Results
 
@@ -71,11 +72,11 @@ Multi-regime ablation study (N=500 seeds per regime, Rayon-parallelised) compari
 
 | Regime | Mean AS Cost Δ | Welch's t | 95% CI | p < 0.01? |
 | :--- | :--- | :--- | :--- | :--- |
-| **Extreme Toxicity** | +10,844 ticks | 3.50 | [7,070 – 14,618] | ✓ |
-| Low Volatility | -8,211 ticks | -0.55 | [-22,183 – 5,762] | ✗ |
-| Medium Volatility | -421 ticks | -0.03 | [-16,745 – 15,902] | ✗ |
+| **Extreme Toxicity** | +10,844 ticks | 3.50 | [7,304 - 14,734] | ✓ |
+| Low Volatility | -8,211 ticks | -0.55 | [-23,067 - 4,964] | ✗ |
+| Medium Volatility | -421 ticks | -0.03 | [-16,520 - 16,188] | ✗ |
 
-The trust-aware modifier significantly reduces adverse selection cost when toxic flow is high (Extreme Toxicity regime: spoofer λ₀=10, informed λ₀=5). In calmer regimes the modifier's spread-widening costs offset its protective benefit — this is the expected trade-off.
+The trust-aware modifier significantly reduces adverse selection cost when toxic flow is high (Extreme Toxicity regime: spoofer λ₀=10, informed λ₀=5). In calmer regimes the modifier's spread-widening costs offset its protective benefit - this is the expected trade-off.
 
 *(Data sourced from [engine/benches/results/sweep_results.csv](engine/benches/results/sweep_results.csv))*
 
