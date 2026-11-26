@@ -39,7 +39,8 @@ protection cost in calm markets?
   - `AdaptiveSpoofer`: a tabular Q-learning variant, trained and evaluated in its own test;
     it is not part of the market-maker comparison.
   - `TrustScorer`: per-agent score in [0, 1] from post-fill markout, cancel ratio, order
-    lifetime and aggressiveness (equal weights).
+    lifetime and aggressiveness (equal weights). It is told each order's true owner, so it
+    measures an upper bound on what an MM observing an anonymous book could know.
   - `AvellanedaStoikovMM`: reservation price and spread from the Avellaneda-Stoikov formulas, with
     an EWMA variance estimate. Its risk aversion is scaled as
     `γ_eff = γ · (1 + s · (1 − trust))`, where `trust` is the mean of the three agents' scores
