@@ -367,7 +367,7 @@ fn test_multi_seed_statistics() {
         if t_stat.abs() < 2.576 {
             println!("  [!] Warning: p-value not < 0.01");
         } else {
-            println!("  [*] Result: Statistically significant (p < 0.01)");
+            println!("  [*] |t| > 2.576 (two-sided p < 0.01, normal approximation)");
             if cfg.regime_name == "Extreme_Tox" {
                 toxic_significant = true;
             }
