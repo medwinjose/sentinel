@@ -90,15 +90,17 @@ impl AdaptiveSpoofer {
 
     pub fn update_q(&mut self, next_state: RLState, reward: f64) {
         if let (Some(state), Some(action)) = (self.last_state, self.last_action) {
-            let action_idx = ACTIONS.iter().position(|&a| a == action).unwrap();
+            if let Some(action_idx) = ACTIONS.iter().position(|&a| a == action) {
+                let current_q = self.q_table.entry(state).or_insert([0.0; 5])[action_idx];
+                let next_qs = *self.q_table.entry(next_state).or_insert([0.0; 5]);
+                let max_next_q = next_qs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
 
-            let current_q = self.q_table.entry(state).or_insert([0.0; 5])[action_idx];
-            let next_qs = *self.q_table.entry(next_state).or_insert([0.0; 5]);
-            let max_next_q = next_qs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-
-            let new_q = current_q
-                + self.learning_rate * (reward + self.discount_factor * max_next_q - current_q);
-            self.q_table.get_mut(&state).unwrap()[action_idx] = new_q;
+                let new_q = current_q
+                    + self.learning_rate * (reward + self.discount_factor * max_next_q - current_q);
+                if let Some(entry) = self.q_table.get_mut(&state) {
+                    entry[action_idx] = new_q;
+                }
+            }
         }
     }
 
