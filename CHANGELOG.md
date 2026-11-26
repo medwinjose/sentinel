@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows
 - Clamped the market maker's variance estimate and spread, which grew without bound in thin books.
 - Ecology tests updated to the spoofer's config-struct constructor; they did not compile.
 - The quantity-conservation property test now asserts conservation instead of discarding the sum.
+- Two Python tests wrote their outputs into the local `data/` directory, overwriting the data
+  manifest; they now use a temporary directory.
 
 ### Changed
 - README rewritten to describe the code as it is; earlier result and latency figures withdrawn

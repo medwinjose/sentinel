@@ -62,7 +62,7 @@ def test_hawkes_simulation_event_counts_scaling():
     assert len(events_high) > len(events_low)
 
 
-def test_log_likelihood_numerical_stability():
+def test_log_likelihood_numerical_stability(tmp_path):
     kernel = ExponentialKernel(alpha=0.4, beta=1.2)
     model = HawkesProcess(mu=1.0, kernels=kernel)
 
@@ -74,7 +74,9 @@ def test_log_likelihood_numerical_stability():
 
     # 2. Preprocessed real/mock market data
     depth_data, trades_data = generate_mock_l2_data("BTCUSDT")
-    df, _, _ = preprocess_l2_data(depth_data, trades_data, dry_run=True)
+    df, _, _ = preprocess_l2_data(
+        depth_data, trades_data, processed_dir=tmp_path, dry_run=True
+    )
 
     # Extract event timestamps as Hawkes input
     market_events = [(t, 0) for t in df["timestamp"].values]
@@ -120,12 +122,16 @@ def test_seeded_determinism():
     assert events_seed1_a != events_seed2
 
 
-def test_pipeline_reproducibility_smoke():
+def test_pipeline_reproducibility_smoke(tmp_path):
     """Smoke test: run full data preprocess and Hawkes simulation twice with same seed, assert identical output."""
     depth_data, trades_data = generate_mock_l2_data("BTCUSDT")
 
-    df1, _, _ = preprocess_l2_data(depth_data, trades_data, seed=100, dry_run=True)
-    df2, _, _ = preprocess_l2_data(depth_data, trades_data, seed=100, dry_run=True)
+    df1, _, _ = preprocess_l2_data(
+        depth_data, trades_data, processed_dir=tmp_path, seed=100, dry_run=True
+    )
+    df2, _, _ = preprocess_l2_data(
+        depth_data, trades_data, processed_dir=tmp_path, seed=100, dry_run=True
+    )
 
     pd.testing.assert_frame_equal(df1, df2)
 
