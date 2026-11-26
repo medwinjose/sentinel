@@ -33,6 +33,14 @@ proptest! {
         let mut book = OrderBook::new();
         let mut order_id_counter = 1;
 
+        let mut total_submitted_bids = 0;
+        let mut total_submitted_asks = 0;
+        let mut total_canceled_bids = 0;
+        let mut total_canceled_asks = 0;
+        let mut total_traded_quantity = 0;
+        let mut order_sides = std::collections::HashMap::new();
+        let mut order_quantities = std::collections::HashMap::new();
+
         for action in actions {
             match action {
                 Action::Insert { side, price, quantity, .. } => {
@@ -43,24 +51,47 @@ proptest! {
                         quantity,
                         timestamp: order_id_counter,
                     };
+                    order_sides.insert(order.id, side);
+                    order_quantities.insert(order.id, quantity);
                     order_id_counter += 1;
+
+                    if side == Side::Bid { total_submitted_bids += quantity; }
+                    else { total_submitted_asks += quantity; }
 
                     let trades = book.add_limit_order(order).unwrap();
 
-                    let mut total_traded_quantity = 0;
                     for trade in trades {
                         total_traded_quantity += trade.quantity;
+                        *order_quantities.get_mut(&trade.maker_order_id).unwrap() -= trade.quantity;
+                        *order_quantities.get_mut(&trade.taker_order_id).unwrap() -= trade.quantity;
                     }
-
-                    // INVARIANT 1: Conservation (total bought == total sold)
-                    // The trades list implicitly conserves shares since each Trade represents a symmetrical transfer.
-                    let _sum_qty: u64 = total_traded_quantity; // The `trades` vec itself is the proof.
                 }
                 Action::Cancel { order_id } => {
-                    let _ = book.cancel_order(order_id);
+                    if book.cancel_order(order_id).is_ok() {
+                        let q = *order_quantities.get(&order_id).unwrap();
+                        let side = *order_sides.get(&order_id).unwrap();
+                        if side == Side::Bid { total_canceled_bids += q; }
+                        else { total_canceled_asks += q; }
+                        *order_quantities.get_mut(&order_id).unwrap() -= q;
+                    }
                 }
             }
         }
+
+        let mut resting_bids = 0;
+        let mut resting_asks = 0;
+        for (id, qty) in order_quantities.iter() {
+            if *qty > 0 {
+                if *order_sides.get(id).unwrap() == Side::Bid {
+                    resting_bids += qty;
+                } else {
+                    resting_asks += qty;
+                }
+            }
+        }
+
+        prop_assert_eq!(total_submitted_bids, total_traded_quantity + resting_bids + total_canceled_bids);
+        prop_assert_eq!(total_submitted_asks, total_traded_quantity + resting_asks + total_canceled_asks);
     }
 
     #[test]
