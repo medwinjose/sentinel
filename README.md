@@ -117,9 +117,9 @@ Results: planned.
   price-time priority), 9 agent unit tests and 5 simulation tests. 19 Python tests cover the data
   pipeline, kernels, likelihood, calibration and goodness-of-fit code. Several simulation tests
   check little about what a run produces, and one contains no assertion.
-- **Determinism.** Each agent draws from its own seeded generator. On the development machine
-  (Windows 11, debug build) rerunning the 500-seed sweep reproduces its committed output file
-  exactly. Other platforms have not been compared.
+- **Determinism.** Each agent draws from its own seeded generator. Rerunning the 500-seed sweep
+  in debug builds on Windows 11 and on Linux (WSL2), on the same machine, reproduces its committed
+  output file exactly. Other hardware has not been compared.
 - **Continuous integration.** On each push and pull request to `master`, on Linux: `rustfmt`,
   `clippy` with warnings as errors, Rust tests with and without the `metrics` feature, Python
   tests, and a documentation check.
@@ -147,7 +147,8 @@ cargo test --workspace
 `cargo test` includes the 500-seed sweep, which rewrites
 `engine/benches/results/sweep_results.csv`.
 
-On Linux or macOS, from `sentinel/engine`:
+Then the Python package and the documentation check. On Linux or macOS, from `sentinel/engine`
+(Debian and Ubuntu need the `python3-venv` package):
 
 ```bash
 cd ../analysis
