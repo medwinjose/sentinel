@@ -4,10 +4,11 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-crossbeam-queue = "0.3.14"
 rtrb = "0.4.0"
 
 [dev-dependencies]
+# Used only by the ring-buffer comparison benchmark.
+crossbeam-queue = "0.3.14"
 rand = "0.10.2"
 criterion = "0.5"
 # Property-based tests of order book invariants (dev-dependency only).
