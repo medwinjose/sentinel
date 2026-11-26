@@ -7,34 +7,66 @@ on:
     branches: [ "master" ]
 
 jobs:
-  build_and_test:
-    name: Build and Test
+  rust:
+    name: Rust build and test
     runs-on: ubuntu-latest
-    
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Set up Rust
       uses: dtolnay/rust-toolchain@stable
       with:
         components: rustfmt, clippy
-        
-    - name: Rustfmt Check
+
+    - name: Rustfmt check
       working-directory: ./engine
-      run: cargo fmt --check
-      
-    - name: Clippy (Default)
+      run: cargo fmt --all -- --check
+
+    - name: Clippy (default)
       working-directory: ./engine
       run: cargo clippy --workspace --all-targets -- -D warnings
-      
-    - name: Clippy (Metrics)
+
+    - name: Clippy (metrics)
       working-directory: ./engine
       run: cargo clippy --workspace --all-targets --features sentinel-agents/metrics -- -D warnings
-      
-    - name: Run Tests (Default)
+
+    - name: Tests (default)
       working-directory: ./engine
       run: cargo test --workspace
-      
-    - name: Run Tests (Metrics)
+
+    - name: Tests (metrics)
       working-directory: ./engine
       run: cargo test --workspace --features sentinel-agents/metrics
+
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install package
+      working-directory: ./analysis
+      run: pip install -e ".[dev]"
+
+    - name: Pytest
+      working-directory: ./analysis
+      run: pytest
+
+  docs:
+    name: Documentation guard
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Check tracked files
+      run: python scripts/check_docs.py
