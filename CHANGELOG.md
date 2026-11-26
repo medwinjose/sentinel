@@ -34,3 +34,5 @@ All notable changes to this project are documented here. The format follows
   placeholder crates.
 - The placeholder `sentinel-agents` binary, which only printed a greeting.
 - A hand-written order-book timing example superseded by the Criterion benchmark of the same name.
+- The Pareto and phase-boundary figures, which plotted the withdrawn metric; plots are now
+  local outputs.
