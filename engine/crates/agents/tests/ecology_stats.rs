@@ -78,7 +78,17 @@ fn run_ecology(
 
     let hawkes_spoofer =
         HawkesSimulator::new(cfg.spoofer_lambda_0, cfg.spoofer_alpha, cfg.spoofer_beta);
-    let mut spoofer = Spoofer::new(hawkes_spoofer, 0.5, 50, 500, 1000, 30_000, 0.1, 0.5, 0.05);
+    let config = sentinel_agents::spoofer::SpooferConfig {
+        p_bid: 0.5,
+        distance_from_touch: 50,
+        min_qty: 500,
+        max_qty: 1000,
+        start_order_id: 30_000,
+        min_dwell_time: 0.1,
+        max_dwell_time: 0.5,
+        p_accidental_fill: 0.05,
+    };
+    let mut spoofer = Spoofer::new(hawkes_spoofer, config);
 
     let session_duration = steps as f64 * 0.1;
     let mut mm = AvellanedaStoikovMM::new(0.1, cfg.mm_gamma, session_duration, 0.1, 40_000);
@@ -417,7 +427,17 @@ fn test_variance_stability_regression() {
 
         let hawkes_spoofer =
             HawkesSimulator::new(cfg.spoofer_lambda_0, cfg.spoofer_alpha, cfg.spoofer_beta);
-        let mut spoofer = Spoofer::new(hawkes_spoofer, 0.5, 50, 500, 1000, 30_000, 0.1, 0.5, 0.05);
+        let config = sentinel_agents::spoofer::SpooferConfig {
+            p_bid: 0.5,
+            distance_from_touch: 50,
+            min_qty: 500,
+            max_qty: 1000,
+            start_order_id: 30_000,
+            min_dwell_time: 0.1,
+            max_dwell_time: 0.5,
+            p_accidental_fill: 0.05,
+        };
+        let mut spoofer = Spoofer::new(hawkes_spoofer, config);
 
         let session_duration = steps as f64 * 0.1;
         let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, session_duration, 0.1, 40_000);
