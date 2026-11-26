@@ -1,5 +1,11 @@
 use sentinel_core::order::Order;
 
+/// Converts simulation time in seconds to the timestamp unit every agent
+/// and the trust scorer use: whole microseconds since the start of the run.
+pub fn micros(seconds: f64) -> u64 {
+    (seconds * 1_000_000.0) as u64
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentAction {
     PlaceOrder(Order),

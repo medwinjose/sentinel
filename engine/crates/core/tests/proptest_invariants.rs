@@ -46,6 +46,7 @@ proptest! {
                 Action::Insert { side, price, quantity, .. } => {
                     let order = Order {
                         id: order_id_counter,
+                        agent_id: 1,
                         side,
                         price,
                         quantity,
@@ -135,6 +136,7 @@ proptest! {
 
                     let order = Order {
                         id: order_id_counter,
+                        agent_id: 1,
                         side,
                         price,
                         quantity,
@@ -194,6 +196,7 @@ proptest! {
                 Action::Insert { side, price, quantity, .. } => {
                     let order = Order {
                         id: order_id_counter,
+                        agent_id: 1,
                         side,
                         price,
                         quantity,

@@ -13,6 +13,9 @@ requests; large feature additions are unlikely to be merged while the research d
 3. **Clean lints and formatting.**
 4. **Documentation describes the code as it is.** A planned change is written as "planned", and
    every reported number names the command and the file it came from.
+5. **Tests check mechanics, not results.** No test asserts that a result is significant, and no
+   test writes files. A regression test is checked by putting the old behaviour back and seeing it
+   fail. A change that alters simulated behaviour updates the fingerprint test in the same commit.
 
 ## Build and checks
 
@@ -37,6 +40,13 @@ From the repository root:
 
 ```bash
 python scripts/check_docs.py
+```
+
+To run the simulation, from `engine/`:
+
+```bash
+cargo run --release -p sentinel-agents --bin sentinel-sim -- run --seed 42
+cargo run --release -p sentinel-agents --bin sentinel-sim -- sweep --out sweep.csv
 ```
 
 CI runs these checks on every push and pull request to `master`.

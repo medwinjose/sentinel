@@ -134,6 +134,9 @@ impl TrustScorer {
         }
     }
 
+    /// Record one fill of an agent's order, as maker or taker. `side` is the side of
+    /// that agent's order. The order's lifetime is recorded when `order_done` is true,
+    /// that is when this fill leaves nothing of it in the book.
     pub fn record_fill(
         &mut self,
         agent_id: u64,
@@ -141,9 +144,15 @@ impl TrustScorer {
         side: Side,
         price: i64,
         timestamp: u64,
+        order_done: bool,
     ) {
         let stats = self.stats.entry(agent_id).or_default();
-        if let Some(placed_time) = stats.open_orders.remove(&order_id) {
+        let placed = if order_done {
+            stats.open_orders.remove(&order_id)
+        } else {
+            None
+        };
+        if let Some(placed_time) = placed {
             let lifetime = timestamp.saturating_sub(placed_time);
             stats.lifetimes.push_back(lifetime);
             if stats.lifetimes.len() > self.window_size {
@@ -221,6 +230,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_partial_fill_keeps_order_open() {
+        let mut scorer = TrustScorer::new(100, 1);
+        scorer.record_order(1, 7, false, 0);
+        scorer.record_fill(1, 7, Side::Bid, 100, 1_000_000, false);
+        // The rest of the order is cancelled later: its lifetime runs to the cancel.
+        scorer.record_cancel(1, 7, 3_000_000);
+        let stats = &scorer.stats[&1];
+        assert_eq!(
+            stats.lifetimes.iter().copied().collect::<Vec<_>>(),
+            vec![3_000_000]
+        );
+    }
+
+    #[test]
     fn test_trust_scorer() {
         let mut scorer = TrustScorer::new(100, 5);
 
@@ -228,7 +251,14 @@ mod tests {
         let agent1 = 1;
         for i in 0..50 {
             scorer.record_order(agent1, i, false, i * 2_000_000);
-            scorer.record_fill(agent1, i, Side::Bid, 100_000, i * 2_000_000 + 1_000_000);
+            scorer.record_fill(
+                agent1,
+                i,
+                Side::Bid,
+                100_000,
+                i * 2_000_000 + 1_000_000,
+                true,
+            );
             // 1 sec lifetime
         }
         for _ in 0..5 {
@@ -248,7 +278,14 @@ mod tests {
         for i in 0..50 {
             let order_id = i + 2000;
             scorer.record_order(agent3, order_id, true, i * 2_000_000);
-            scorer.record_fill(agent3, order_id, Side::Bid, 100_000, i * 2_000_000 + 1);
+            scorer.record_fill(
+                agent3,
+                order_id,
+                Side::Bid,
+                100_000,
+                i * 2_000_000 + 1,
+                true,
+            );
             // 1us lifetime
         }
         for _ in 0..5 {

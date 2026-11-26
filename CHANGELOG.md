@@ -11,7 +11,12 @@ All notable changes to this project are documented here. The format follows
   spoofer (`sentinel-agents`).
 - Per-agent trust scorer (markout, cancel ratio, order lifetime, aggressiveness).
 - Avellaneda-Stoikov market maker whose risk aversion scales with the agents' mean trust score.
-- Multi-seed regime sweep and a 30-cell phase-boundary sweep, both run as Rust tests.
+- Multi-seed regime sweep and a 30-cell phase-boundary sweep, run by `sentinel-sim sweep` and
+  `sentinel-sim phase-boundary`.
+- One simulation runner (`sentinel_agents::sim`) used by every test, and the `sentinel-sim`
+  binary with `run`, `sweep` and `phase-boundary` commands.
+- Owner ids on orders and trades, and the incoming order's side on trades.
+- Fingerprint tests of two fixed-seed runs.
 - Property-based tests of order book invariants (`proptest`).
 - Python pipeline for Binance BTCUSDT depth and trades, Hawkes MLE calibration and
   goodness-of-fit checks.
@@ -19,6 +24,22 @@ All notable changes to this project are documented here. The format follows
 - CI running rustfmt, clippy, the Rust tests, the Python tests and a documentation check.
 
 ### Fixed
+- The market maker's fill side came from comparing the trade price with the best bid; it is now
+  the opposite of the incoming order's side.
+- The sweep setting for γ was passed to the market maker as κ; regimes now set γ and κ separately.
+- Fills of resting orders were not passed to the trust scorer.
+- Order ids came from per-agent ranges 10,000 apart and could collide; ids now carry the owner's
+  id, and rejected orders are counted.
+- The market maker released its cancel-and-replace over two event times, so each new bid was
+  cancelled the moment it was placed and its resting bid never filled.
+- The market maker could quote at a price of zero or below, which the book rejected, and kept the
+  rejected order's id; the spoofer could do the same behind a best bid near zero.
+- The adaptive spoofer stamped orders in whole seconds; all agents now use microseconds.
+- The adaptive spoofer's test never gave the market maker a price, so it never quoted.
+- The informed trader kept drawing arrivals after its signal ran out.
+- The trust scorer recorded an order's lifetime at its first partial fill; it now records it when
+  the order is complete.
+- The market maker counted one lot per fill whatever the fill quantity.
 - Clamped the market maker's variance estimate and spread, which grew without bound in thin books.
 - Ecology tests updated to the spoofer's config-struct constructor; they did not compile.
 - The quantity-conservation property test now asserts conservation instead of discarding the sum.
@@ -26,8 +47,13 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- `cargo test` no longer runs the sweeps or writes files, and no test asserts a statistical
+  result. The simulation tests check mechanics and counts.
 - The conservation property test compares with the book's own resting quantities, read
   through the new `OrderBook::order` and `OrderBook::resting_quantity` queries.
+- The adaptive spoofer's reward is credited at its next arrival and includes fills of its resting
+  orders. The trust scorer counts only cancels that succeed.
+- `plot_ablation.py` takes its input and output paths as arguments.
 - README restructured around the problem, approach, architecture, results, engineering, quick
   start, roadmap and limitations, and checked against the code. It describes the adversary model
   as implemented, including that no agent can see book depth.
@@ -35,6 +61,10 @@ All notable changes to this project are documented here. The format follows
 - SECURITY states the supported version and which network interfaces the monitoring tools use.
 
 ### Removed
+- The committed sweep outputs `sweep_results.csv` and `phase_boundary_results.csv`, produced by the
+  earlier simulation loop, which the corrected loop does not reproduce.
+- The Welch's t computations and the significance assertion of the sweep test, and the adaptive
+  spoofer's held-out evaluation, which reused one order id.
 - Result figures previously in the README: an ablation at 500 seeds per regime and a 30-cell
   phase-boundary map, both measured with a quantity that reflects spread capture rather than
   adverse selection, and latency figures recorded at the 100 ns resolution of the Windows timer.

@@ -21,6 +21,7 @@ fn populate_book(seed: u64, num_orders: usize) -> OrderBook {
 
         book.add_limit_order(Order {
             id: i as u64,
+            agent_id: 0,
             side,
             price,
             quantity: rng.random_range(1..=100),
@@ -42,6 +43,7 @@ fn bench_lob(c: &mut Criterion) {
                 let book = populate_book(42, num_initial_orders);
                 let order = Order {
                     id: 999_999,
+                    agent_id: 0,
                     side: Side::Bid,
                     price: 99_900, // Top of book bid
                     quantity: 10,
@@ -77,6 +79,7 @@ fn bench_lob(c: &mut Criterion) {
                 let book = populate_book(42, num_initial_orders);
                 let order = Order {
                     id: 999_999,
+                    agent_id: 0,
                     side: Side::Bid,
                     price: 100_100, // Crosses the best ask
                     quantity: 1,    // Partial fill (best ask typically has >1)
@@ -99,6 +102,7 @@ fn bench_lob(c: &mut Criterion) {
                 let book = populate_book(42, num_initial_orders);
                 let order = Order {
                     id: 999_999,
+                    agent_id: 0,
                     side: Side::Bid,
                     price: 105_000, // Deep crossing price
                     quantity: 1000, // Large quantity to walk multiple levels

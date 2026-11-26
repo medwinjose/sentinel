@@ -1,7 +1,14 @@
-import pandas as pd
+"""Plot P&L against inventory variance per regime from a sweep output.
+
+Usage:
+    python plot_ablation.py <sweep.csv> <output.png>
+
+The input is written by `sentinel-sim sweep --out <sweep.csv>` (simulation).
+"""
+import argparse
+
 import matplotlib.pyplot as plt
-import numpy as np
-import os
+import pandas as pd
 
 def plot_pareto(df, regime_name, ax):
     # Filter by regime
@@ -26,32 +33,32 @@ def plot_pareto(df, regime_name, ax):
                 arrowprops=dict(facecolor='black', shrink=0.05, width=1, headwidth=8))
     
     ax.set_title(f'Regime: {regime_name}')
-    ax.set_xlabel('Inventory Variance (Risk)')
-    ax.set_ylabel('PnL (Reward)')
+    ax.set_xlabel('Inventory variance (lots squared)')
+    ax.set_ylabel('P&L (ticks)')
     ax.grid(True, alpha=0.3)
     ax.legend(loc='lower right')
 
 def main():
-    results_path = '../engine/benches/results/sweep_results.csv'
-    if not os.path.exists(results_path):
-        print(f"Error: Could not find {results_path}")
-        return
-        
-    df = pd.read_csv(results_path)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("input", help="CSV written by sentinel-sim sweep")
+    parser.add_argument("output", help="PNG file to write")
+    args = parser.parse_args()
+
+    df = pd.read_csv(args.input)
     regimes = df['Regime'].unique()
-    
+
     fig, axes = plt.subplots(1, len(regimes), figsize=(6 * len(regimes), 6))
     if len(regimes) == 1:
         axes = [axes]
-        
+
     for i, regime in enumerate(regimes):
         plot_pareto(df, regime, axes[i])
-        
+
+    fig.suptitle('Simulation: market maker P&L (ticks) vs inventory variance')
     plt.tight_layout()
-    
-    plot_path = '../engine/benches/results/pareto_frontier.png'
-    plt.savefig(plot_path, dpi=300)
-    print(f"Plot saved to {plot_path}")
+    plt.savefig(args.output, dpi=300)
+    print(f"Plot saved to {args.output}")
+
 
 if __name__ == '__main__':
     main()

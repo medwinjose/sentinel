@@ -1,0 +1,874 @@
+//! The simulation loop. Every test and the `sentinel-sim` binary run through
+//! [`run`], so the event order, the fill attribution and the trust scorer's
+//! inputs are defined in one place.
+//!
+//! One step is one event of one agent: the agent whose next event time is
+//! earliest acts (ties go to the order noise, informed, spoofer, adaptive
+//! spoofer, market maker). After each event the mid-price is updated, the
+//! trust scorer and the market maker see it, and the market maker receives
+//! the mean trust score of the agents being scored.
+
+use crate::action::AgentAction;
+use crate::adaptive_spoofer::{AdaptiveSpoofer, QTable};
+use crate::hawkes::HawkesSimulator;
+use crate::informed_trader::InformedTrader;
+use crate::market_maker::AvellanedaStoikovMM;
+use crate::noise_trader::NoiseTrader;
+use crate::spoofer::{Spoofer, SpooferConfig};
+use crate::trust_scorer::TrustScorer;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use sentinel_core::book::OrderBook;
+use sentinel_core::order::{order_id, AgentId, BookError, Order, Side};
+
+/// Owner of the two orders that seed the book; never scored.
+pub const SEED_BOOK_ID: AgentId = 0;
+pub const NOISE_ID: AgentId = 1;
+pub const INFORMED_ID: AgentId = 2;
+pub const SPOOFER_ID: AgentId = 3;
+pub const ADAPTIVE_ID: AgentId = 4;
+pub const MM_ID: AgentId = 5;
+const AGENT_SLOTS: usize = 6;
+
+/// Mid-price assumed before the book has both a bid and an ask.
+pub const INITIAL_MID: f64 = 100_000.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HawkesParams {
+    pub mu: f64,
+    pub alpha: f64,
+    pub beta: f64,
+}
+
+impl HawkesParams {
+    pub const fn new(mu: f64, alpha: f64, beta: f64) -> Self {
+        Self { mu, alpha, beta }
+    }
+
+    fn build(&self) -> HawkesSimulator {
+        HawkesSimulator::new(self.mu, self.alpha, self.beta)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoiseSetup {
+    pub hawkes: HawkesParams,
+    pub p_bid: f64,
+    pub p_cross_spread: f64,
+    pub min_qty: u64,
+    pub max_qty: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InformedSetup {
+    pub hawkes: HawkesParams,
+    pub confidence_threshold: f64,
+    pub min_qty: u64,
+    pub max_qty: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpooferSetup {
+    pub hawkes: HawkesParams,
+    pub p_bid: f64,
+    pub distance_from_touch: i64,
+    pub min_qty: u64,
+    pub max_qty: u64,
+    pub min_dwell_time: f64,
+    pub max_dwell_time: f64,
+    pub p_accidental_fill: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AdaptiveSetup {
+    pub hawkes: HawkesParams,
+    pub distance_from_touch: i64,
+    pub qty: u64,
+    pub epsilon: f64,
+    pub learning_rate: f64,
+    pub discount_factor: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MmSetup {
+    /// Risk aversion γ before the trust modification.
+    pub gamma: f64,
+    /// Order-arrival decay κ of the Avellaneda-Stoikov spread.
+    pub kappa: f64,
+    /// Seconds between quote refreshes.
+    pub refresh_interval: f64,
+    /// Session length T in seconds; the market maker stops quoting at T.
+    pub session_seconds: f64,
+    /// s in γ_eff = γ · (1 + s · (1 − trust)); 0 is the baseline.
+    pub trust_modifier_strength: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrustSetup {
+    pub window_size: usize,
+    pub markout_horizon_steps: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimConfig {
+    pub seed: u64,
+    /// Maximum number of events; the run stops earlier if no agent has an event left.
+    pub steps: usize,
+    /// Seed the book with a 100-lot bid at 99,990 and a 100-lot ask at 100,010.
+    pub seed_book: bool,
+    pub noise: Option<NoiseSetup>,
+    pub informed: Option<InformedSetup>,
+    pub spoofer: Option<SpooferSetup>,
+    pub adaptive: Option<AdaptiveSetup>,
+    /// Starting Q-table for the adaptive spoofer (for training across runs).
+    pub adaptive_q_table: Option<QTable>,
+    pub mm: Option<MmSetup>,
+    pub trust: TrustSetup,
+}
+
+pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
+    hawkes: HawkesParams::new(1.0, 0.5, 1.5),
+    p_bid: 0.5,
+    p_cross_spread: 0.2,
+    min_qty: 10,
+    max_qty: 50,
+};
+
+pub const DEFAULT_INFORMED: InformedSetup = InformedSetup {
+    hawkes: HawkesParams::new(1.0, 0.5, 1.5),
+    confidence_threshold: 0.5,
+    min_qty: 10,
+    max_qty: 50,
+};
+
+pub const DEFAULT_SPOOFER: SpooferSetup = SpooferSetup {
+    hawkes: HawkesParams::new(1.0, 0.5, 1.5),
+    p_bid: 0.5,
+    distance_from_touch: 50,
+    min_qty: 500,
+    max_qty: 1000,
+    min_dwell_time: 0.1,
+    max_dwell_time: 0.5,
+    p_accidental_fill: 0.05,
+};
+
+pub const DEFAULT_ADAPTIVE: AdaptiveSetup = AdaptiveSetup {
+    hawkes: HawkesParams::new(5.0, 0.5, 1.5),
+    distance_from_touch: 50,
+    qty: 100,
+    epsilon: 0.1,
+    learning_rate: 0.1,
+    discount_factor: 0.9,
+};
+
+/// Seconds of session per step in the standard configurations (about ten
+/// events per second, set by the market maker's 0.1 s refresh).
+pub const SECONDS_PER_STEP: f64 = 0.1;
+
+impl SimConfig {
+    /// Noise trader, informed trader, spoofer and market maker with the
+    /// default parameters; trust modifier off.
+    pub fn standard(seed: u64, steps: usize) -> Self {
+        Self {
+            seed,
+            steps,
+            seed_book: true,
+            noise: Some(DEFAULT_NOISE),
+            informed: Some(DEFAULT_INFORMED),
+            spoofer: Some(DEFAULT_SPOOFER),
+            adaptive: None,
+            adaptive_q_table: None,
+            mm: Some(MmSetup {
+                gamma: 0.1,
+                kappa: 1.0,
+                refresh_interval: 0.1,
+                session_seconds: steps as f64 * SECONDS_PER_STEP,
+                trust_modifier_strength: 0.0,
+            }),
+            trust: TrustSetup {
+                window_size: 100,
+                markout_horizon_steps: 5,
+            },
+        }
+    }
+
+    /// The adaptive spoofer and the market maker alone, on a seeded book.
+    pub fn adaptive_vs_mm(seed: u64, steps: usize) -> Self {
+        let mut cfg = Self::standard(seed, steps);
+        cfg.noise = None;
+        cfg.informed = None;
+        cfg.spoofer = None;
+        cfg.adaptive = Some(DEFAULT_ADAPTIVE);
+        cfg
+    }
+
+    pub fn with_trust_modifier(mut self, strength: f64) -> Self {
+        if let Some(mm) = self.mm.as_mut() {
+            mm.trust_modifier_strength = strength;
+        }
+        self
+    }
+}
+
+/// One parameter set of the regime sweep.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Regime {
+    pub name: &'static str,
+    pub noise_hawkes: HawkesParams,
+    pub noise_max_qty: u64,
+    pub informed_hawkes: HawkesParams,
+    pub spoofer_hawkes: HawkesParams,
+    pub mm_gamma: f64,
+    pub mm_kappa: f64,
+}
+
+impl Regime {
+    pub fn config(&self, seed: u64, steps: usize, trust_modifier_strength: f64) -> SimConfig {
+        let mut cfg = SimConfig::standard(seed, steps).with_trust_modifier(trust_modifier_strength);
+        cfg.noise = Some(NoiseSetup {
+            hawkes: self.noise_hawkes,
+            max_qty: self.noise_max_qty,
+            ..DEFAULT_NOISE
+        });
+        cfg.informed = Some(InformedSetup {
+            hawkes: self.informed_hawkes,
+            ..DEFAULT_INFORMED
+        });
+        cfg.spoofer = if self.spoofer_hawkes.mu > 0.0 {
+            Some(SpooferSetup {
+                hawkes: self.spoofer_hawkes,
+                ..DEFAULT_SPOOFER
+            })
+        } else {
+            None
+        };
+        if let Some(mm) = cfg.mm.as_mut() {
+            mm.gamma = self.mm_gamma;
+            mm.kappa = self.mm_kappa;
+        }
+        cfg
+    }
+}
+
+/// The three regimes of the sweep. γ is 0.1 in all three and κ is 1.0, 1.0
+/// and 0.05, the values these regimes have always run with.
+pub fn regimes() -> [Regime; 3] {
+    [
+        Regime {
+            name: "Low_Vol",
+            noise_hawkes: HawkesParams::new(0.5, 0.2, 1.0),
+            noise_max_qty: 20,
+            informed_hawkes: HawkesParams::new(0.1, 0.1, 1.5),
+            spoofer_hawkes: HawkesParams::new(0.2, 0.2, 1.5),
+            mm_gamma: 0.1,
+            mm_kappa: 1.0,
+        },
+        Regime {
+            name: "Med_Vol",
+            noise_hawkes: HawkesParams::new(1.0, 0.5, 1.5),
+            noise_max_qty: 50,
+            informed_hawkes: HawkesParams::new(0.5, 0.5, 1.5),
+            spoofer_hawkes: HawkesParams::new(1.0, 0.5, 1.5),
+            mm_gamma: 0.1,
+            mm_kappa: 1.0,
+        },
+        Regime {
+            name: "Extreme_Tox",
+            noise_hawkes: HawkesParams::new(0.5, 0.2, 2.0),
+            noise_max_qty: 10,
+            informed_hawkes: HawkesParams::new(5.0, 0.9, 1.5),
+            spoofer_hawkes: HawkesParams::new(10.0, 0.9, 1.5),
+            mm_gamma: 0.1,
+            mm_kappa: 0.05,
+        },
+    ]
+}
+
+/// One cell of the phase-boundary grid: spoofer and noise base intensities.
+pub fn phase_grid_cell(spoofer_mu: f64, noise_mu: f64) -> Regime {
+    Regime {
+        name: "grid",
+        noise_hawkes: HawkesParams::new(noise_mu, 0.5, 1.5),
+        noise_max_qty: 50,
+        informed_hawkes: HawkesParams::new(1.0, 0.5, 1.5),
+        spoofer_hawkes: HawkesParams::new(spoofer_mu, 0.5, 1.5),
+        mm_gamma: 0.1,
+        mm_kappa: 1.0,
+    }
+}
+
+/// Spoofer base intensities 0, 2, …, 10 and noise base intensities 0.2, 0.6, …, 1.8.
+pub fn phase_grid() -> Vec<(f64, f64)> {
+    let mut cells = Vec::new();
+    for i in 0..6 {
+        for j in 0..5 {
+            cells.push((i as f64 * 2.0, 0.2 + j as f64 * 0.4));
+        }
+    }
+    cells
+}
+
+/// Counts for one agent over a run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentStats {
+    pub agent_id: AgentId,
+    pub events: u64,
+    pub orders_placed: u64,
+    pub orders_rejected: u64,
+    pub cancels: u64,
+    /// Cancels of orders no longer in the book (already filled or cancelled).
+    pub cancels_not_found: u64,
+    pub maker_fills: u64,
+    pub taker_fills: u64,
+    pub filled_quantity: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunStats {
+    pub events: u64,
+    pub trades: u64,
+    /// Fills passed to the trust scorer for orders that were resting.
+    pub scored_maker_fills: u64,
+    /// Fills passed to the trust scorer for incoming orders.
+    pub scored_taker_fills: u64,
+    pub agents: Vec<AgentStats>,
+}
+
+impl RunStats {
+    pub fn agent(&self, id: AgentId) -> Option<&AgentStats> {
+        self.agents.iter().find(|a| a.agent_id == id)
+    }
+
+    pub fn total_rejected(&self) -> u64 {
+        self.agents.iter().map(|a| a.orders_rejected).sum()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MmSummary {
+    /// Cash plus inventory at the final mid, in ticks.
+    pub pnl: f64,
+    pub inventory: i64,
+    /// Sum over fills of the markout against the mid at fill time, in ticks × quantity.
+    pub adverse_selection_cost: f64,
+    /// Variance of the inventory over the events of the run.
+    pub inventory_variance: f64,
+    pub bid_fills: u64,
+    pub ask_fills: u64,
+    pub quotes_placed: u64,
+    pub quotes_skipped: u64,
+    pub gamma: f64,
+    pub kappa: f64,
+    pub mean_effective_gamma: f64,
+    pub max_variance_estimate: f64,
+    /// Number of fills of the market maker's orders, by counterparty.
+    pub fills_by_counterparty: Vec<(AgentId, u64)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimResult {
+    pub stats: RunStats,
+    pub mm: Option<MmSummary>,
+    pub final_mid: f64,
+    pub final_best_bid: Option<i64>,
+    pub final_best_ask: Option<i64>,
+    pub trust_scores: Vec<(AgentId, f64)>,
+    pub adaptive_q_table: Option<QTable>,
+    pub adaptive_q_updates: u64,
+}
+
+/// One side of one trade, as seen by the owner of that order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fill {
+    pub agent_id: AgentId,
+    pub order_id: u64,
+    /// Side of this agent's order. For the resting order it is the opposite
+    /// of the incoming order's side.
+    pub side: Side,
+    pub price: i64,
+    pub quantity: u64,
+    pub timestamp: u64,
+    /// True for the resting order, false for the incoming one.
+    pub maker: bool,
+    /// True when nothing of the order is left in the book after this fill.
+    pub order_done: bool,
+    pub counterparty: AgentId,
+}
+
+/// The order book plus fill attribution: every trade becomes two [`Fill`]s,
+/// one per owner, with owners read from the orders themselves.
+#[derive(Default)]
+pub struct Exchange {
+    book: OrderBook,
+}
+
+impl Exchange {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn book(&self) -> &OrderBook {
+        &self.book
+    }
+
+    /// Submits an order. On success returns, for each trade in matching
+    /// order, the resting order's fill followed by the incoming order's fill.
+    pub fn place(&mut self, order: Order) -> Result<Vec<Fill>, BookError> {
+        let trades = self.book.add_limit_order(order)?;
+        let mut fills = Vec::with_capacity(trades.len() * 2);
+        let mut remaining = order.quantity;
+        for t in trades {
+            remaining = remaining.saturating_sub(t.quantity);
+            fills.push(Fill {
+                agent_id: t.maker_agent_id,
+                order_id: t.maker_order_id,
+                side: t.maker_side(),
+                price: t.price,
+                quantity: t.quantity,
+                timestamp: t.timestamp,
+                maker: true,
+                order_done: self.book.order(t.maker_order_id).is_none(),
+                counterparty: t.taker_agent_id,
+            });
+            fills.push(Fill {
+                agent_id: t.taker_agent_id,
+                order_id: t.taker_order_id,
+                side: t.taker_side,
+                price: t.price,
+                quantity: t.quantity,
+                timestamp: t.timestamp,
+                maker: false,
+                order_done: remaining == 0,
+                counterparty: t.maker_agent_id,
+            });
+        }
+        Ok(fills)
+    }
+
+    pub fn cancel(&mut self, order_id: u64) -> Result<(), BookError> {
+        self.book.cancel_order(order_id)
+    }
+}
+
+/// Runs one simulation to completion.
+pub fn run(cfg: &SimConfig) -> SimResult {
+    let mut sim = Simulation::new(cfg);
+    for _ in 0..cfg.steps {
+        if !sim.step() {
+            break;
+        }
+    }
+    sim.finish()
+}
+
+struct Simulation {
+    exchange: Exchange,
+    scorer: TrustScorer,
+    noise: Option<(NoiseTrader, StdRng)>,
+    informed: Option<(InformedTrader, StdRng)>,
+    spoofer: Option<(Spoofer, StdRng)>,
+    adaptive: Option<(AdaptiveSpoofer, StdRng)>,
+    mm: Option<AvellanedaStoikovMM>,
+    scored: Vec<AgentId>,
+    current_mid: f64,
+    stats: RunStats,
+    per_agent: [AgentStats; AGENT_SLOTS],
+    mm_counterparty_fills: [u64; AGENT_SLOTS],
+    inv_sum: f64,
+    inv_sq_sum: f64,
+    max_variance: f64,
+}
+
+impl Simulation {
+    fn new(cfg: &SimConfig) -> Self {
+        // Every agent's generator is drawn from the master seed in a fixed
+        // order, whether or not the agent is present, so enabling one agent
+        // does not change another's random stream.
+        let mut master = StdRng::seed_from_u64(cfg.seed);
+        let rng_noise = StdRng::seed_from_u64(master.next_u64());
+        let rng_informed = StdRng::seed_from_u64(master.next_u64());
+        let rng_spoofer = StdRng::seed_from_u64(master.next_u64());
+        let rng_adaptive = StdRng::seed_from_u64(master.next_u64());
+
+        let noise = cfg.noise.map(|n| {
+            let agent = NoiseTrader::new(
+                n.hawkes.build(),
+                n.p_bid,
+                n.p_cross_spread,
+                n.min_qty,
+                n.max_qty,
+                NOISE_ID,
+            );
+            (agent, rng_noise)
+        });
+        let informed = cfg.informed.map(|i| {
+            // The signal is drawn from the informed trader's own generator.
+            let mut rng = rng_informed;
+            let agent = InformedTrader::new(
+                i.hawkes.build(),
+                cfg.steps,
+                i.confidence_threshold,
+                i.min_qty,
+                i.max_qty,
+                INFORMED_ID,
+                &mut rng,
+            );
+            (agent, rng)
+        });
+        let spoofer = cfg.spoofer.map(|s| {
+            let agent = Spoofer::new(
+                s.hawkes.build(),
+                SpooferConfig {
+                    p_bid: s.p_bid,
+                    distance_from_touch: s.distance_from_touch,
+                    min_qty: s.min_qty,
+                    max_qty: s.max_qty,
+                    agent_id: SPOOFER_ID,
+                    min_dwell_time: s.min_dwell_time,
+                    max_dwell_time: s.max_dwell_time,
+                    p_accidental_fill: s.p_accidental_fill,
+                },
+            );
+            (agent, rng_spoofer)
+        });
+        let adaptive = cfg.adaptive.map(|a| {
+            let agent = AdaptiveSpoofer::new(
+                a.hawkes.build(),
+                ADAPTIVE_ID,
+                a.distance_from_touch,
+                a.qty,
+                a.epsilon,
+                a.learning_rate,
+                a.discount_factor,
+            )
+            .with_q_table(cfg.adaptive_q_table.clone().unwrap_or_default());
+            (agent, rng_adaptive)
+        });
+        let mm = cfg.mm.map(|m| {
+            let mut mm = AvellanedaStoikovMM::new(
+                m.gamma,
+                m.kappa,
+                m.session_seconds,
+                m.refresh_interval,
+                MM_ID,
+            );
+            mm.set_trust_modifier(m.trust_modifier_strength);
+            mm
+        });
+
+        let mut scored = Vec::new();
+        if noise.is_some() {
+            scored.push(NOISE_ID);
+        }
+        if informed.is_some() {
+            scored.push(INFORMED_ID);
+        }
+        if spoofer.is_some() {
+            scored.push(SPOOFER_ID);
+        }
+        if adaptive.is_some() {
+            scored.push(ADAPTIVE_ID);
+        }
+
+        let mut exchange = Exchange::new();
+        if cfg.seed_book {
+            for (seq, side, price) in [(1, Side::Bid, 99_990), (2, Side::Ask, 100_010)] {
+                // An empty book accepts both seed orders; neither can fail.
+                let _ = exchange.place(Order {
+                    id: order_id(SEED_BOOK_ID, seq),
+                    agent_id: SEED_BOOK_ID,
+                    side,
+                    price,
+                    quantity: 100,
+                    timestamp: 0,
+                });
+            }
+        }
+
+        let mut per_agent: [AgentStats; AGENT_SLOTS] = Default::default();
+        for (i, a) in per_agent.iter_mut().enumerate() {
+            a.agent_id = i as AgentId;
+        }
+
+        Self {
+            exchange,
+            scorer: TrustScorer::new(cfg.trust.window_size, cfg.trust.markout_horizon_steps),
+            noise,
+            informed,
+            spoofer,
+            adaptive,
+            mm,
+            scored,
+            current_mid: INITIAL_MID,
+            stats: RunStats::default(),
+            per_agent,
+            mm_counterparty_fills: [0; AGENT_SLOTS],
+            inv_sum: 0.0,
+            inv_sq_sum: 0.0,
+            max_variance: 0.0,
+        }
+    }
+
+    fn is_scored(&self, id: AgentId) -> bool {
+        self.scored.contains(&id)
+    }
+
+    /// Runs one event. Returns false when no agent has an event left.
+    fn step(&mut self) -> bool {
+        let mut next: Option<(AgentId, f64)> = None;
+        let mut consider = |id: AgentId, t: f64| {
+            if t.is_finite() && next.is_none_or(|(_, best)| t < best) {
+                next = Some((id, t));
+            }
+        };
+        if let Some((a, rng)) = self.noise.as_mut() {
+            consider(NOISE_ID, a.next_event_time(rng));
+        }
+        if let Some((a, rng)) = self.informed.as_mut() {
+            consider(INFORMED_ID, a.next_event_time(rng));
+        }
+        if let Some((a, rng)) = self.spoofer.as_mut() {
+            consider(SPOOFER_ID, a.next_event_time(rng));
+        }
+        if let Some((a, rng)) = self.adaptive.as_mut() {
+            consider(ADAPTIVE_ID, a.next_event_time(rng));
+        }
+        if let Some(mm) = self.mm.as_ref() {
+            consider(MM_ID, mm.next_event_time());
+        }
+        let Some((id, _)) = next else {
+            return false;
+        };
+
+        self.stats.events += 1;
+        self.per_agent[slot(id)].events += 1;
+
+        let book = self.exchange.book();
+        let actions: Vec<AgentAction> = match id {
+            NOISE_ID => self
+                .noise
+                .as_mut()
+                .and_then(|(a, rng)| a.pop_action(rng, book))
+                .into_iter()
+                .collect(),
+            INFORMED_ID => self
+                .informed
+                .as_mut()
+                .and_then(|(a, rng)| a.pop_action(rng, book))
+                .into_iter()
+                .collect(),
+            SPOOFER_ID => self
+                .spoofer
+                .as_mut()
+                .and_then(|(a, rng)| a.pop_action(rng, book))
+                .into_iter()
+                .collect(),
+            ADAPTIVE_ID => {
+                let trust = self.scorer.get_trust_score(ADAPTIVE_ID as u64);
+                self.adaptive
+                    .as_mut()
+                    .and_then(|(a, rng)| a.pop_action(rng, book, trust))
+                    .into_iter()
+                    .collect()
+            }
+            _ => self
+                .mm
+                .as_mut()
+                .map(|mm| mm.pop_actions(book))
+                .unwrap_or_default(),
+        };
+
+        for action in actions {
+            self.apply(id, action);
+        }
+
+        let book = self.exchange.book();
+        if let (Some(b), Some(a)) = (book.best_bid(), book.best_ask()) {
+            self.current_mid = (b as f64 + a as f64) / 2.0;
+        }
+        self.scorer.on_tick(self.current_mid);
+
+        let trust = if self.scored.is_empty() {
+            1.0
+        } else {
+            self.scored
+                .iter()
+                .map(|&a| self.scorer.get_trust_score(a as u64))
+                .sum::<f64>()
+                / self.scored.len() as f64
+        };
+        if let Some(mm) = self.mm.as_mut() {
+            mm.on_tick(self.current_mid);
+            mm.update_market_trust(trust);
+            let inv = mm.get_inventory() as f64;
+            self.inv_sum += inv;
+            self.inv_sq_sum += inv * inv;
+            self.max_variance = self.max_variance.max(mm.get_variance_estimate());
+        }
+        true
+    }
+
+    fn apply(&mut self, id: AgentId, action: AgentAction) {
+        match action {
+            AgentAction::PlaceOrder(order) => {
+                let book = self.exchange.book();
+                let aggressive = match order.side {
+                    Side::Bid => book.best_ask().is_some_and(|p| order.price >= p),
+                    Side::Ask => book.best_bid().is_some_and(|p| order.price <= p),
+                };
+                match self.exchange.place(order) {
+                    Err(_) => {
+                        self.per_agent[slot(id)].orders_rejected += 1;
+                        if id == MM_ID {
+                            if let Some(mm) = self.mm.as_mut() {
+                                mm.on_reject(order.id);
+                            }
+                        } else if id == ADAPTIVE_ID {
+                            if let Some((a, _)) = self.adaptive.as_mut() {
+                                a.on_reject(order.id);
+                            }
+                        }
+                    }
+                    Ok(fills) => {
+                        self.per_agent[slot(id)].orders_placed += 1;
+                        if self.is_scored(id) {
+                            self.scorer.record_order(
+                                id as u64,
+                                order.id,
+                                aggressive,
+                                order.timestamp,
+                            );
+                        }
+                        self.stats.trades += fills.len() as u64 / 2;
+                        for fill in fills {
+                            self.on_fill(&fill);
+                        }
+                    }
+                }
+            }
+            AgentAction::CancelOrder {
+                order_id,
+                timestamp,
+            } => match self.exchange.cancel(order_id) {
+                Ok(()) => {
+                    self.per_agent[slot(id)].cancels += 1;
+                    if self.is_scored(id) {
+                        self.scorer.record_cancel(id as u64, order_id, timestamp);
+                    }
+                }
+                Err(_) => self.per_agent[slot(id)].cancels_not_found += 1,
+            },
+        }
+    }
+
+    /// Passes one fill to its owner and to the trust scorer.
+    fn on_fill(&mut self, f: &Fill) {
+        let st = &mut self.per_agent[slot(f.agent_id)];
+        if f.maker {
+            st.maker_fills += 1;
+        } else {
+            st.taker_fills += 1;
+        }
+        st.filled_quantity += f.quantity;
+
+        if self.is_scored(f.agent_id) {
+            self.scorer.record_fill(
+                f.agent_id as u64,
+                f.order_id,
+                f.side,
+                f.price,
+                f.timestamp,
+                f.order_done,
+            );
+            if f.maker {
+                self.stats.scored_maker_fills += 1;
+            } else {
+                self.stats.scored_taker_fills += 1;
+            }
+        }
+        if f.agent_id == MM_ID {
+            self.mm_counterparty_fills[slot(f.counterparty)] += 1;
+            if let Some(mm) = self.mm.as_mut() {
+                mm.on_fill(
+                    f.order_id,
+                    f.side,
+                    f.price,
+                    f.quantity,
+                    self.current_mid,
+                    f.order_done,
+                );
+            }
+        } else if f.agent_id == ADAPTIVE_ID {
+            if let Some((a, _)) = self.adaptive.as_mut() {
+                a.on_fill(f.order_id, f.quantity, f.order_done);
+            }
+        }
+    }
+
+    fn finish(self) -> SimResult {
+        let events = self.stats.events.max(1) as f64;
+        let mm = self.mm.as_ref().map(|mm| {
+            let mean_inv = self.inv_sum / events;
+            let (bid_fills, ask_fills) = mm.fill_counts();
+            MmSummary {
+                pnl: mm.get_pnl(self.current_mid),
+                inventory: mm.get_inventory(),
+                adverse_selection_cost: mm.get_adverse_selection_cost(),
+                inventory_variance: (self.inv_sq_sum / events - mean_inv * mean_inv).max(0.0),
+                bid_fills,
+                ask_fills,
+                quotes_placed: mm.quotes_placed(),
+                quotes_skipped: mm.quotes_skipped(),
+                gamma: mm.gamma(),
+                kappa: mm.kappa(),
+                mean_effective_gamma: mm.mean_effective_gamma(),
+                max_variance_estimate: self.max_variance,
+                fills_by_counterparty: self
+                    .mm_counterparty_fills
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, &n)| n > 0)
+                    .map(|(i, &n)| (i as AgentId, n))
+                    .collect(),
+            }
+        });
+        let trust_scores = self
+            .scored
+            .iter()
+            .map(|&a| (a, self.scorer.get_trust_score(a as u64)))
+            .collect();
+        let (adaptive_q_table, adaptive_q_updates) = match self.adaptive {
+            Some((a, _)) => {
+                let updates = a.q_updates();
+                (Some(a.q_table), updates)
+            }
+            None => (None, 0),
+        };
+        let mut stats = self.stats;
+        stats.agents = self
+            .per_agent
+            .into_iter()
+            .filter(|a| a.events > 0 || a.maker_fills > 0)
+            .collect();
+        SimResult {
+            stats,
+            mm,
+            final_mid: self.current_mid,
+            final_best_bid: self.exchange.book().best_bid(),
+            final_best_ask: self.exchange.book().best_ask(),
+            trust_scores,
+            adaptive_q_table,
+            adaptive_q_updates,
+        }
+    }
+}
+
+/// Index of an agent's counters; ids outside the known range share the seed-book slot.
+fn slot(id: AgentId) -> usize {
+    let i = id as usize;
+    if i < AGENT_SLOTS {
+        i
+    } else {
+        0
+    }
+}

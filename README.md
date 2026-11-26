@@ -38,7 +38,7 @@ graph TD
         P --> C["Hawkes maximum likelihood and goodness of fit"]
     end
 
-    subgraph Engine["engine/ (Rust, driven by integration tests)"]
+    subgraph Engine["engine/ (Rust, run by sentinel-sim and the tests)"]
         H["Hawkes arrivals, hand-set parameters"] --> N["Noise trader"]
         H --> I["Informed trader"]
         H --> S["Spoofer"]
@@ -50,25 +50,26 @@ graph TD
         N -.->|"orders, cancels, fills"| T["Trust scorer"]
         I -.-> T
         S -.-> T
-        T -->|"mean trust of three agents"| M
+        T -->|"mean trust of the scored agents"| M
     end
 ```
 
 | Component | Location | What it does today |
 |---|---|---|
-| Order book | `engine/crates/core` | Price-time priority matching of limit orders on integer tick prices, with partial fills and cancel by id. Price levels are a `BTreeMap` of queues. An inbound single-producer, single-consumer ring buffer (`rtrb`) can queue messages; the book holds both ends, so it is used from one thread. |
+| Order book | `engine/crates/core` | Price-time priority matching of limit orders on integer tick prices, with partial fills and cancel by id. Price levels are a `BTreeMap` of queues. Each order carries its owner's id, which the book copies onto its trades together with the incoming order's side. An inbound single-producer, single-consumer ring buffer (`rtrb`) can queue messages; the book holds both ends, so it is used from one thread. |
 | Arrival process | `engine/crates/agents/src/hawkes.rs` | Univariate exponential Hawkes process sampled by Ogata thinning. |
 | Noise trader | `noise_trader.rs` | Random side and size; crosses the spread with a set probability, otherwise joins the best price on its own side. |
-| Informed trader | `informed_trader.rs` | Trades in the direction of a pre-drawn mean-reverting random signal when the signal is large enough. |
+| Informed trader | `informed_trader.rs` | Trades in the direction of a pre-drawn mean-reverting random signal when the signal is large enough; one signal value per arrival, as many as the run has steps. |
 | Spoofer | `spoofer.rs` | Places large orders behind the best price and cancels them after a random delay. |
-| Adaptive spoofer | `adaptive_spoofer.rs` | Tabular Q-learning variant, trained and evaluated in its own test. |
+| Adaptive spoofer | `adaptive_spoofer.rs` | Tabular Q-learning variant; its Q-table can be carried from one run to the next. |
 | Trust scorer | `trust_scorer.rs` | Per-agent score from markout, cancel ratio, order lifetime and aggressiveness. |
-| Market maker | `market_maker.rs` | Avellaneda-Stoikov quotes of size one, exponentially weighted variance estimate, trust-scaled risk aversion. |
+| Market maker | `market_maker.rs` | Avellaneda-Stoikov quotes of size one, cancelled and replaced together every 0.1 s; exponentially weighted variance estimate; trust-scaled risk aversion. |
+| Runner | `agents/src/sim.rs`, `agents/src/bin/sentinel-sim.rs` | The one simulation loop: the agent with the earliest next event acts, each fill goes to both owners and to the trust scorer, and rejected orders are counted. `sentinel-sim` runs one seed, the regime sweep or the phase-boundary grid, and writes CSV. |
 | Data pipeline | `analysis/sentinel_analysis/data` | Fetches Binance depth snapshots and trades and writes a Parquet event stream with a manifest. |
 | Calibration | `analysis/sentinel_analysis/hawkes` | Univariate exponential Hawkes fit (L-BFGS-B, several starting points), time-rescaling, Kolmogorov-Smirnov and Ljung-Box checks. Its output is not read by the Rust engine. |
 | Monitoring | `monitoring/`, `agents/src/metrics.rs` | A Prometheus exporter (`metrics` feature) and a Prometheus and Grafana compose file. No program starts the exporter. |
 
-The simulation loop is in `engine/crates/agents/tests/`; there is no simulation program yet.
+Every test and the `sentinel-sim` command run the simulation through `sentinel_agents::sim::run`.
 
 ### Adversary model
 
@@ -87,15 +88,17 @@ the trust scorer.
 
 **Adaptive spoofer.** An ε-greedy tabular Q-learner over 9 states (its own trust score in three
 bands and the spread in three bands) and 5 actions: place a bid or an ask behind the best price,
-cancel its oldest order, place a 10-lot order at a best price, or wait. Its reward is the quantity
-its order fills on arrival plus 100 times the change in its own trust score. It is trained alone
-on a book seeded with two resting orders.
+cancel its oldest order, place a 10-lot order at a best price, or wait. The reward for an action,
+credited at its next arrival, is the quantity of its orders filled in between, resting or incoming,
+plus 100 times the change in its own trust score. It is run against the market maker alone, on a
+book seeded with two resting orders.
 
 **Informed trader.** Trades in the direction of a signal drawn before the run.
 
 **Defender.** The trust scorer keeps rolling windows of 100 events per agent and is told the true
 owner of each order it records, so it has more information than a market maker watching an
-anonymous book. Its four components carry equal weight:
+anonymous book. It receives the fills of resting and of incoming orders, and only cancels that
+succeed. Its four components carry equal weight:
 
 - markout: the mean price move in the agent's favour five simulation steps after its fills,
   mapped through a sigmoid, so that favourable moves for the agent lower its trust;
@@ -103,8 +106,8 @@ anonymous book. Its four components carry equal weight:
 - order lifetime: mean time from placement to cancel or fill, mapped as `1 − exp(−t / 1 s)`;
 - aggressiveness: the share of orders that cross the spread.
 
-The market maker receives one number, the mean score of the three agents, not a score for each
-counterparty.
+The market maker receives one number, the mean score of the agents being scored (three in the
+standard configuration), not a score for each counterparty.
 
 ## Results
 
@@ -112,14 +115,18 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 24 Rust tests pass and one long-running sweep is marked ignored: 7 order book unit
-  tests, 3 property-based tests (1,000 cases each: quantity conservation checked against the book's
-  own resting orders, non-negative balances, price-time priority), 9 agent unit tests and 5 simulation tests. 19 Python tests cover the data
-  pipeline, kernels, likelihood, calibration and goodness-of-fit code. Several simulation tests
-  check little about what a run produces, and one contains no assertion.
-- **Determinism.** Each agent draws from its own seeded generator. Rerunning the 500-seed sweep
-  in debug builds on Windows 11 and on Linux (WSL2), on the same machine, reproduces its committed
-  output file exactly. Other hardware has not been compared.
+- **Tests.** 48 Rust tests pass: 10 order book unit tests, 3 property-based tests (1,000 cases
+  each: quantity conservation checked against the book's own resting orders, non-negative
+  balances, price-time priority), 20 agent unit tests, 13 simulation tests and 2 fixed-seed
+  fingerprint tests. The simulation tests check mechanics and counts (fill attribution, which
+  parameters reach the market maker, rejected orders, the trust score reaching γ) and never
+  whether the trust modifier helps. Each regression test was checked by putting the old behaviour
+  back into the code and confirming that the test fails. 19 Python tests cover the data
+  pipeline, kernels, likelihood, calibration and goodness-of-fit code.
+- **Determinism.** Each agent draws from its own generator, derived from the run's seed. The
+  500-seed regime sweep (`sentinel-sim sweep`, release build) gives byte-identical output on
+  Windows 11 and on Linux (WSL2) on the same machine, and with 1 or 7 threads. Two fixed-seed runs
+  are checked against recorded counts, P&L and final prices by a test. Other hardware has not been compared.
 - **Continuous integration.** On each push and pull request to `master`, on Linux: `rustfmt`,
   `clippy` with warnings as errors, Rust tests with and without the `metrics` feature, Python
   tests, and a documentation check.
@@ -128,9 +135,6 @@ Results: planned.
   wording.
 - **Benchmarks.** Criterion benchmarks and a latency harness are in `engine/crates/core`. No
   latency or throughput figure is reported.
-
-`engine/benches/results/` holds the output files of the simulation sweeps. They are used to detect
-changes in behaviour and are not results (see [Limitations](#limitations)).
 
 ## Quick start
 
@@ -144,8 +148,16 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-`cargo test` includes the 500-seed sweep, which rewrites
-`engine/benches/results/sweep_results.csv`.
+To run the simulation (output is simulated, in ticks):
+
+```bash
+cargo run --release -p sentinel-agents --bin sentinel-sim -- run --seed 42 --steps 5000
+cargo run --release -p sentinel-agents --bin sentinel-sim -- sweep --out sweep.csv
+```
+
+`sweep` runs three parameter regimes for 500 seeds each, once with the trust modifier off and once
+at `s = 10`, and writes one row per seed. It computes no test statistic. `phase-boundary` does the
+same over a 30-cell grid of spoofer and noise-trader intensities.
 
 Then the Python package and the documentation check. On Linux or macOS, from `sentinel/engine`
 (Debian and Ubuntu need the `python3-venv` package):
@@ -181,15 +193,14 @@ yet fixed, and there is no paper.
 
 Planned, in order:
 
-1. One reusable simulation runner with the loop defects listed below corrected.
-2. Engine cleanup: error handling, and a decision on the inbound queue and the metrics exporter.
-3. A market maker metric with stated units and baseline: markout a fixed horizon after each fill,
-   realised spread, profit and loss, and inventory risk.
-4. An informed trader whose signal is related to the future price.
-5. A view of book depth for the agents, and a spoofer that profits from the reaction it causes.
-6. A calibration that recovers known parameters on synthetic data, and a statement of what the
+1. Engine cleanup: error handling, and a decision on the inbound queue and the metrics exporter.
+2. Market maker inputs in consistent units, and a metric with stated units and baseline: markout a
+   fixed horizon after each fill, realised spread, profit and loss, and inventory risk.
+3. An informed trader whose signal is related to the future price.
+4. A view of book depth for the agents, and a spoofer that profits from the reaction it causes.
+5. A calibration that recovers known parameters on synthetic data, and a statement of what the
    market data sample can support.
-7. A written hypothesis, test, sample size and pass criterion, then the experiments.
+6. A written hypothesis, test, sample size and pass criterion, then the experiments.
 
 ## Limitations
 
@@ -199,28 +210,24 @@ Simulation:
   behaviour. The spoofer affects the market maker only when its order becomes, or is priced at,
   a best price. The simulator therefore cannot yet show harm from spoofing.
 - The adaptive spoofer is not rewarded for moving the price.
-- The adaptive spoofer's test creates a market maker but never passes it a price, so the market
-  maker places no quotes there. The spoofer can trade only with the seeded orders and its own.
-- The informed trader's signal is unrelated to the price, and it stops trading after its 1,000
-  signal values are used.
-- The market maker infers which side of its quote filled from the trade price instead of from the
-  incoming order's side, which can assign a fill to the wrong side.
-- The sweep setting named `mm_gamma` is passed to the market maker as κ, the order-arrival decay
-  parameter; γ is 0.1 in every regime.
-- The simulation tests record a fill for the owner of the incoming order only; fills of resting
-  orders do not reach the trust scorer.
-- Order ids are drawn from per-agent ranges 10,000 apart, which would collide in longer runs, and
-  the loop ignores a rejected order.
-- The adaptive spoofer stamps orders in whole seconds while the other agents use microseconds.
-  Its test passes the step number to the trust scorer as a time and marks every order as passive.
+- The informed trader's signal is unrelated to the price.
+- The market maker's inputs mix units: its variance estimate is the variance of the mid-price
+  change per event, in ticks squared, while the time left in the session is in seconds. Its
+  inventory term γσ²(T − t) is at least 50 ticks per lot at the start of a 5,000-event session,
+  and its quotes can be thousands of ticks wide. In every run recorded so far it ends with as many
+  bid fills as ask fills and zero inventory. In the standard configuration (seed 42, `s = 10`,
+  2,000 events) the mid-price moves from 100,000 to about 153,700 ticks. It does not place a quote priced below
+  one tick, and the spoofer skips an order that would be priced there.
+- The regime parameters are those the earlier sweeps used: γ = 0.1 in every regime and κ = 1.0,
+  1.0 and 0.05. They have not been chosen for the research question.
 
 Metric and statistics:
 
 - The quantity recorded as adverse-selection cost compares each fill with the mid-price at the
   moment of the fill. It measures the spread captured, and a wider spread lowers it by
   construction.
-- The sweeps apply Welch's test to seed-paired runs, do not correct for the 30 comparisons of the
-  parameter grid, and one test asserts a threshold on the test statistic.
+- The sweep commands write per-seed outputs only. No hypothesis, test, sample size or correction
+  for the 30 comparisons of the grid has been fixed yet.
 
 Data and calibration:
 

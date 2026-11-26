@@ -1,8 +1,8 @@
-use crate::action::AgentAction;
+use crate::action::{micros, AgentAction};
 use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
-use sentinel_core::order::{Order, Side};
+use sentinel_core::order::{order_id, AgentId, Order, Side};
 
 pub struct NoiseTrader {
     hawkes: HawkesSimulator,
@@ -10,7 +10,8 @@ pub struct NoiseTrader {
     p_cross_spread: f64,
     min_qty: u64,
     max_qty: u64,
-    next_order_id: u64,
+    agent_id: AgentId,
+    next_seq: u64,
     next_arrival_time: Option<f64>,
 }
 
@@ -21,7 +22,7 @@ impl NoiseTrader {
         p_cross_spread: f64,
         min_qty: u64,
         max_qty: u64,
-        start_order_id: u64,
+        agent_id: AgentId,
     ) -> Self {
         Self {
             hawkes,
@@ -29,7 +30,8 @@ impl NoiseTrader {
             p_cross_spread,
             min_qty,
             max_qty,
-            next_order_id: start_order_id,
+            agent_id,
+            next_seq: 0,
             next_arrival_time: None,
         }
     }
@@ -46,7 +48,7 @@ impl NoiseTrader {
         let current_time = self.next_event_time(rng);
         self.next_arrival_time = None;
 
-        let timestamp = (current_time * 1_000_000.0) as u64;
+        let timestamp = micros(current_time);
 
         let is_bid = rng.random_bool(self.p_bid);
         let side = if is_bid { Side::Bid } else { Side::Ask };
@@ -70,13 +72,14 @@ impl NoiseTrader {
         };
 
         let order = Order {
-            id: self.next_order_id,
+            id: order_id(self.agent_id, self.next_seq),
+            agent_id: self.agent_id,
             side,
             price,
             quantity,
             timestamp,
         };
-        self.next_order_id += 1;
+        self.next_seq += 1;
 
         Some(AgentAction::PlaceOrder(order))
     }

@@ -6,5 +6,6 @@ pub mod market_maker;
 #[cfg(feature = "metrics")]
 pub mod metrics;
 pub mod noise_trader;
+pub mod sim;
 pub mod spoofer;
 pub mod trust_scorer;

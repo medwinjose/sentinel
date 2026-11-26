@@ -1,8 +1,8 @@
-use crate::action::AgentAction;
+use crate::action::{micros, AgentAction};
 use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
-use sentinel_core::order::{Order, Side};
+use sentinel_core::order::{order_id, AgentId, Order, Side};
 use std::collections::VecDeque;
 
 /// Spoofer Agent
@@ -16,7 +16,7 @@ pub struct SpooferConfig {
     pub distance_from_touch: i64,
     pub min_qty: u64,
     pub max_qty: u64,
-    pub start_order_id: u64,
+    pub agent_id: AgentId,
     pub min_dwell_time: f64,
     pub max_dwell_time: f64,
     pub p_accidental_fill: f64,
@@ -28,7 +28,8 @@ pub struct Spoofer {
     distance_from_touch: i64,
     min_qty: u64,
     max_qty: u64,
-    next_order_id: u64,
+    agent_id: AgentId,
+    next_seq: u64,
     min_dwell_time: f64,
     max_dwell_time: f64,
     p_accidental_fill: f64,
@@ -47,7 +48,8 @@ impl Spoofer {
             distance_from_touch: config.distance_from_touch,
             min_qty: config.min_qty,
             max_qty: config.max_qty,
-            next_order_id: config.start_order_id,
+            agent_id: config.agent_id,
+            next_seq: 0,
             min_dwell_time: config.min_dwell_time,
             max_dwell_time: config.max_dwell_time,
             p_accidental_fill: config.p_accidental_fill,
@@ -78,7 +80,7 @@ impl Spoofer {
             if cancel_time <= current_time {
                 self.cancel_queue.pop_front();
                 return Some(AgentAction::CancelOrder {
-                    timestamp: (cancel_time * 1_000_000.0) as u64,
+                    timestamp: micros(cancel_time),
                     order_id,
                 });
             }
@@ -86,7 +88,7 @@ impl Spoofer {
 
         // Otherwise it's an arrival
         self.next_arrival_time = None; // Reset so next call generates a new arrival
-        let timestamp = (current_time * 1_000_000.0) as u64;
+        let timestamp = micros(current_time);
 
         let is_bid = rng.random_bool(self.p_bid);
         let side = if is_bid { Side::Bid } else { Side::Ask };
@@ -111,14 +113,20 @@ impl Spoofer {
             }
         };
 
+        // Behind a best bid close to zero the price would be invalid; skip the arrival.
+        if price < 1 {
+            return None;
+        }
+
         let order = Order {
-            id: self.next_order_id,
+            id: order_id(self.agent_id, self.next_seq),
+            agent_id: self.agent_id,
             side,
             price,
             quantity,
             timestamp,
         };
-        self.next_order_id += 1;
+        self.next_seq += 1;
 
         // Schedule a cancellation
         let dwell_time = rng.random_range(self.min_dwell_time..=self.max_dwell_time);
@@ -148,7 +156,7 @@ mod tests {
             distance_from_touch: 50,
             min_qty: 100,
             max_qty: 500,
-            start_order_id: 1,
+            agent_id: 1,
             min_dwell_time: 0.1,
             max_dwell_time: 0.5,
             p_accidental_fill: 0.05,
@@ -156,6 +164,27 @@ mod tests {
         let agent = Spoofer::new(hawkes, config);
         let rng = StdRng::seed_from_u64(42);
         (agent, rng)
+    }
+
+    #[test]
+    fn test_never_places_non_positive_price() {
+        let (mut agent, mut rng) = setup_agent();
+        let mut book = OrderBook::new();
+        // Best bid 10 ticks: an order 50 ticks behind it would be priced at -40.
+        book.add_limit_order(Order {
+            id: 1,
+            agent_id: 0,
+            side: Side::Bid,
+            price: 10,
+            quantity: 1,
+            timestamp: 0,
+        })
+        .unwrap();
+        for _ in 0..500 {
+            if let Some(AgentAction::PlaceOrder(o)) = agent.pop_action(&mut rng, &book) {
+                assert!(o.price >= 1, "price {}", o.price);
+            }
+        }
     }
 
     #[test]

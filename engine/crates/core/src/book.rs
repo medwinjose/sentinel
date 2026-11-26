@@ -117,6 +117,9 @@ impl OrderBook {
                         trades.push(Trade {
                             maker_order_id: resting_ask.id,
                             taker_order_id: order.id,
+                            maker_agent_id: resting_ask.agent_id,
+                            taker_agent_id: order.agent_id,
+                            taker_side: order.side,
                             price: ask_price,
                             quantity: fill_qty,
                             timestamp: order.timestamp,
@@ -173,6 +176,9 @@ impl OrderBook {
                         trades.push(Trade {
                             maker_order_id: resting_bid.id,
                             taker_order_id: order.id,
+                            maker_agent_id: resting_bid.agent_id,
+                            taker_agent_id: order.agent_id,
+                            taker_side: order.side,
                             price: bid_price,
                             quantity: fill_qty,
                             timestamp: order.timestamp,
@@ -250,6 +256,7 @@ mod tests {
     fn create_order(id: u64, side: Side, price: i64, quantity: u64) -> Order {
         Order {
             id,
+            agent_id: 1,
             side,
             price,
             quantity,
@@ -381,6 +388,25 @@ mod tests {
         assert_eq!(book.best_ask(), None);
         assert!(!book.orders.contains_key(&1));
         assert!(!book.orders.contains_key(&2));
+    }
+
+    #[test]
+    fn test_trade_carries_owners_and_aggressor_side() {
+        let mut book = OrderBook::new();
+        let mut maker = create_order(1, Side::Bid, 100, 10);
+        maker.agent_id = 7;
+        book.add_limit_order(maker).unwrap();
+        let mut taker = create_order(2, Side::Ask, 100, 4);
+        taker.agent_id = 9;
+        let trades = book.add_limit_order(taker).unwrap();
+        assert_eq!(trades.len(), 1);
+        assert_eq!(trades[0].maker_agent_id, 7);
+        assert_eq!(trades[0].taker_agent_id, 9);
+        assert_eq!(trades[0].taker_side, Side::Ask);
+        assert_eq!(trades[0].maker_side(), Side::Bid);
+        assert_eq!(book.order(1).map(|o| o.quantity), Some(6));
+        assert_eq!(book.resting_quantity(Side::Bid), 6);
+        assert_eq!(book.resting_quantity(Side::Ask), 0);
     }
 
     #[test]

@@ -1,8 +1,8 @@
-use crate::action::AgentAction;
+use crate::action::{micros, AgentAction};
 use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
-use sentinel_core::order::{Order, Side};
+use sentinel_core::order::{order_id, AgentId, Order, Side};
 
 /// Informed Trader
 ///
@@ -16,7 +16,8 @@ pub struct InformedTrader {
     confidence_threshold: f64,
     min_qty: u64,
     max_qty: u64,
-    next_order_id: u64,
+    agent_id: AgentId,
+    next_seq: u64,
     next_arrival_time: Option<f64>,
 }
 
@@ -27,7 +28,7 @@ impl InformedTrader {
         confidence_threshold: f64,
         min_qty: u64,
         max_qty: u64,
-        start_order_id: u64,
+        agent_id: AgentId,
         rng: &mut R,
     ) -> Self {
         let mut signal_array = Vec::with_capacity(num_steps);
@@ -47,12 +48,24 @@ impl InformedTrader {
             confidence_threshold,
             min_qty,
             max_qty,
-            next_order_id: start_order_id,
+            agent_id,
+            next_seq: 0,
             next_arrival_time: None,
         }
     }
 
+    /// Number of signal values, one per arrival of this agent.
+    pub fn signal_len(&self) -> usize {
+        self.signal_array.len()
+    }
+
+    /// Time of this agent's next arrival, or `f64::INFINITY` once every
+    /// signal value has been used, so that an exhausted trader is no longer
+    /// scheduled and draws no further arrivals.
     pub fn next_event_time<R: RngExt>(&mut self, rng: &mut R) -> f64 {
+        if self.signal_index >= self.signal_array.len() {
+            return f64::INFINITY;
+        }
         let t = self
             .next_arrival_time
             .unwrap_or_else(|| self.hawkes.next_arrival(rng));
@@ -61,16 +74,15 @@ impl InformedTrader {
     }
 
     /// Generates the next action. Returns `None` if it decides not to trade (signal below threshold)
-    /// or if it runs out of signals.
+    /// or if it has run out of signals.
     pub fn pop_action<R: RngExt>(&mut self, rng: &mut R, book: &OrderBook) -> Option<AgentAction> {
-        let current_time = self.next_event_time(rng);
-        self.next_arrival_time = None;
-
-        let timestamp = (current_time * 1_000_000.0) as u64;
-
         if self.signal_index >= self.signal_array.len() {
             return None;
         }
+        let current_time = self.next_event_time(rng);
+        self.next_arrival_time = None;
+
+        let timestamp = micros(current_time);
 
         let current_signal = self.signal_array[self.signal_index];
         self.signal_index += 1;
@@ -90,13 +102,14 @@ impl InformedTrader {
         };
 
         let order = Order {
-            id: self.next_order_id,
+            id: order_id(self.agent_id, self.next_seq),
+            agent_id: self.agent_id,
             side,
             price,
             quantity,
             timestamp,
         };
-        self.next_order_id += 1;
+        self.next_seq += 1;
 
         Some(AgentAction::PlaceOrder(order))
     }
@@ -154,5 +167,19 @@ mod tests {
 
         // Assert we actually generated some orders
         assert!(bid_count + ask_count > 0);
+    }
+
+    #[test]
+    fn test_exhausted_trader_is_not_scheduled() {
+        let hawkes = HawkesSimulator::new(1.0, 0.5, 1.5);
+        let mut rng = StdRng::seed_from_u64(7);
+        let mut agent = InformedTrader::new(hawkes, 10, 0.5, 10, 50, 1, &mut rng);
+        let book = OrderBook::new();
+        for _ in 0..10 {
+            assert!(agent.next_event_time(&mut rng).is_finite());
+            let _ = agent.pop_action(&mut rng, &book);
+        }
+        assert_eq!(agent.next_event_time(&mut rng), f64::INFINITY);
+        assert_eq!(agent.pop_action(&mut rng, &book), None);
     }
 }

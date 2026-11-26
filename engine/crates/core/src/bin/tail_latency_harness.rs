@@ -15,6 +15,7 @@ fn main() {
     for i in 1..=100_000 {
         let _ = book.add_limit_order(Order {
             id: i,
+            agent_id: 0,
             side: Side::Bid,
             price: 100_000 - (i as i64 % 1000),
             quantity: 10,
@@ -26,6 +27,7 @@ fn main() {
         // Insert passive
         let order = Order {
             id: i,
+            agent_id: 0,
             side: Side::Bid,
             price: 90_000 - (i as i64 % 1000),
             quantity: 10,
@@ -46,6 +48,7 @@ fn main() {
         // Cross
         let aggressive = Order {
             id: i + 10_000_000,
+            agent_id: 0,
             side: Side::Ask,
             price: 80_000, // aggressive
             quantity: 10,

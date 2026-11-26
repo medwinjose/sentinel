@@ -737,7 +737,6 @@ version = "0.1.0"
 dependencies = [
  "prometheus",
  "rand 0.10.2",
- "rayon",
  "sentinel-core",
  "tiny_http",
 ]
