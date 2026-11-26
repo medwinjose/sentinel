@@ -33,3 +33,4 @@ All notable changes to this project are documented here. The format follows
 - Session working notes, root scratch files, the superseded N = 30 ablation CSV and two empty
   placeholder crates.
 - The placeholder `sentinel-agents` binary, which only printed a greeting.
+- A hand-written order-book timing example superseded by the Criterion benchmark of the same name.
