@@ -100,8 +100,8 @@ def preprocess_l2_data(
         df = pd.DataFrame(columns=["timestamp", "price", "size", "side", "event_type"])
     else:
         df_raw = pd.DataFrame(events)
-        df_raw.sort_values(
-            by=["raw_time_ms", "event_type"], ascending=[True, True], inplace=True
+        df_raw = df_raw.sort_values(
+            by=["raw_time_ms", "event_type"], ascending=[True, True]
         )
 
         # Convert raw timestamps to relative seconds from base_time_ms
@@ -111,7 +111,7 @@ def preprocess_l2_data(
         df["size"] = df_raw["size"].astype(np.float64)
         df["side"] = df_raw["side"].astype(str)
         df["event_type"] = df_raw["event_type"].astype(str)
-        df.reset_index(drop=True, inplace=True)
+        df = df.reset_index(drop=True)
 
     # Output directory handling
     target_dir = processed_dir if processed_dir else get_default_processed_dir()
