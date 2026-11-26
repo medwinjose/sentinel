@@ -1,9 +1,19 @@
 # Security Policy
 
-## Threat Model
+## Scope
 
-SENTINEL is an offline, self-contained simulator and analytical pipeline. It is **not** currently designed to be exposed to the public internet or untrusted adversarial network traffic (other than the simulated agents inside the engine).
+SENTINEL is an offline simulator and analysis pipeline. It does not trade, place orders on any
+exchange or handle credentials. The only network activity is:
 
-### Reporting a Vulnerability
+- `analysis/sentinel_analysis/data/fetch_binance_l2.py`, which reads Binance's public market-data
+  REST endpoints;
+- the optional Prometheus exporter (`metrics` feature), which serves plain HTTP on a local port
+  once something starts it;
+- the docker-compose monitoring stack, whose Grafana uses default credentials. Keep it on
+  localhost.
 
-If you happen to discover a security vulnerability within SENTINEL (e.g., something that could lead to RCE in the metrics exporter if run locally), please open an issue. I'll take a look when I have time!
+None of these is designed to face untrusted network traffic.
+
+## Reporting a vulnerability
+
+Please open a GitHub issue describing the problem.

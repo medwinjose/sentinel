@@ -1,21 +1,32 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No version has been released yet.
 
 ## [Unreleased]
 
 ### Added
-- **Core Engine**: Implemented high-performance Limit Order Book (LOB) matching engine in Rust.
-- **Python Pipeline**: Built a data pipeline to fetch and process Binance L2 aggTrades.
-- **Hawkes Calibration**: Added Maximum Likelihood Estimation (MLE) to fit Hawkes processes to empirical crypto order flow.
-- **Agent Ecology**: Added `NoiseTrader`, `InformedTrader`, and `Spoofer` agents for LOB simulation.
-- **Trust Scorer**: Added real-time toxicity and cancel-ratio evaluation metrics.
-- **Market Maker**: Built a trust-aware Avellaneda-Stoikov market maker.
-- **Monitoring**: Wired up Prometheus metrics export and a local Grafana dashboard.
-- **Statistical Analysis**: Setup Rayon-based multi-seed ablation tests.
+- Price-time priority limit order book in Rust (`sentinel-core`) with an inbound SPSC ring buffer.
+- Hawkes-driven agents: noise trader, directional trader, spoofer, and a tabular Q-learning
+  spoofer (`sentinel-agents`).
+- Per-agent trust scorer (markout, cancel ratio, order lifetime, aggressiveness).
+- Avellaneda-Stoikov market maker whose risk aversion scales with the agents' mean trust score.
+- Multi-seed regime sweep and a 30-cell phase-boundary sweep, both run as Rust tests.
+- Property-based tests of order book invariants (`proptest`).
+- Python pipeline for Binance BTCUSDT depth and trades, Hawkes MLE calibration and
+  goodness-of-fit checks.
+- Prometheus exporter module and a docker-compose Prometheus/Grafana stack (not yet connected).
+- CI running rustfmt, clippy and the Rust tests.
 
 ### Fixed
-- Fixed AS variance estimator blowing up in thin-book conditions by adding tick-derived clamps.
+- Clamped the market maker's variance estimate and spread, which grew without bound in thin books.
+- Ecology tests updated to the spoofer's config-struct constructor; they did not compile.
+- The quantity-conservation property test now asserts conservation instead of discarding the sum.
+
+### Changed
+- README rewritten to describe the code as it is; earlier result and latency figures withdrawn
+  pending fixes to the simulation and its metric.
+
+### Removed
+- Session working notes, root scratch files, the superseded N = 30 ablation CSV and two empty
+  placeholder crates.

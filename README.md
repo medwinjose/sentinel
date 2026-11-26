@@ -1,122 +1,143 @@
 # SENTINEL
 
-> Trust-aware adversarial market microstructure simulator & high-performance limit order book engine.
+> A deterministic limit-order-book simulator for studying how a market maker can defend against spoofing and toxic order flow.
 
 [![CI](https://github.com/medwinjose/sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/medwinjose/sentinel/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Rust](https://img.shields.io/badge/Rust-1.80+-orange.svg)](https://www.rust-lang.org/)
-[![Python](https://img.shields.io/badge/Python-3.14+-blue.svg)](https://www.python.org/)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-## Overview
+## Status
 
-SENTINEL is a personal research environment I built to study adversarial market microstructures and develop robust liquidity provision strategies. 
+SENTINEL is a research environment under active development. **It has no validated result yet.**
+An audit of the code found defects in the simulation loop and in the metric the earlier sweeps used;
+they are being fixed before any experiment is reported (see [Roadmap](#roadmap)). Earlier README
+figures (an ablation at N = 500 seeds per regime, a 30-cell phase-boundary map and latency figures)
+have been withdrawn for the reasons listed under [Known limitations](#known-limitations).
 
-In modern electronic limit order books (LOBs), automated market makers (MMs) provide critical liquidity. However, this liquidity provision is constantly under attack by adversarial actors - informed traders picking off stale quotes and spoofers injecting toxic, deceptive order flow to manipulate the spread. 
+## Problem
 
-I built SENTINEL to model these dynamics. It combines a custom high-performance Limit Order Book (LOB) written in Rust with a Python data pipeline that calibrates self-exciting Hawkes processes from Binance data.
+A market maker (MM) quoting both sides of a limit order book earns the spread but loses to
+counterparties who trade on information, and its quotes can be distorted by spoofers who place
+and cancel large orders they never mean to fill. The question SENTINEL is built to study: if the
+MM scores the order flow it sees for signs of manipulation, and widens its quotes when that
+score is low, does it lose less to toxic flow than an MM that does not, and what does the
+protection cost in calm markets?
 
-### Features
-- **High-Performance LOB Core**: A strict, zero-allocation (steady state), deterministic matching engine written in Rust, achieving sub-microsecond latency.
-- **Hawkes-Calibrated Noise Flow**: A Python data pipeline that calibrates multidimensional Hawkes processes from empirical Binance L2 data, projecting realistic self-exciting arrival rates into the simulator.
-- **Three-Agent Ecology**: Rust agents simulating distinct market participants:
-  - `NoiseTrader`: Provides the baseline background liquidity and volume.
-  - `InformedTrader`: Exploits directional signals to pick off the MM.
-  - `Spoofer`: Generates high-volume fleeting orders to distort the book shape.
-- **Trust & Toxicity Scoring**: A real-time engine that dynamically evaluates agent behaviour (cancel ratios, quote lifetimes) to produce a `[0, 1]` trust score.
-- **Trust-Aware Avellaneda-Stoikov MM**: An adaptive baseline MM that scales its risk aversion ($\gamma$) against the measured toxicity of the book, dynamically widening its spread to defend against spoofing and adverse selection.
+## What exists today
+
+**Rust engine (`engine/`)**
+- `sentinel-core`: a price-time priority limit order book. Bids and asks are
+  `BTreeMap<i64, VecDeque<Order>>` keyed by integer tick price, with a `HashMap` from order id to
+  order for cancels. Limit orders only; partial fills; cancel by id. An inbound SPSC ring buffer
+  (`rtrb`) can queue messages, but the book holds both ends, so today it is used from one thread.
+- `sentinel-agents`: agents driven by a univariate exponential Hawkes arrival process
+  (Ogata thinning), each with its own seeded RNG:
+  - `NoiseTrader`: random side and size, crosses the spread with a fixed probability.
+  - `InformedTrader`: trades in the direction of a pre-drawn random-walk signal. The signal does
+    not drive the price, so today this agent is directional flow, not informed flow.
+  - `Spoofer`: places large orders a fixed distance from the touch and cancels them after a
+    random dwell time.
+  - `AdaptiveSpoofer`: a tabular Q-learning variant, trained and evaluated in its own test;
+    it is not part of the market-maker comparison.
+  - `TrustScorer`: per-agent score in [0, 1] from post-fill markout, cancel ratio, order
+    lifetime and aggressiveness (equal weights).
+  - `AvellanedaStoikovMM`: reservation price and spread from the Avellaneda-Stoikov formulas, with
+    an EWMA variance estimate. Its risk aversion is scaled as
+    `γ_eff = γ · (1 + s · (1 − trust))`, where `trust` is the mean of the three agents' scores
+    and `s` is the modifier strength (`s = 0` is the baseline).
+- A Prometheus exporter (`metrics` feature, `agents/src/metrics.rs`) exists but is not called by
+  any binary yet.
+
+**Python (`analysis/`)**
+- `sentinel_analysis.data`: fetches Binance BTCUSDT depth snapshots and trades over the public
+  REST API and normalises them into a Parquet event stream with a provenance manifest.
+- `sentinel_analysis.hawkes`: Hawkes kernels, log-likelihood, MLE calibration (L-BFGS-B,
+  multi-start) and goodness-of-fit checks (time-rescaling, KS, Ljung-Box).
+- The calibration output is not used by the Rust engine; agent arrival parameters are set by hand.
+
+**Monitoring (`monitoring/`)**: a docker-compose file for Prometheus and Grafana with one
+dashboard. Nothing exports metrics to it yet.
 
 ## Architecture
 
 ```mermaid
 graph TD
-    subgraph Python Pipeline
-        A[Binance L2 Data] -->|AggTrades| B[Data Preprocessor]
-        B --> C[Hawkes MLE Calibration]
-        C -->|Kernel Parameters| D(Rust Simulator config)
+    subgraph Python ["analysis/ (offline)"]
+        A[Binance REST: depth + trades] --> B[Preprocess to Parquet]
+        B --> C[Hawkes MLE + goodness of fit]
     end
 
-    subgraph Rust Simulation Engine
-        D --> E{Agent Ecology}
-        E -->|Noise Flow| F[Noise Trader]
-        E -->|Directional Flow| G[Informed Trader]
-        E -->|Toxic Flow| H[Spoofer]
-        
-        F --> I[Order Book Core]
-        G --> I
-        H --> I
-        
-        I -->|LOB State & Trades| J[Trust Scorer]
-        J -->|Toxicity Metric| K[Avellaneda-Stoikov MM]
-        K -->|Liquidity| I
-    end
-    
-    subgraph Monitoring
-        I -.->|Telemetry| L(Prometheus / Grafana)
+    subgraph Rust ["engine/ (simulation, runs inside tests today)"]
+        H[Hawkes arrivals, hand-set parameters] --> N[NoiseTrader]
+        H --> I[InformedTrader]
+        H --> S[Spoofer]
+        N --> B2[Order book]
+        I --> B2
+        S --> B2
+        M[A-S market maker] --> B2
+        B2 -->|orders, cancels, fills| T[TrustScorer]
+        T -->|mean trust of the three agents| M
     end
 ```
 
-## Performance Benchmarks
+The simulation loop lives in the integration tests (`engine/crates/agents/tests/`), not in a
+binary; `sentinel-agents`'s `main` is a placeholder.
 
-The core order book matching engine is highly optimized, exhibiting sub-microsecond latency for standard operations on a pre-populated book (N=20,000 orders).
+## Known limitations
 
-| Operation | p50 (Mean) | Notes |
-| :--- | :--- | :--- |
-| **Insert** | 243 ns | Criterion batch size (SmallInput) |
-| **Cross (Partial)**| 531 ns | Crossing best ask with qty=1 |
-| **Cross (Full)**| 7.61 μs | Deep crossing (walking multiple levels) |
-| **Cancel** | 1.12 μs | Canceling middle of book |
+These are open defects, recorded so that nothing below is mistaken for a result:
 
-## Key Results
+1. **The "adverse-selection cost" metric measures spread capture, not adverse selection.** The MM
+   scores each fill against the mid-price at the moment of the fill. A wider spread therefore
+   lowers this "cost" mechanically, whether or not the MM is protected. Planned: mark out
+   against the mid a fixed horizon after the fill, and report P&L alongside it.
+2. **The MM infers its fill side from the trade price** instead of taking the opposite of the
+   aggressor's side, which misassigns fills when its quote is not at the best price.
+3. **The regime parameter named `mm_gamma` is passed as the MM's κ** (order-arrival decay);
+   γ is 0.1 in every regime.
+4. **The informed trader is not informed** (its signal is unrelated to the price) and stops
+   trading after 1,000 actions.
+5. **Hawkes calibration:** the saved fit did not move from its starting point, and the
+   univariate model fails its goodness-of-fit test on the data tried; the sample is 5,000
+   trades spanning about 24 minutes.
+6. **Statistics:** the earlier sweeps used Welch's test on seed-paired data, did not correct for
+   the 30 comparisons of the phase map, and one test asserts the significance of a result.
+7. **Performance:** no latency or allocation claim is made. The engine allocates on fills and on
+   new price levels, and the tail-latency harness records values at the Windows timer's 100 ns
+   resolution.
+8. `cargo test --workspace` runs the 500-seed regime sweep, which rewrites
+   `engine/benches/results/sweep_results.csv`. Planned: move it to an explicit command.
 
-Multi-regime ablation study (N=500 seeds per regime, Rayon-parallelised) comparing the unmodified Avellaneda-Stoikov baseline against the trust-aware modifier across three market conditions:
+`engine/benches/results/` holds the outputs of the earlier sweeps for reference only.
 
-| Regime | Mean AS Cost Δ | Welch's t | 95% CI | p < 0.01? |
-| :--- | :--- | :--- | :--- | :--- |
-| **Extreme Toxicity** | +10,844 ticks | 3.50 | [7,304 - 14,734] | ✓ |
-| Low Volatility | -8,211 ticks | -0.55 | [-23,067 - 4,964] | ✗ |
-| Medium Volatility | -421 ticks | -0.03 | [-16,520 - 16,188] | ✗ |
+## Quick start
 
-The trust-aware modifier significantly reduces adverse selection cost when toxic flow is high (Extreme Toxicity regime: spoofer λ₀=10, informed λ₀=5). In calmer regimes the modifier's spread-widening costs offset its protective benefit - this is the expected trade-off.
-
-*(Data sourced from [engine/benches/results/sweep_results.csv](engine/benches/results/sweep_results.csv))*
-
-### Phase-Boundary Analysis (N=1000 per cell)
-
-To map the exact profitability boundary, a 2D parameter sweep was conducted over Spoofer Activity (λ₀ = 0 to 10) and Noise Flow (λ₀ = 0.2 to 1.8). At N=1000 seeds per cell (30,000 paired simulations total):
-- The trust-aware modifier achieves statistically significant outperformance (p < 0.01) against the baseline strictly in the **high-toxicity, low-to-medium noise** phase space (Spoofer λ₀ ≥ 8, Noise λ₀ ≤ 1.0).
-- As noise flow increases, the signal-to-noise ratio degrades, causing the Trust Scorer to generate false positives. This shifts the phase boundary, requiring proportionally extreme toxicity to justify the modifier's spread-widening cost.
-
-*(See full grid in [engine/benches/results/phase_boundary_results.csv](engine/benches/results/phase_boundary_results.csv) and heatmap in [engine/benches/results/phase_boundary.png](engine/benches/results/phase_boundary.png))*
-
-## Testing & Quality Assurance
-
-SENTINEL enforces strict market mechanics through **Property-Based Testing** (`proptest`). The matching engine is fuzz-tested against thousands of randomized order interleavings to guarantee:
-- **Share Conservation**: Total shares bought across all fills must exactly equal total shares sold, with zero truncation.
-- **Ledger Invariants**: Traders cannot spend un-reserved capital or sell short without assets.
-- **Price-Time Priority**: Resting orders are always hit in strict price-time precedence, across arbitrarily deep books and partial fills.
-
-## Quick Start
-
-### 1. Clone & Build
 ```bash
 git clone https://github.com/medwinjose/sentinel.git
 cd sentinel/engine
-cargo build --release
+cargo build --workspace
+cargo test --workspace            # includes the 500-seed regime sweep; takes several minutes
+cargo test --workspace -- --ignored test_phase_boundary_sweep   # 30-cell sweep, long-running
+
+cd ../analysis
+python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+pytest
 ```
 
-### 2. Run Tests & Validation
-```bash
-cargo test --workspace
-```
+The monitoring stack (`monitoring/docker-compose.yml`) starts Prometheus on 9090 and Grafana on
+3000. Grafana's credentials in the compose file are the defaults (`admin`/`admin`); change them
+before exposing the port anywhere.
 
-### 3. Run with Monitoring
-To run the simulation with Prometheus metrics export enabled:
-```bash
-cargo run --features metrics
-```
-This exposes a `/metrics` endpoint on port `9100`. To view the live dashboards, bring up the monitoring stack:
-```bash
-cd ../monitoring
-docker-compose up -d
-```
-Access Grafana at [http://localhost:3000](http://localhost:3000) (default login: `admin`/`admin`).
+## Roadmap
+
+Planned, in order:
+1. Fix the simulation defects above and move the simulation loop out of the tests into one
+   reusable runner.
+2. Replace the metric with a horizon markout and P&L, both with stated units and baseline.
+3. Write the hypothesis, test, sample size and pass criterion before re-running any comparison.
+4. Decide what the Hawkes calibration can support with the available data, or state plainly that
+   arrival parameters are synthetic.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

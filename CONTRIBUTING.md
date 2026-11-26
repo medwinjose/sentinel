@@ -1,37 +1,40 @@
 # Contributing to SENTINEL
 
-Thanks for checking out SENTINEL. Since this is currently a solo research project and portfolio piece, I am not actively looking for large feature additions. However, if you spot a bug or want to tweak the LOB engine, feel free to open an issue or pull request.
+SENTINEL is a solo research project. Bug reports and small fixes are welcome as issues or pull
+requests; large feature additions are unlikely to be merged while the research design is settling.
 
-## Engineering Principles
+## Engineering rules
 
-I maintain a few personal engineering principles for this project to preserve the engine's integrity and deterministic guarantees. If you open a PR, please keep these in mind:
+1. **No `unwrap()` or `expect()` in non-test code.** Return `Result` or handle the case. Tests may
+   unwrap. (Open exception: `agents/src/metrics.rs` and `core/src/bin/tail_latency_harness.rs`
+   still use them.)
+2. **Deterministic simulation.** Every run is reproducible from its seed: no OS entropy
+   (`thread_rng`), wall-clock time or thread scheduling in agent logic.
+3. **Clean lints and formatting.**
+4. **Documentation describes the code as it is.** A planned change is written as "planned", and
+   every reported number names the command and the file it came from.
 
-1. **Zero `unwrap()` in Production**
-   - The LOB and agent logic must gracefully handle all error states. Return `Result` or use safe fallbacks. `unwrap()` is fine in `#[cfg(test)]` modules.
-   
-2. **Deterministic Execution**
-   - The simulation must be 100% reproducible given the same random seed.
-   - Do not rely on OS entropy (`thread_rng`), global system time, or multithreading race conditions for agent logic.
+## Checks
 
-3. **Pass Lints & Formatter**
-   - Ensure `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt` pass cleanly.
+From `engine/`:
 
-## Running the Test Suite
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features sentinel-agents/metrics -- -D warnings
+cargo test --workspace
+```
 
-To run the validation suite locally:
-   ```bash
-   cd engine
-   cargo fmt --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo clippy --workspace --all-targets --features sentinel-agents/metrics -- -D warnings
-   cargo test --workspace
-   cargo test --workspace --features sentinel-agents/metrics
-   ```
-4. Submit a Pull Request. CI will run the validation suite automatically.
+From `analysis/`:
 
-## Python Data Pipeline
+```bash
+pytest
+```
 
-If you are contributing to the `sentinel_analysis` Python package:
-- Ensure the code is formatted with `black`.
-- Run linting with `ruff check .`.
-- Ensure the test suite passes via `pytest`.
+From the repository root:
+
+```bash
+python scripts/check_docs.py
+```
+
+CI runs the same checks on every push and pull request to `master`.
