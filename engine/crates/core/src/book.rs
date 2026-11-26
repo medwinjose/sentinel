@@ -49,6 +49,26 @@ impl OrderBook {
         }
     }
 
+    /// The resting order with this id, with its remaining quantity.
+    pub fn order(&self, order_id: u64) -> Option<&Order> {
+        self.orders.get(&order_id)
+    }
+
+    /// Total quantity resting on one side, summed over the price-level
+    /// queues (not the id index), so it can be checked against `order`.
+    /// Linear in the number of resting orders on that side.
+    pub fn resting_quantity(&self, side: Side) -> u64 {
+        let levels = match side {
+            Side::Bid => &self.bids,
+            Side::Ask => &self.asks,
+        };
+        levels
+            .values()
+            .flat_map(|queue| queue.iter())
+            .map(|o| o.quantity)
+            .sum()
+    }
+
     /// Enqueue a message to the lock-free ring buffer (producer)
     pub fn enqueue_message(&mut self, msg: InboundMessage) -> Result<(), InboundMessage> {
         self.inbound_producer.push(msg).map_err(|e| match e {

@@ -78,17 +78,20 @@ proptest! {
             }
         }
 
-        let mut resting_bids = 0;
-        let mut resting_asks = 0;
+        // Every order the model expects to rest must rest in the book with
+        // the same remaining quantity, and every other order must be gone.
         for (id, qty) in order_quantities.iter() {
+            let in_book = book.order(*id).map(|o| o.quantity);
             if *qty > 0 {
-                if *order_sides.get(id).unwrap() == Side::Bid {
-                    resting_bids += qty;
-                } else {
-                    resting_asks += qty;
-                }
+                prop_assert_eq!(in_book, Some(*qty), "order {} remaining quantity", id);
+            } else {
+                prop_assert_eq!(in_book, None, "order {} should not rest", id);
             }
         }
+
+        // Quantities read from the book's own price levels.
+        let resting_bids = book.resting_quantity(Side::Bid);
+        let resting_asks = book.resting_quantity(Side::Ask);
 
         prop_assert_eq!(total_submitted_bids, total_traded_quantity + resting_bids + total_canceled_bids);
         prop_assert_eq!(total_submitted_asks, total_traded_quantity + resting_asks + total_canceled_asks);

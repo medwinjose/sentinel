@@ -113,8 +113,8 @@ Results: planned.
 ## Engineering
 
 - **Tests.** 24 Rust tests pass and one long-running sweep is marked ignored: 7 order book unit
-  tests, 3 property-based tests (1,000 cases each: quantity conservation, non-negative balances,
-  price-time priority), 9 agent unit tests and 5 simulation tests. 19 Python tests cover the data
+  tests, 3 property-based tests (1,000 cases each: quantity conservation checked against the book's
+  own resting orders, non-negative balances, price-time priority), 9 agent unit tests and 5 simulation tests. 19 Python tests cover the data
   pipeline, kernels, likelihood, calibration and goodness-of-fit code. Several simulation tests
   check little about what a run produces, and one contains no assertion.
 - **Determinism.** Each agent draws from its own seeded generator. Rerunning the 500-seed sweep
@@ -232,8 +232,6 @@ Data and calibration:
 
 Engineering:
 
-- The quantity-conservation property test compares trades with the test's own record of each
-  order, not with the quantities resting in the book.
 - No claim is made about latency or memory allocation. The book allocates when it fills orders and
   creates price levels, and cancelling takes time proportional to the orders at that price.
 - The metrics exporter, once started, listens on all network interfaces without authentication.

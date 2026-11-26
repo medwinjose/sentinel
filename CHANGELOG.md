@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The conservation property test compares with the book's own resting quantities, read
+  through the new `OrderBook::order` and `OrderBook::resting_quantity` queries.
 - README restructured around the problem, approach, architecture, results, engineering, quick
   start, roadmap and limitations, and checked against the code. It describes the adversary model
   as implemented, including that no agent can see book depth.
