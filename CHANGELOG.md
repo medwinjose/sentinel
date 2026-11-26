@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format follows
 - Python pipeline for Binance BTCUSDT depth and trades, Hawkes MLE calibration and
   goodness-of-fit checks.
 - Prometheus exporter module and a docker-compose Prometheus/Grafana stack (not yet connected).
-- CI running rustfmt, clippy and the Rust tests.
+- CI running rustfmt, clippy, the Rust tests, the Python tests and a documentation check.
 
 ### Fixed
 - Clamped the market maker's variance estimate and spread, which grew without bound in thin books.
@@ -26,13 +26,17 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
-- README rewritten to describe the code as it is; earlier result and latency figures withdrawn
-  pending fixes to the simulation and its metric.
-- README describes the adversary model as implemented, including that no agent can see book
-  depth, so spoofing cannot yet mislead the market maker.
+- README restructured around the problem, approach, architecture, results, engineering, quick
+  start, roadmap and limitations, and checked against the code. It describes the adversary model
+  as implemented, including that no agent can see book depth.
+- CONTRIBUTING states the build steps and the commit message standard.
+- SECURITY states the supported version and which network interfaces the monitoring tools use.
 
 ### Removed
-- Session working notes, root scratch files, the superseded N = 30 ablation CSV and two empty
+- Result figures previously in the README: an ablation at 500 seeds per regime and a 30-cell
+  phase-boundary map, both measured with a quantity that reflects spread capture rather than
+  adverse selection, and latency figures recorded at the 100 ns resolution of the Windows timer.
+- Working notes, root scratch files, the superseded N = 30 ablation CSV and two empty
   placeholder crates.
 - The placeholder `sentinel-agents` binary, which only printed a greeting.
 - A hand-written order-book timing example superseded by the Criterion benchmark of the same name.

@@ -14,21 +14,23 @@ requests; large feature additions are unlikely to be merged while the research d
 4. **Documentation describes the code as it is.** A planned change is written as "planned", and
    every reported number names the command and the file it came from.
 
-## Checks
+## Build and checks
 
 From `engine/`:
 
 ```bash
+cargo build --workspace
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features sentinel-agents/metrics -- -D warnings
 cargo test --workspace
 ```
 
-From `analysis/`:
+From `analysis/`, in a virtual environment with the package installed
+(`python -m pip install -e ".[dev]"`):
 
 ```bash
-pytest
+python -m pytest
 ```
 
 From the repository root:
@@ -37,4 +39,20 @@ From the repository root:
 python scripts/check_docs.py
 ```
 
-CI runs the same checks on every push and pull request to `master`.
+CI runs these checks on every push and pull request to `master`.
+
+## Commit messages
+
+```
+type(scope): summary in imperative mood
+
+- What changed and why, one fact per bullet (optional body).
+```
+
+- `type`: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore` or `style`.
+- `scope` (optional): the component changed, for example `book`, `matching`, `agents`, `spoofer`,
+  `mm`, `trust`, `hawkes`, `data`, `analysis`, `bench`, `monitoring`, `ci` or `docs`.
+- Summary: imperative mood, first word in lower case unless it is a proper noun, no final full
+  stop, at most 72 characters.
+- Body: wrapped at about 72 columns, facts only.
+- One logical change per commit, with its tests and documentation.
