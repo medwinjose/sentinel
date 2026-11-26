@@ -32,3 +32,4 @@ All notable changes to this project are documented here. The format follows
 ### Removed
 - Session working notes, root scratch files, the superseded N = 30 ablation CSV and two empty
   placeholder crates.
+- The placeholder `sentinel-agents` binary, which only printed a greeting.

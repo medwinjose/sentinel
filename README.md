@@ -121,8 +121,8 @@ graph TD
     end
 ```
 
-The simulation loop lives in the integration tests (`engine/crates/agents/tests/`), not in a
-binary; `sentinel-agents`'s `main` is a placeholder.
+The simulation loop lives in the integration tests (`engine/crates/agents/tests/`); there is no
+simulation binary yet.
 
 ## Known limitations
 
