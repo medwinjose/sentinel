@@ -10,7 +10,8 @@ pub struct OrderBook {
     /// Fast lookup to support cancellation
     orders: HashMap<u64, Order>,
 
-    /// Inbound Lock-Free Queue (LMAX Disruptor Pattern)
+    /// Inbound SPSC ring buffer (rtrb). The book holds both ends, so today
+    /// messages are enqueued and drained on the same thread.
     inbound_producer: Producer<InboundMessage>,
     inbound_consumer: Consumer<InboundMessage>,
 }

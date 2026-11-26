@@ -74,7 +74,7 @@ impl Spoofer {
 
         // Check if we need to cancel first (if cancel_time <= current_time)
         if let Some(&(cancel_time, order_id)) = self.cancel_queue.front() {
-            // using exact floating point equality is safe here because current_time was selected from next_event_time
+            // current_time came from next_event_time, so a due cancel compares <= exactly
             if cancel_time <= current_time {
                 self.cancel_queue.pop_front();
                 return Some(AgentAction::CancelOrder {
@@ -124,9 +124,7 @@ impl Spoofer {
         let dwell_time = rng.random_range(self.min_dwell_time..=self.max_dwell_time);
         let cancel_time = current_time + dwell_time;
 
-        // Insert into cancel queue, keeping it sorted by cancel_time
-        // For simplicity and small numbers of open orders, we can just push and sort,
-        // or find the insertion index.
+        // Insert into the cancel queue, keeping it sorted by cancel_time
         let idx = self
             .cancel_queue
             .binary_search_by(|(t, _)| t.total_cmp(&cancel_time))

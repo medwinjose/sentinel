@@ -192,8 +192,8 @@ impl TrustScorer {
 
         // Lifetime: mean lifetime in microseconds.
         // Normalize inversely: shorter lifetime = lower Li score.
-        // Let's use an exponential mapping: 1.0 - exp(-beta * mean_lifetime)
-        // 1 sec = 1,000,000 us. Let's say 1 sec lifetime is decent trust.
+        // Exponential mapping: 1.0 - exp(-beta * mean_lifetime), with
+        // beta = 1e-6 per us, so a 1 s mean lifetime scores 0.63.
         let mean_lifetime = if stats.lifetimes.is_empty() {
             1_000_000.0 // 1 sec default
         } else {

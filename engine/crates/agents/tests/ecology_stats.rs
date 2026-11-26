@@ -635,7 +635,7 @@ fn welch_t_test(base_costs: &[f64], mod_costs: &[f64]) -> WelchResult {
 #[test]
 #[ignore] // Long-running: ~10-20 min depending on machine. Run with `cargo test -- --ignored`.
 fn test_phase_boundary_sweep() {
-    /// Number of seeds per grid cell. 1000 gives tight CIs and reliable significance.
+    /// Number of seeds per grid cell.
     const NUM_SEEDS: usize = 1000;
     const STEPS: usize = 5000;
 

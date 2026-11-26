@@ -1,9 +1,9 @@
 /// Univariate Exponential Hawkes Process Simulator.
 ///
-/// **NOTE:** Session 3 found that the univariate exponential Hawkes process fails goodness-of-fit
-/// on real BTCUSDT order flow (KS D=0.126, Ljung-Box Q=2800, both p~0), with a root cause of
-/// 45.67% timestamp degeneracy from Binance REST 1ms truncation. This simulator is a structural
-/// stand-in for arrival timing, not a validated model of real crypto microstructure.
+/// Parameters are set by the caller; they are not read from the Python calibration, whose
+/// univariate exponential fit fails its goodness-of-fit test on the BTCUSDT sample tried so
+/// far (1 ms timestamp truncation leaves many tied arrivals). This simulator models arrival
+/// timing only; it is not a validated model of real market order flow.
 use rand::RngExt;
 
 pub struct HawkesSimulator {

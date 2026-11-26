@@ -66,9 +66,8 @@ fn test_three_agent_ecology() {
         // Find next event
         let t_noise = noise.next_event_time(&mut rng_noise);
 
-        // Wait, informed trader can return None if it runs out of signals or signal is below threshold.
-        // It doesn't have an explicit next_event_time() that accounts for "no trade".
-        // Let's modify InformedTrader to expose next_event_time or we just use peek/pop.
+        // The informed trader's pop_action returns None when it skips a trade
+        // (signal below threshold or signals exhausted); its arrival is still consumed.
 
         let t_informed = informed.next_event_time(&mut rng_informed);
         let t_spoofer = spoofer.next_event_time(&mut rng_spoofer);

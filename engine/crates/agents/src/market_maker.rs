@@ -44,8 +44,7 @@ const MAX_INVENTORY_SHIFT: f64 = 10_000.0;
 const MIN_SPREAD: f64 = 1.0;
 
 /// Maximum optimal spread (ticks). 10,000 ticks = 10% of mid-price. Beyond
-/// this the MM is effectively not providing liquidity. Tighter than the
-/// previous arbitrary 50,000 bound.
+/// this the MM is effectively not providing liquidity.
 const MAX_SPREAD: f64 = 10_000.0;
 
 /// Avellaneda-Stoikov Market Maker Baseline
