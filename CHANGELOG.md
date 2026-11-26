@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 - README rewritten to describe the code as it is; earlier result and latency figures withdrawn
   pending fixes to the simulation and its metric.
+- README describes the adversary model as implemented, including that no agent can see book
+  depth, so spoofing cannot yet mislead the market maker.
 
 ### Removed
 - Session working notes, root scratch files, the superseded N = 30 ablation CSV and two empty

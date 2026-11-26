@@ -58,6 +58,47 @@ protection cost in calm markets?
 **Monitoring (`monitoring/`)**: a docker-compose file for Prometheus and Grafana with one
 dashboard. Nothing exports metrics to it yet.
 
+## Adversary model (as implemented today)
+
+This section states what the adversaries do in the code and what the defender can see. It is
+a description of the current simulator, not of real markets.
+
+**What every agent observes.** The order book exposes only the best bid and best ask
+(`best_bid`, `best_ask`, `spread`); there is no depth or imbalance query. Every agent, the
+market maker included, prices off the touch alone.
+
+**Spoofer.** On each Hawkes arrival it places an order of random size `distance_from_touch`
+ticks behind the best price on a random side; with probability `p_accidental_fill` it prices at
+the opposite touch instead, so some of its orders trade. Each order is cancelled after a
+uniform random dwell time. It has no objective of its own: it is a fixed pattern of large,
+short-lived, mostly cancelled orders used to exercise the trust scorer.
+
+**Adaptive spoofer.** An ε-greedy tabular Q-learner over 9 states (its own trust score in three
+buckets × the spread in three buckets) and 5 actions: layer a bid or an ask behind the touch,
+cancel its oldest order, place a 10-lot at a touch price, or hold. Its reward is the quantity
+it gets filled in a step plus 100 × the change in its own trust score. It is trained against
+the market maker alone, in `engine/crates/agents/tests/ecology_adversarial.rs`.
+
+**Informed trader.** Trades in the direction of a pre-drawn signal (see Known limitations 4).
+
+**Defender.** `TrustScorer` keeps rolling windows of 100 events per agent and is told each
+order's true owner. Its four components, equally weighted:
+- toxicity: mean markout of the agent's fills 5 simulation steps later, mapped through a sigmoid;
+- cancel ratio: cancels over placements, each counted in its own window (an approximation);
+- order lifetime: mean time from placement to cancel or fill, mapped as `1 − exp(−t / 1 s)`;
+- aggressiveness: the share of orders the caller marks as aggressive.
+
+The market maker receives one number, the mean of the three agents' scores, not a score per
+counterparty.
+
+**What this model cannot show today.** Because no agent reads depth, an order resting behind
+the touch is invisible to every other agent: the spoofer cannot mislead anyone, so the
+simulator has no channel through which spoofing harms the market maker. It can only trade with
+the market maker when its order becomes the touch or is priced at it. The adaptive spoofer is
+never rewarded for moving the price, so it learns to keep its score high, not to manipulate.
+Giving agents a view of depth, and the spoofer a payoff from the reaction it causes, is
+planned before any comparison against spoofing is reported.
+
 ## Architecture
 
 ```mermaid
