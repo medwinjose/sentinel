@@ -1,6 +1,7 @@
 # Rust
 /engine/target/
 **/*.rs.bk
+*.proptest-regressions
 
 # Python
 __pycache__/
@@ -16,31 +17,28 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
-# Data (ignore raw/processed dumps, keep .gitkeep)
+# Data: raw and processed exchange data stay local (redistribution terms unchecked)
 data/*
 !data/.gitkeep
 
-# Environments & IDEs
+# Paper drafts are kept out of the repository
+docs/paper/
+
+# Local outputs of the latency harness and ad-hoc runs
+engine/benches/results/ablation_results_*.csv
+engine/benches/results/tail_latency.csv
+
+# Environments and IDEs
 .env
 .env.*
 .vscode/
 .idea/
 
-# Internal documentation
-docs/PROGRESS.md
-docs/STATE.md
-docs/PR_NOTES.md
-docs/evidence-s19/
-docs/evidence-final/
-
+# OS
 *.swp
 .DS_Store
 Thumbs.db
 
-# Monitoring / Containers persistent data
+# Monitoring persistent data
 monitoring/grafana_data/
 monitoring/prometheus_data/
-
-# Raw Benchmarks/Evidence Data
-engine/benches/results/ablation_results_*.csv
-engine/benches/results/tail_latency.csv
