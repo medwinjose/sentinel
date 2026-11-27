@@ -46,6 +46,9 @@ All notable changes to this project are documented here. The format follows
 - The latency harness stopped with a panic after measuring when run from a directory without
   `benches/results/`; it now prints its percentiles to standard output, writes no file, and stops
   with an error if an operation is rejected or does not fill as expected.
+- The grid plot marked cells from 30 uncorrected paired t-tests and titled the difference an
+  advantage of the trust-aware market maker. It now computes no test, names the plotted quantity
+  and its unit, and centres its colour scale on zero.
 - The order book benchmarks check that each measured operation rests, cancels or fills as its
   name says.
 - Two Python tests wrote their outputs into the local `data/` directory, overwriting the data
