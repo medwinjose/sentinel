@@ -20,7 +20,6 @@ All notable changes to this project are documented here. The format follows
 - Property-based tests of order book invariants (`proptest`).
 - Python pipeline for Binance BTCUSDT depth and trades, Hawkes MLE calibration and
   goodness-of-fit checks.
-- Prometheus exporter module and a docker-compose Prometheus/Grafana stack (not yet connected).
 - CI running rustfmt, clippy, the Rust tests, the Python tests and a documentation check.
 
 ### Fixed
@@ -60,7 +59,7 @@ All notable changes to this project are documented here. The format follows
   start, roadmap and limitations, and checked against the code. It describes the adversary model
   as implemented, including that no agent can see book depth.
 - CONTRIBUTING states the build steps and the commit message standard.
-- SECURITY states the supported version and which network interfaces the monitoring tools use.
+- SECURITY states the supported version and the only network activity, the market-data download.
 
 ### Removed
 - The committed sweep outputs `sweep_results.csv` and `phase_boundary_results.csv`, produced by the
@@ -77,6 +76,9 @@ All notable changes to this project are documented here. The format follows
   ends, so it added no concurrency; the book is single-threaded.
 - A queue benchmark that compared `crossbeam` and standard library channels and never used the
   book's queue.
+- The Prometheus exporter (`metrics` feature) and the docker-compose Prometheus and Grafana
+  stack. No program started the exporter; once started it listened on all network interfaces, and
+  the compose file kept the default Grafana password.
 - A hand-written order-book timing example superseded by the Criterion benchmark of the same name.
 - The Pareto and phase-boundary figures, which plotted the withdrawn metric; plots are now
   local outputs.

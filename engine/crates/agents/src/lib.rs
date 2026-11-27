@@ -3,8 +3,6 @@ pub mod adaptive_spoofer;
 pub mod hawkes;
 pub mod informed_trader;
 pub mod market_maker;
-#[cfg(feature = "metrics")]
-pub mod metrics;
 pub mod noise_trader;
 pub mod sim;
 pub mod spoofer;

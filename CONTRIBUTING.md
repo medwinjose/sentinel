@@ -24,9 +24,9 @@ From `engine/`:
 ```bash
 cargo build --workspace
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy --workspace --all-targets --features sentinel-agents/metrics -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
+cargo bench -p sentinel-core --bench lob_benchmark -- --test
 ```
 
 From `analysis/`, in a virtual environment with the package installed
@@ -61,7 +61,7 @@ type(scope): summary in imperative mood
 
 - `type`: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore` or `style`.
 - `scope` (optional): the component changed, for example `book`, `matching`, `agents`, `spoofer`,
-  `mm`, `trust`, `hawkes`, `data`, `analysis`, `bench`, `monitoring`, `ci` or `docs`.
+  `mm`, `trust`, `hawkes`, `data`, `analysis`, `bench`, `ci` or `docs`.
 - Summary: imperative mood, first word in lower case unless it is a proper noun, no final full
   stop, at most 72 characters.
 - Body: wrapped at about 72 columns, facts only.

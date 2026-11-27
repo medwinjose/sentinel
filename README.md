@@ -67,7 +67,6 @@ graph TD
 | Runner | `agents/src/sim.rs`, `agents/src/bin/sentinel-sim.rs` | The one simulation loop: the agent with the earliest next event acts, each fill goes to both owners and to the trust scorer, and rejected orders are counted. `sentinel-sim` runs one seed, the regime sweep or the phase-boundary grid, and writes CSV. |
 | Data pipeline | `analysis/sentinel_analysis/data` | Fetches Binance depth snapshots and trades and writes a Parquet event stream with a manifest. |
 | Calibration | `analysis/sentinel_analysis/hawkes` | Univariate exponential Hawkes fit (L-BFGS-B, several starting points), time-rescaling, Kolmogorov-Smirnov and Ljung-Box checks. Its output is not read by the Rust engine. |
-| Monitoring | `monitoring/`, `agents/src/metrics.rs` | A Prometheus exporter (`metrics` feature) and a Prometheus and Grafana compose file. No program starts the exporter. |
 
 Every test and the `sentinel-sim` command run the simulation through `sentinel_agents::sim::run`.
 
@@ -128,7 +127,7 @@ Results: planned.
   Windows 11 and on Linux (WSL2) on the same machine, and with 1 or 7 threads. Two fixed-seed runs
   are checked against recorded counts, P&L and final prices by a test. Other hardware has not been compared.
 - **Continuous integration.** On each push and pull request to `master`, on Linux: `rustfmt`,
-  `clippy` with warnings as errors, Rust tests with and without the `metrics` feature, Python
+  `clippy` with warnings as errors, Rust tests, one pass through each order book benchmark, Python
   tests, and a documentation check.
 - **Documentation check.** `scripts/check_docs.py` fails the build if tracked files contain
   performance or result wording that no recorded measurement supports, or leftover working-note
@@ -193,14 +192,13 @@ yet fixed, and there is no paper.
 
 Planned, in order:
 
-1. Engine cleanup: error handling, and a decision on the inbound queue and the metrics exporter.
-2. Market maker inputs in consistent units, and a metric with stated units and baseline: markout a
+1. Market maker inputs in consistent units, and a metric with stated units and baseline: markout a
    fixed horizon after each fill, realised spread, profit and loss, and inventory risk.
-3. An informed trader whose signal is related to the future price.
-4. A view of book depth for the agents, and a spoofer that profits from the reaction it causes.
-5. A calibration that recovers known parameters on synthetic data, and a statement of what the
+2. An informed trader whose signal is related to the future price.
+3. A view of book depth for the agents, and a spoofer that profits from the reaction it causes.
+4. A calibration that recovers known parameters on synthetic data, and a statement of what the
    market data sample can support.
-6. A written hypothesis, test, sample size and pass criterion, then the experiments.
+5. A written hypothesis, test, sample size and pass criterion, then the experiments.
 
 ## Limitations
 
@@ -241,9 +239,6 @@ Engineering:
 
 - No claim is made about latency or memory allocation. The book allocates when it fills orders and
   creates price levels, and cancelling takes time proportional to the orders at that price.
-- The metrics exporter, once started, listens on all network interfaces without authentication.
-  The compose file publishes Prometheus and Grafana on all interfaces with the default Grafana
-  password.
 
 ## License
 

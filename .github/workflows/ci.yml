@@ -22,21 +22,17 @@ jobs:
       working-directory: ./engine
       run: cargo fmt --all -- --check
 
-    - name: Clippy (default)
+    - name: Clippy
       working-directory: ./engine
-      run: cargo clippy --workspace --all-targets -- -D warnings
+      run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-    - name: Clippy (metrics)
-      working-directory: ./engine
-      run: cargo clippy --workspace --all-targets --features sentinel-agents/metrics -- -D warnings
-
-    - name: Tests (default)
+    - name: Tests
       working-directory: ./engine
       run: cargo test --workspace
 
-    - name: Tests (metrics)
+    - name: Run each order book benchmark once
       working-directory: ./engine
-      run: cargo test --workspace --features sentinel-agents/metrics
+      run: cargo bench -p sentinel-core --bench lob_benchmark -- --test
 
   python:
     name: Python tests

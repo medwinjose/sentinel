@@ -39,7 +39,3 @@ engine/benches/results/*.png
 *.swp
 .DS_Store
 Thumbs.db
-
-# Monitoring persistent data
-monitoring/grafana_data/
-monitoring/prometheus_data/
