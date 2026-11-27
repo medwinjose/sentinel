@@ -56,7 +56,7 @@ graph TD
 
 | Component | Location | What it does today |
 |---|---|---|
-| Order book | `engine/crates/core` | Price-time priority matching of limit orders on integer tick prices, with partial fills and cancel by id. Price levels are a `BTreeMap` of queues. Each order carries its owner's id, which the book copies onto its trades together with the incoming order's side. An inbound single-producer, single-consumer ring buffer (`rtrb`) can queue messages; the book holds both ends, so it is used from one thread. |
+| Order book | `engine/crates/core` | Price-time priority matching of limit orders on integer tick prices, with partial fills and cancel by id. Price levels are a `BTreeMap` of queues. Each order carries its owner's id, which the book copies onto its trades together with the incoming order's side. The book is single-threaded: callers hand it one order or cancel at a time. |
 | Arrival process | `engine/crates/agents/src/hawkes.rs` | Univariate exponential Hawkes process sampled by Ogata thinning. |
 | Noise trader | `noise_trader.rs` | Random side and size; crosses the spread with a set probability, otherwise joins the best price on its own side. |
 | Informed trader | `informed_trader.rs` | Trades in the direction of a pre-drawn mean-reverting random signal when the signal is large enough; one signal value per arrival, as many as the run has steps. |

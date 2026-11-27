@@ -41,12 +41,6 @@ pub struct Order {
     pub timestamp: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InboundMessage {
-    Place(Order),
-    Cancel(u64),
-}
-
 /// One execution between a resting (maker) order and an incoming (taker)
 /// order. The maker's side is always `taker_side.opposite()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

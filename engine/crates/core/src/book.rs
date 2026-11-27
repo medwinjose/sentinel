@@ -1,7 +1,8 @@
-use crate::order::{BookError, InboundMessage, Order, Side, Trade};
-use rtrb::{Consumer, Producer, RingBuffer};
+use crate::order::{BookError, Order, Side, Trade};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+/// A single-threaded limit order book with price-time priority.
+#[derive(Default)]
 pub struct OrderBook {
     /// Bids ordered by price ascending (best bid is max price, accessed via iter().rev())
     bids: BTreeMap<i64, VecDeque<Order>>,
@@ -9,29 +10,11 @@ pub struct OrderBook {
     asks: BTreeMap<i64, VecDeque<Order>>,
     /// Fast lookup to support cancellation
     orders: HashMap<u64, Order>,
-
-    /// Inbound SPSC ring buffer (rtrb). The book holds both ends, so today
-    /// messages are enqueued and drained on the same thread.
-    inbound_producer: Producer<InboundMessage>,
-    inbound_consumer: Consumer<InboundMessage>,
-}
-
-impl Default for OrderBook {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl OrderBook {
     pub fn new() -> Self {
-        let (producer, consumer) = RingBuffer::new(65536);
-        Self {
-            bids: BTreeMap::new(),
-            asks: BTreeMap::new(),
-            orders: HashMap::new(),
-            inbound_producer: producer,
-            inbound_consumer: consumer,
-        }
+        Self::default()
     }
 
     pub fn best_bid(&self) -> Option<i64> {
@@ -67,26 +50,6 @@ impl OrderBook {
             .flat_map(|queue| queue.iter())
             .map(|o| o.quantity)
             .sum()
-    }
-
-    /// Enqueue a message to the lock-free ring buffer (producer)
-    pub fn enqueue_message(&mut self, msg: InboundMessage) -> Result<(), InboundMessage> {
-        self.inbound_producer.push(msg).map_err(|e| match e {
-            rtrb::PushError::Full(m) => m,
-        })
-    }
-
-    /// Drain the inbound ring buffer and apply all messages (consumer)
-    pub fn process_inbound(&mut self) -> Vec<Result<Vec<Trade>, BookError>> {
-        let mut results = Vec::new();
-        while let Ok(msg) = self.inbound_consumer.pop() {
-            let res = match msg {
-                InboundMessage::Place(order) => self.add_limit_order(order),
-                InboundMessage::Cancel(id) => self.cancel_order(id).map(|_| vec![]),
-            };
-            results.push(res);
-        }
-        results
     }
 
     pub fn add_limit_order(&mut self, mut order: Order) -> Result<Vec<Trade>, BookError> {

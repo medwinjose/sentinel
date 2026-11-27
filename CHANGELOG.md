@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- Price-time priority limit order book in Rust (`sentinel-core`) with an inbound SPSC ring buffer.
+- Price-time priority limit order book in Rust (`sentinel-core`).
 - Hawkes-driven agents: noise trader, directional trader, spoofer, and a tabular Q-learning
   spoofer (`sentinel-agents`).
 - Per-agent trust scorer (markout, cancel ratio, order lifetime, aggressiveness).
@@ -43,6 +43,8 @@ All notable changes to this project are documented here. The format follows
 - Clamped the market maker's variance estimate and spread, which grew without bound in thin books.
 - Ecology tests updated to the spoofer's config-struct constructor; they did not compile.
 - The quantity-conservation property test now asserts conservation instead of discarding the sum.
+- The order book benchmarks check that each measured operation rests, cancels or fills as its
+  name says.
 - Two Python tests wrote their outputs into the local `data/` directory, overwriting the data
   manifest; they now use a temporary directory.
 
@@ -71,6 +73,10 @@ All notable changes to this project are documented here. The format follows
 - Working notes, root scratch files, the superseded N = 30 ablation CSV and two empty
   placeholder crates.
 - The placeholder `sentinel-agents` binary, which only printed a greeting.
+- The inbound ring buffer of the order book (`rtrb`) and its message type. The book held both
+  ends, so it added no concurrency; the book is single-threaded.
+- A queue benchmark that compared `crossbeam` and standard library channels and never used the
+  book's queue.
 - A hand-written order-book timing example superseded by the Criterion benchmark of the same name.
 - The Pareto and phase-boundary figures, which plotted the withdrawn metric; plots are now
   local outputs.

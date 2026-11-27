@@ -4,11 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-rtrb = "0.4.0"
 
 [dev-dependencies]
-# Used only by the ring-buffer comparison benchmark.
-crossbeam-queue = "0.3.14"
 rand = "0.10.2"
 criterion = "0.5"
 # Property-based tests of order book invariants (dev-dependency only).
@@ -16,8 +13,4 @@ proptest = "1.5.0"
 
 [[bench]]
 name = "lob_benchmark"
-harness = false
-
-[[bench]]
-name = "ring_buffer_bench"
 harness = false

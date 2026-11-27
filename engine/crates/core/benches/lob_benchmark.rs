@@ -19,15 +19,15 @@ fn populate_book(seed: u64, num_orders: usize) -> OrderBook {
             rng.random_range(100_100..=110_000)
         };
 
-        book.add_limit_order(Order {
+        let placed = book.add_limit_order(Order {
             id: i as u64,
             agent_id: 0,
             side,
             price,
             quantity: rng.random_range(1..=100),
             timestamp: i as u64,
-        })
-        .unwrap();
+        });
+        assert!(placed.is_ok(), "populating order {i} was rejected");
     }
     book
 }
@@ -52,8 +52,9 @@ fn bench_lob(c: &mut Criterion) {
                 (book, order)
             },
             |(mut book, order)| {
-                book.add_limit_order(order).unwrap();
-                book
+                let trades = book.add_limit_order(order);
+                assert!(matches!(&trades, Ok(t) if t.is_empty()), "insert must rest");
+                (book, trades)
             },
             BatchSize::SmallInput,
         )
@@ -65,8 +66,9 @@ fn bench_lob(c: &mut Criterion) {
             || populate_book(42, num_initial_orders),
             |mut book| {
                 // Cancel an order near the middle of the insertion sequence
-                book.cancel_order(10_000).unwrap();
-                book
+                let cancelled = book.cancel_order(10_000);
+                assert!(cancelled.is_ok(), "the order to cancel must be resting");
+                (book, cancelled)
             },
             BatchSize::SmallInput,
         )
@@ -88,8 +90,12 @@ fn bench_lob(c: &mut Criterion) {
                 (book, order)
             },
             |(mut book, order)| {
-                book.add_limit_order(order).unwrap();
-                book
+                let trades = book.add_limit_order(order);
+                assert!(
+                    matches!(&trades, Ok(t) if t.len() == 1),
+                    "partial cross must fill once"
+                );
+                (book, trades)
             },
             BatchSize::SmallInput,
         )
@@ -111,8 +117,12 @@ fn bench_lob(c: &mut Criterion) {
                 (book, order)
             },
             |(mut book, order)| {
-                book.add_limit_order(order).unwrap();
-                book
+                let trades = book.add_limit_order(order);
+                assert!(
+                    matches!(&trades, Ok(t) if t.iter().map(|x| x.quantity).sum::<u64>() == 1000),
+                    "full cross must fill its whole quantity"
+                );
+                (book, trades)
             },
             BatchSize::SmallInput,
         )
