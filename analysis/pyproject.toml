@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "sentinel-analysis"
 version = "0.1.0"
 description = "Python analysis and calibration environment for SENTINEL"
-readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "matplotlib>=3.7.0",
