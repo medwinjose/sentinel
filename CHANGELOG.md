@@ -42,6 +42,9 @@ All notable changes to this project are documented here. The format follows
 - Clamped the market maker's variance estimate and spread, which grew without bound in thin books.
 - Ecology tests updated to the spoofer's config-struct constructor; they did not compile.
 - The quantity-conservation property test now asserts conservation instead of discarding the sum.
+- The latency harness stopped with a panic after measuring when run from a directory without
+  `benches/results/`; it now prints its percentiles to standard output, writes no file, and stops
+  with an error if an operation is rejected or does not fill as expected.
 - The order book benchmarks check that each measured operation rests, cancels or fills as its
   name says.
 - Two Python tests wrote their outputs into the local `data/` directory, overwriting the data

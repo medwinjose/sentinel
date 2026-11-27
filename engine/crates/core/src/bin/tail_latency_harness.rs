@@ -1,93 +1,84 @@
+//! Times single order book operations with `std::time::Instant` and prints
+//! the 50th, 90th and 99th percentiles in nanoseconds as CSV.
+//!
+//! The figures depend on the host, the build profile and the resolution of the
+//! timer (see the `instant_granularity` binary). Run it with `--release`.
+
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side};
-use std::fs::File;
-use std::io::Write;
+use std::error::Error;
 use std::time::Instant;
 
-fn main() {
+const WARMUP: u64 = 100_000;
+const ITERATIONS: u64 = 1_000_000;
+const AGGRESSIVE_ID_OFFSET: u64 = 10_000_000;
+
+fn order(id: u64, side: Side, price: i64) -> Order {
+    Order {
+        id,
+        agent_id: 0,
+        side,
+        price,
+        quantity: 10,
+        timestamp: 0,
+    }
+}
+
+/// One CSV row: the operation and its nearest-rank percentiles.
+fn row(operation: &str, mut nanos: Vec<u128>) -> String {
+    nanos.sort_unstable();
+    let at = |percent: usize| nanos[nanos.len() * percent / 100];
+    format!(
+        "{operation},{},{},{},{}",
+        nanos.len(),
+        at(50),
+        at(90),
+        at(99)
+    )
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
     let mut book = OrderBook::new();
-    let num_iters = 1_000_000;
-    let mut insert_latencies = Vec::with_capacity(num_iters);
-    let mut cross_latencies = Vec::with_capacity(num_iters);
-    let mut cancel_latencies = Vec::with_capacity(num_iters);
+    let mut insert = Vec::with_capacity(ITERATIONS as usize);
+    let mut cross = Vec::with_capacity(ITERATIONS as usize);
+    let mut cancel = Vec::with_capacity(ITERATIONS as usize);
 
-    // Warmup
-    for i in 1..=100_000 {
-        let _ = book.add_limit_order(Order {
-            id: i,
-            agent_id: 0,
-            side: Side::Bid,
-            price: 100_000 - (i as i64 % 1000),
-            quantity: 10,
-            timestamp: 0,
-        });
+    for id in 1..=WARMUP {
+        book.add_limit_order(order(id, Side::Bid, 100_000 - (id % 1000) as i64))?;
     }
 
-    for i in 100_001..=(100_000 + num_iters as u64) {
-        // Insert passive
-        let order = Order {
-            id: i,
-            agent_id: 0,
-            side: Side::Bid,
-            price: 90_000 - (i as i64 % 1000),
-            quantity: 10,
-            timestamp: 0,
-        };
-        let start = Instant::now();
-        let _ = book.add_limit_order(order);
-        insert_latencies.push(start.elapsed().as_nanos() as u64);
+    for id in (WARMUP + 1)..=(WARMUP + ITERATIONS) {
+        let passive = order(id, Side::Bid, 90_000 - (id % 1000) as i64);
 
-        // Cancel
         let start = Instant::now();
-        let _ = book.cancel_order(i);
-        cancel_latencies.push(start.elapsed().as_nanos() as u64);
+        let inserted = book.add_limit_order(passive);
+        insert.push(start.elapsed().as_nanos());
+        if !inserted?.is_empty() {
+            return Err("a passive order traded".into());
+        }
 
-        // Re-insert passive
-        let _ = book.add_limit_order(order);
-
-        // Cross
-        let aggressive = Order {
-            id: i + 10_000_000,
-            agent_id: 0,
-            side: Side::Ask,
-            price: 80_000, // aggressive
-            quantity: 10,
-            timestamp: 0,
-        };
         let start = Instant::now();
-        let _ = book.add_limit_order(aggressive);
-        cross_latencies.push(start.elapsed().as_nanos() as u64);
+        let cancelled = book.cancel_order(id);
+        cancel.push(start.elapsed().as_nanos());
+        cancelled?;
+
+        // Put the order back so the book keeps its depth after the cross.
+        book.add_limit_order(passive)?;
+
+        // An ask priced through every bid fills against the best one. The
+        // returned trades are dropped after the clock stops.
+        let aggressive = order(id + AGGRESSIVE_ID_OFFSET, Side::Ask, 80_000);
+        let start = Instant::now();
+        let crossed = book.add_limit_order(aggressive);
+        cross.push(start.elapsed().as_nanos());
+        if crossed?.len() != 1 {
+            return Err("an aggressive order did not fill exactly once".into());
+        }
     }
 
-    insert_latencies.sort_unstable();
-    cross_latencies.sort_unstable();
-    cancel_latencies.sort_unstable();
-
-    let p50 = insert_latencies[num_iters / 2];
-    let p90 = insert_latencies[num_iters * 9 / 10];
-    let p99 = insert_latencies[num_iters * 99 / 100];
-
-    println!("Insert Latency (ns): p50={}, p90={}, p99={}", p50, p90, p99);
-
-    let p50_c = cross_latencies[num_iters / 2];
-    let p90_c = cross_latencies[num_iters * 9 / 10];
-    let p99_c = cross_latencies[num_iters * 99 / 100];
-    println!(
-        "Cross Latency (ns): p50={}, p90={}, p99={}",
-        p50_c, p90_c, p99_c
-    );
-
-    let p50_ca = cancel_latencies[num_iters / 2];
-    let p90_ca = cancel_latencies[num_iters * 9 / 10];
-    let p99_ca = cancel_latencies[num_iters * 99 / 100];
-    println!(
-        "Cancel Latency (ns): p50={}, p90={}, p99={}",
-        p50_ca, p90_ca, p99_ca
-    );
-
-    let mut file = File::create("benches/results/tail_latency.csv").unwrap();
-    writeln!(file, "operation,p50,p90,p99").unwrap();
-    writeln!(file, "insert,{},{},{}", p50, p90, p99).unwrap();
-    writeln!(file, "cross,{},{},{}", p50_c, p90_c, p99_c).unwrap();
-    writeln!(file, "cancel,{},{},{}", p50_ca, p90_ca, p99_ca).unwrap();
+    println!("operation,samples,p50_ns,p90_ns,p99_ns");
+    println!("{}", row("insert", insert));
+    println!("{}", row("cross", cross));
+    println!("{}", row("cancel", cancel));
+    Ok(())
 }

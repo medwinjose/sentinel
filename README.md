@@ -132,8 +132,9 @@ Results: planned.
 - **Documentation check.** `scripts/check_docs.py` fails the build if tracked files contain
   performance or result wording that no recorded measurement supports, or leftover working-note
   wording.
-- **Benchmarks.** Criterion benchmarks and a latency harness are in `engine/crates/core`. No
-  latency or throughput figure is reported.
+- **Benchmarks.** `engine/crates/core` has Criterion benchmarks of the order book (insert,
+  cancel, partial and multi-level crossing) and a harness, `tail_latency_harness`, that times
+  single operations and prints percentiles. No latency or throughput figure is reported.
 
 ## Quick start
 
