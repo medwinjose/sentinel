@@ -1,2 +1,0 @@
-# Sweep outputs are compared byte for byte, so keep them with LF line ends.
-engine/benches/results/*.csv text eol=lf

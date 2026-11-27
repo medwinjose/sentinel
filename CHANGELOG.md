@@ -86,6 +86,7 @@ All notable changes to this project are documented here. The format follows
 - The Prometheus exporter (`metrics` feature) and the docker-compose Prometheus and Grafana
   stack. No program started the exporter; once started it listened on all network interfaces, and
   the compose file kept the default Grafana password.
+- The line-ending rule for committed sweep outputs, which no longer exist.
 - A hand-written order-book timing example superseded by the Criterion benchmark of the same name.
 - The Pareto and phase-boundary figures, which plotted the withdrawn metric; plots are now
   local outputs.
