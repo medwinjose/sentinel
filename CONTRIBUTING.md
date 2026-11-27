@@ -5,9 +5,8 @@ requests; large feature additions are unlikely to be merged while the research d
 
 ## Engineering rules
 
-1. **No `unwrap()` or `expect()` in non-test code.** Return `Result` or handle the case. Tests may
-   unwrap. (Open exception: `agents/src/metrics.rs` and `core/src/bin/tail_latency_harness.rs`
-   still use them.)
+1. **No `unwrap()`, `expect()` or `panic!` in non-test code.** Return `Result` or handle the
+   case. Clippy denies all three; tests are exempt (`engine/clippy.toml`).
 2. **Deterministic simulation.** Every run is reproducible from its seed: no OS entropy
    (`thread_rng`), wall-clock time or thread scheduling in agent logic.
 3. **Clean lints and formatting.**

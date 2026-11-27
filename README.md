@@ -127,8 +127,9 @@ Results: planned.
   Windows 11 and on Linux (WSL2) on the same machine, and with 1 or 7 threads. Two fixed-seed runs
   are checked against recorded counts, P&L and final prices by a test. Other hardware has not been compared.
 - **Continuous integration.** On each push and pull request to `master`, on Linux: `rustfmt`,
-  `clippy` with warnings as errors, Rust tests, one pass through each order book benchmark, Python
-  tests, and a documentation check.
+  `clippy` with warnings as errors (it also denies `unwrap`, `expect` and `panic!` outside
+  tests), Rust tests, one pass through each order book benchmark, Python tests, and a
+  documentation check.
 - **Documentation check.** `scripts/check_docs.py` fails the build if tracked files contain
   performance or result wording that no recorded measurement supports, or leftover working-note
   wording.

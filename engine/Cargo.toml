@@ -3,3 +3,9 @@ resolver = "2"
 members = ["crates/agents",
     "crates/core",
 ]
+
+# Library and program code handles errors; engine/clippy.toml exempts tests.
+[workspace.lints.clippy]
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

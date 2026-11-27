@@ -18,6 +18,8 @@ struct Fingerprint {
     final_best_ask: Option<i64>,
 }
 
+// A test helper: clippy's test exemption covers only `#[test]` functions here.
+#[allow(clippy::expect_used)]
 fn fingerprint(cfg: &SimConfig, agents: &[u32]) -> Fingerprint {
     let r = run(cfg);
     let mm = r.mm.as_ref().expect("market maker present");

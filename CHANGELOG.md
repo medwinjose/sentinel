@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 - Python pipeline for Binance BTCUSDT depth and trades, Hawkes MLE calibration and
   goodness-of-fit checks.
 - CI running rustfmt, clippy, the Rust tests, the Python tests and a documentation check.
+- Clippy lints that deny `unwrap`, `expect` and `panic!` outside tests.
 
 ### Fixed
 - The market maker's fill side came from comparing the trade price with the best bid; it is now
