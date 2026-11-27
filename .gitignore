@@ -24,7 +24,7 @@ data/*
 # Paper drafts are kept out of the repository
 docs/paper/
 
-# Local outputs of the latency harness and ad-hoc runs
+# Local outputs of ad-hoc runs
 engine/benches/results/ablation_results_*.csv
 engine/benches/results/tail_latency.csv
 engine/benches/results/*.png
