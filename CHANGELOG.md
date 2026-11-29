@@ -22,8 +22,25 @@ All notable changes to this project are documented here. The format follows
   goodness-of-fit checks.
 - CI running rustfmt, clippy, the Rust tests, the Python tests and a documentation check.
 - Clippy lints that deny `unwrap`, `expect` and `panic!` outside tests.
+- Execution metrics of the market maker (`sentinel_agents::mm_metrics`): effective spread,
+  realised spread and adverse selection of each fill at a 5 s horizon, in ticks × lots, with
+  censored fills counted, and time-weighted inventory mean, variance and maximum.
+- `OrderBook::best_bid_excluding` and `best_ask_excluding`: the best prices among all agents'
+  orders but one.
+- An inventory limit for the market maker (50 lots in the standard configuration) and post-only
+  quotes.
+- A test that the market maker's quotes stay within 50 ticks of the mid-price and the price stays
+  within 2,000 ticks of its start in eight fixed runs, with the criteria written before the run.
 
 ### Fixed
+- The market maker's inputs mixed units: its variance was per event in ticks² while the time
+  left in the session was in seconds, so its inventory term was at least 50 ticks per lot, its
+  quotes reached thousands of ticks and it moved the mid-price from 100,000 to about 153,700 ticks
+  in 2,000 events. σ² is now in ticks² per second and the horizon in seconds.
+- The quantity reported as adverse-selection cost compared each fill with the mid-price at the
+  moment of the fill, so it measured spread capture and a wider spread lowered it by
+  construction. It is replaced by the effective spread, the realised spread and adverse selection
+  at a 5 s horizon.
 - With one side of the book empty, the noise trader, informed trader, spoofer and adaptive
   spoofer priced from fixed levels near 100,000 ticks, so a joining order could cross the whole
   opposite side once the price had moved. They now price from the side that is present.
@@ -43,7 +60,7 @@ All notable changes to this project are documented here. The format follows
 - The trust scorer recorded an order's lifetime at its first partial fill; it now records it when
   the order is complete.
 - The market maker counted one lot per fill whatever the fill quantity.
-- Clamped the market maker's variance estimate and spread, which grew without bound in thin books.
+- Clamped the market maker's spread, which grew without bound in thin books.
 - Ecology tests updated to the spoofer's config-struct constructor; they did not compile.
 - The quantity-conservation property test now asserts conservation instead of discarding the sum.
 - The latency harness stopped with a panic after measuring when run from a directory without
@@ -58,6 +75,16 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The market maker prices around the last trade price instead of the book mid, which contained
+  its own quotes; it uses a fixed σ² (1 tick² per second in the standard configuration) and a
+  constant risk horizon H (1 s) in place of the time left in the session.
+- The `sweep` and `phase-boundary` outputs have new columns: P&L, effective spread, realised
+  spread and adverse selection in ticks × lots, fills, time-weighted inventory variance and
+  maximum inventory, and differences written as the trust-modified run minus the baseline.
+- `plot_ablation.py` and `plot_phase_boundary.py` read the new columns; the grid plot shows
+  adverse selection at 5 s, trust modifier minus baseline.
+- The golden fingerprint tests also pin the market maker's effective spread, adverse selection,
+  maximum inventory and largest quote distance.
 - `cargo test` no longer runs the sweeps or writes files, and no test asserts a statistical
   result. The simulation tests check mechanics and counts.
 - The conservation property test compares with the book's own resting quantities, read
@@ -72,6 +99,9 @@ All notable changes to this project are documented here. The format follows
 - SECURITY states the supported version and the only network activity, the market-data download.
 
 ### Removed
+- The market maker's exponentially weighted variance estimate and its clamps. Estimated from
+  prices the market maker's own quotes had set, it grew with each fill against one-sided flow and
+  widened the quotes further.
 - The committed sweep outputs `sweep_results.csv` and `phase_boundary_results.csv`, produced by the
   earlier simulation loop, which the corrected loop does not reproduce.
 - The Welch's t computations and the significance assertion of the sweep test, and the adaptive

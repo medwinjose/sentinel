@@ -14,6 +14,10 @@ struct Fingerprint {
     mm_bid_fills: u64,
     mm_ask_fills: u64,
     mm_pnl: f64,
+    mm_effective_spread: f64,
+    mm_adverse_selection: f64,
+    mm_max_abs_inventory: u64,
+    mm_max_quote_distance: f64,
     final_best_bid: Option<i64>,
     final_best_ask: Option<i64>,
 }
@@ -37,6 +41,10 @@ fn fingerprint(cfg: &SimConfig, agents: &[u32]) -> Fingerprint {
         mm_bid_fills: mm.bid_fills,
         mm_ask_fills: mm.ask_fills,
         mm_pnl: mm.pnl,
+        mm_effective_spread: mm.markout.effective_spread,
+        mm_adverse_selection: mm.markout.adverse_selection,
+        mm_max_abs_inventory: mm.inventory_risk.max_abs,
+        mm_max_quote_distance: mm.max_quote_distance,
         final_best_bid: r.final_best_bid,
         final_best_ask: r.final_best_ask,
     }
@@ -49,14 +57,18 @@ fn standard_run_fingerprint() {
     let got = fingerprint(&cfg, &[NOISE_ID, INFORMED_ID, SPOOFER_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 327,
+        trades: 296,
         placed: vec![181, 159, 189, 2470],
-        cancels: vec![0, 0, 187, 2358],
-        mm_bid_fills: 55,
-        mm_ask_fills: 55,
-        mm_pnl: -3761410.0,
-        final_best_bid: Some(151137),
-        final_best_ask: Some(156212),
+        cancels: vec![0, 0, 187, 2399],
+        mm_bid_fills: 42,
+        mm_ask_fills: 27,
+        mm_pnl: -2826.5,
+        mm_effective_spread: 59.5,
+        mm_adverse_selection: 1325.0,
+        mm_max_abs_inventory: 17,
+        mm_max_quote_distance: 28.0,
+        final_best_bid: Some(100014),
+        final_best_ask: Some(100015),
     };
     assert_eq!(got, expected);
 }
@@ -68,14 +80,18 @@ fn adaptive_run_fingerprint() {
     let got = fingerprint(&cfg, &[ADAPTIVE_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 452,
-        placed: vec![796, 2314],
-        cancels: vec![29, 2294],
-        mm_bid_fills: 9,
-        mm_ask_fills: 9,
-        mm_pnl: -35.0,
-        final_best_bid: Some(99959),
-        final_best_ask: Some(99985),
+        trades: 412,
+        placed: vec![769, 2384],
+        cancels: vec![25, 2345],
+        mm_bid_fills: 16,
+        mm_ask_fills: 21,
+        mm_pnl: -158.0,
+        mm_effective_spread: 26.0,
+        mm_adverse_selection: 87.0,
+        mm_max_abs_inventory: 11,
+        mm_max_quote_distance: 18.5,
+        final_best_bid: Some(100025),
+        final_best_ask: Some(100027),
     };
     assert_eq!(got, expected);
 }

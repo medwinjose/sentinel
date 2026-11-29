@@ -250,13 +250,63 @@ fn spoofer_cancels_most_orders() {
     assert!(s.cancels as f64 > s.orders_placed as f64 * 0.5);
 }
 
-/// The variance estimate stays inside its clamp, which once failed in thin books.
+/// The market maker's quotes stay near the mid and it does not move the price.
+/// Criteria written before the first run of the corrected market maker
+/// (standard configuration, seeds 42, 100, 101 and 102, 5,000 events, s = 0 and
+/// s = 10): every quote within 50 ticks of the mid when placed; median distance
+/// at most 10 ticks; |inventory| reaches 2 lots; the final mid within 2,000
+/// ticks of 100,000; no clamp binds. Before the fix the quotes reached
+/// thousands of ticks and the mid moved from 100,000 to 153,674.5 in 2,000 events.
 #[test]
-fn variance_estimate_stays_bounded() {
-    let med = regimes()[1];
-    for seed in [42u64, 100, 105, 111, 128] {
-        let r = run(&med.config(seed, 5000, 10.0));
-        let mm = r.mm.unwrap();
-        assert!(mm.max_variance_estimate <= 2500.0, "seed {seed}");
+fn market_maker_quotes_stay_near_the_mid() {
+    for seed in [42, 100, 101, 102] {
+        for strength in [0.0, 10.0] {
+            let r = run(&SimConfig::standard(seed, 5000).with_trust_modifier(strength));
+            let mm = r.mm.expect("market maker present");
+            let at = format!("seed {seed} s = {strength}");
+            assert!(
+                mm.max_quote_distance <= 50.0,
+                "{at}: {}",
+                mm.max_quote_distance
+            );
+            assert!(mm.median_quote_distance <= 10, "{at}");
+            assert!(mm.inventory_risk.max_abs >= 2, "{at}");
+            assert!(
+                (r.final_mid - 100_000.0).abs() <= 2_000.0,
+                "{at}: {}",
+                r.final_mid
+            );
+            assert_eq!((mm.spread_clamped, mm.shift_clamped), (0, 0), "{at}");
+        }
+    }
+}
+
+/// The execution metrics agree with each other and with the market maker's
+/// own cash in a full run: ES over matured fills = RS + AS, P&L = ES +
+/// revaluation at the final mid, every fill is counted once, and with
+/// post-only quotes every fill is of a resting quote.
+#[test]
+fn execution_metrics_are_consistent_in_a_run() {
+    for strength in [0.0, 10.0] {
+        let r = run(&SimConfig::standard(42, 5000).with_trust_modifier(strength));
+        let mm = r.mm.expect("market maker present");
+        let k = mm.markout;
+        assert!(k.fills > 50, "{} fills", k.fills);
+        assert_eq!(k.fills, mm.bid_fills + mm.ask_fills);
+        assert_eq!(k.matured_fills + k.censored_fills, k.fills);
+        assert_eq!(mm.taker_fills, 0);
+        assert_eq!(mm.maker_fills, k.fills);
+        assert!(
+            (k.effective_spread_matured - (k.realised_spread + k.adverse_selection)).abs() < 1e-6
+        );
+        // Cash and inventory are summed in a different order from the metrics;
+        // the totals are around 1e7 ticks x lots, so allow rounding of 1e-6.
+        assert!(
+            (mm.pnl - (k.effective_spread + k.inventory_revaluation)).abs() < 1e-6,
+            "pnl {} vs {}",
+            mm.pnl,
+            k.effective_spread + k.inventory_revaluation
+        );
+        assert_eq!(k.horizon, 5.0);
     }
 }

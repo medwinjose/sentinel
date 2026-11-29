@@ -7,9 +7,15 @@
 //! ```
 //!
 //! `sweep` runs every regime and `phase-boundary` every grid cell, each seed
-//! twice: with the trust modifier off (s = 0) and with s = `--strength`. Both
-//! write one CSV row per seed and compute no test statistic. Rows are written
-//! in seed order, so the output does not depend on the number of threads.
+//! twice: with the trust modifier off (s = 0, the baseline) and with
+//! s = `--strength`. Both write one CSV row per seed and compute no test
+//! statistic. Rows are written in seed order, so the output does not depend on
+//! the number of threads.
+//!
+//! Units: P&L, effective spread (ES), realised spread (RS) and adverse
+//! selection (AS) in ticks x lots, at a 5 s horizon for RS and AS (see
+//! `sentinel_agents::mm_metrics`); inventory variance in lots squared,
+//! time-weighted. `Diff_*` columns are the modified run minus the baseline.
 
 use sentinel_agents::sim::{
     phase_grid, phase_grid_cell, regimes, run, MmSummary, SimConfig, SimResult,
@@ -141,31 +147,83 @@ fn cmd_run(o: &Options) -> Result<(), String> {
         println!("trust agent {id}: {t:.4}");
     }
     if let Some(mm) = &r.mm {
+        let m = &mm.markout;
         println!(
-            "market maker: pnl {:.2} ticks, inventory {}, markout at fill {:.2} ticks x qty, bid fills {}, ask fills {}, quotes {} (skipped {}), gamma {}, kappa {}, mean effective gamma {:.4}",
-            mm.pnl,
-            mm.inventory,
-            mm.adverse_selection_cost,
-            mm.bid_fills,
-            mm.ask_fills,
+            "market maker: pnl {:.2} ticks x lots, inventory {} lots, bid fills {}, ask fills {} (maker {}, taker {})",
+            mm.pnl, mm.inventory, mm.bid_fills, mm.ask_fills, mm.maker_fills, mm.taker_fills
+        );
+        println!(
+            "market maker: effective spread {:.2}, realised spread {:.2}, adverse selection {:.2} (ticks x lots, horizon {} s, {} of {} fills matured)",
+            m.effective_spread, m.realised_spread, m.adverse_selection, m.horizon, m.matured_fills, m.fills
+        );
+        println!(
+            "market maker: inventory time-weighted mean {:.3} lots, variance {:.3} lots^2, max |inventory| {} lots",
+            mm.inventory_risk.mean, mm.inventory_risk.variance, mm.inventory_risk.max_abs
+        );
+        println!(
+            "market maker: quotes {} (skipped {}, withheld at the inventory limit of {} lots {}), |quote - mid| max {:.1} median {} ticks, clamps spread {} shift {}, post-only adjustments {}",
             mm.quotes_placed,
             mm.quotes_skipped,
-            mm.gamma,
-            mm.kappa,
-            mm.mean_effective_gamma
+            mm.inventory_limit,
+            mm.quotes_withheld,
+            mm.max_quote_distance,
+            mm.median_quote_distance,
+            mm.spread_clamped,
+            mm.shift_clamped,
+            mm.post_only_adjusted
+        );
+        println!(
+            "market maker: gamma {}, kappa {}, sigma^2 {} ticks^2/s, risk horizon {} s, mean effective gamma {:.4}",
+            mm.gamma, mm.kappa, mm.sigma_sq, mm.risk_horizon, mm.mean_effective_gamma
         );
         for (id, n) in &mm.fills_by_counterparty {
             println!("market maker fills against agent {id}: {n}");
         }
     }
+    println!("final mid {:.1}", r.final_mid);
     Ok(())
+}
+
+/// Per-run columns of the sweep, in the order `values` writes them.
+fn columns(prefix: &str) -> String {
+    [
+        "PnL",
+        "ES",
+        "RS",
+        "AS",
+        "Fills",
+        "Matured",
+        "Inv_Var",
+        "Max_Abs_Inv",
+    ]
+    .iter()
+    .map(|c| format!("{prefix}_{c}"))
+    .collect::<Vec<_>>()
+    .join(",")
+}
+
+fn values(mm: &MmSummary) -> String {
+    let k = &mm.markout;
+    format!(
+        "{},{},{},{},{},{},{},{}",
+        mm.pnl,
+        k.effective_spread,
+        k.realised_spread,
+        k.adverse_selection,
+        k.fills,
+        k.matured_fills,
+        mm.inventory_risk.variance,
+        mm.inventory_risk.max_abs
+    )
 }
 
 fn cmd_sweep(o: &Options) -> Result<(), String> {
     let mut w = open_out(o)?;
     writeln!(
         w,
-        "Regime,Seed,Base_PnL,Base_AS_Cost,Base_Inv_Var,Mod_PnL,Mod_AS_Cost,Mod_Inv_Var,PnL_Diff,AS_Cost_Diff"
+        "Regime,Seed,{},{},Diff_PnL,Diff_RS,Diff_AS",
+        columns("Base"),
+        columns("Mod")
     )
     .map_err(io)?;
     let seeds: Vec<u64> = (o.first_seed..o.first_seed + o.seeds).collect();
@@ -179,17 +237,14 @@ fn cmd_sweep(o: &Options) -> Result<(), String> {
             let (b, m) = (mm_of(&base)?, mm_of(&modified)?);
             writeln!(
                 w,
-                "{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{}",
                 regime.name,
                 seed,
-                b.pnl,
-                b.adverse_selection_cost,
-                b.inventory_variance,
-                m.pnl,
-                m.adverse_selection_cost,
-                m.inventory_variance,
-                b.pnl - m.pnl,
-                b.adverse_selection_cost - m.adverse_selection_cost
+                values(b),
+                values(m),
+                m.pnl - b.pnl,
+                m.markout.realised_spread - b.markout.realised_spread,
+                m.markout.adverse_selection - b.markout.adverse_selection
             )
             .map_err(io)?;
         }
@@ -200,7 +255,11 @@ fn cmd_sweep(o: &Options) -> Result<(), String> {
 
 fn cmd_phase(o: &Options) -> Result<(), String> {
     let mut w = open_out(o)?;
-    writeln!(w, "spoofer_lambda0,noise_lambda0,seed,base_as,mod_as").map_err(io)?;
+    writeln!(
+        w,
+        "spoofer_lambda0,noise_lambda0,seed,base_pnl,mod_pnl,base_rs,mod_rs,base_as,mod_as"
+    )
+    .map_err(io)?;
     let seeds: Vec<u64> = (o.first_seed..o.first_seed + o.seeds).collect();
     for (spoofer_mu, noise_mu) in phase_grid() {
         let cell = phase_grid_cell(spoofer_mu, noise_mu);
@@ -210,14 +269,19 @@ fn cmd_phase(o: &Options) -> Result<(), String> {
             (seed, base, modified)
         })?;
         for (seed, base, modified) in rows {
+            let (b, m) = (mm_of(&base)?, mm_of(&modified)?);
             writeln!(
                 w,
-                "{:.1},{:.1},{},{:.2},{:.2}",
+                "{:.1},{:.1},{},{},{},{},{},{},{}",
                 spoofer_mu,
                 noise_mu,
                 seed,
-                mm_of(&base)?.adverse_selection_cost,
-                mm_of(&modified)?.adverse_selection_cost
+                b.pnl,
+                m.pnl,
+                b.markout.realised_spread,
+                m.markout.realised_spread,
+                b.markout.adverse_selection,
+                m.markout.adverse_selection
             )
             .map_err(io)?;
         }

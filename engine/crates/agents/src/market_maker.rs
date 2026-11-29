@@ -2,108 +2,103 @@ use crate::action::{micros, AgentAction};
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{order_id, AgentId, Order, Side};
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Numeric stability constants — derived from the simulator's tick/price scale.
-//
-// The LOB operates at integer tick prices centred around ~100,000 with typical
-// spreads of ~20 ticks. The EWMA variance estimator can enter a positive
-// feedback loop when the book becomes thin: large mid-price jumps inflate σ²,
-// which widens the MM's spread, making the book thinner, causing even larger
-// jumps. These constants act as circuit breakers to keep the A-S model in a
-// physically meaningful regime.
-// ═══════════════════════════════════════════════════════════════════════════════
+// Units: prices in ticks, quantities in lots, time in simulation seconds.
+// σ² is in ticks² per second and H in seconds, so γσ²H is in ticks per lot of
+// inventory. γ is in 1 / (tick × lot) and κ in 1 / tick.
 
-/// Maximum single-tick mid-price return fed into the EWMA variance estimator.
-/// Derivation: 500 ticks = 0.5% of 100,000 mid-price. A move larger than this
-/// in a single step indicates a book-empty pathology (all resting liquidity
-/// swept), not genuine volatility the MM should price in.
-const MAX_TICK_RETURN: f64 = 500.0;
-
-/// Minimum variance estimate (ticks²). A variance below 1.0 implies sub-tick
-/// volatility which is meaningless at integer tick resolution.
-const MIN_VARIANCE: f64 = 1.0;
-
-/// Maximum variance estimate (ticks²). σ = 50 ticks/step (√2500) implies a
-/// 50-tick (~0.05%) move per step. Beyond this the model's linear
-/// approximations break down and the MM should simply stop quoting.
-const MAX_VARIANCE: f64 = 2500.0;
-
-/// Minimum effective gamma. Prevents division-by-zero in the ln(1 + γ/κ) term
-/// of the optimal spread formula. At γ = 0.001 the spread contribution from
-/// the log term is ~2000/κ which is already very wide.
+/// Smallest effective γ, which keeps the (2 / γ) · ln(1 + γ / κ) term finite.
 const MIN_GAMMA: f64 = 0.001;
 
-/// Maximum inventory-induced reservation price shift (ticks). 10,000 ticks =
-/// 10% of mid-price. Beyond this the MM is effectively pricing itself out of
-/// the market on one side, which is the intended protective behaviour but
-/// should be capped to prevent overflow in the bid/ask price computation.
+/// Largest inventory shift of the reservation price, in ticks. A guard only:
+/// each refresh at which it binds is counted.
 const MAX_INVENTORY_SHIFT: f64 = 10_000.0;
 
-/// Minimum optimal spread (ticks). The MM should always quote at least 1 tick
-/// wide (bid < ask).
+/// Smallest and largest total spread, in ticks. Guards only; counted when they bind.
 const MIN_SPREAD: f64 = 1.0;
-
-/// Maximum optimal spread (ticks). 10,000 ticks = 10% of mid-price. Beyond
-/// this the MM is effectively not providing liquidity.
 const MAX_SPREAD: f64 = 10_000.0;
 
-/// Avellaneda-Stoikov Market Maker Baseline
+/// Quote distances from the mid are counted in whole ticks, rounded up, up to
+/// this many buckets; larger distances share the last bucket.
+pub const QUOTE_DISTANCE_BUCKETS: usize = 101;
+
+/// Avellaneda-Stoikov market maker with a constant risk horizon.
 ///
-/// Reservation price: r = s - q * gamma * sigma^2 * (T - t)
-/// Optimal spread: delta = gamma * sigma^2 * (T - t) + (2/gamma) * ln(1 + gamma/kappa)
+/// ```text
+/// reservation price  r = m − q · γ · σ² · H
+/// total spread       δ = γ · σ² · H + (2 / γ) · ln(1 + γ / κ)
+/// quotes             bid = r − δ / 2,  ask = r + δ / 2, rounded to ticks
+/// ```
 ///
-/// Volatility Estimator (sigma^2):
-/// We use an Exponentially Weighted Moving Average (EWMA) of squared mid-price tick returns
-/// to estimate the instantaneous variance sigma^2.
+/// m is the fair value, q the inventory in lots, σ² the variance of the price
+/// per second, a fixed parameter as in the original model, and H the risk
+/// horizon in seconds. The original model uses the time left in the session,
+/// T − t, where this one uses a constant H, so the quotes do not depend on how
+/// far into the run they are placed.
 ///
-/// At each refresh time the market maker cancels both of its previous quotes and places
+/// The fair value m is the price of the last trade between any two agents (the
+/// book mid before the first trade). It is not read from the resting orders,
+/// because the noise traders join whatever the best price is, the market
+/// maker's own quotes included, so the book reflects the market maker back.
+///
+/// Quotes are post-only: a quote that would trade on arrival with another
+/// agent's resting order is moved one tick inside that order's price. With an
+/// inventory limit Q, the market maker does not quote the side whose fill
+/// would take |q| above Q, as in the model of Guéant, Lehalle and
+/// Fernandez-Tapia (2013).
+///
+/// At each refresh the market maker cancels both of its previous quotes and places
 /// a new bid and ask of size one, all at that one event time. A quote whose price would be
-/// zero or below is not placed.
+/// zero or below is not placed. It stops quoting at the session end.
 pub struct AvellanedaStoikovMM {
     gamma: f64,
     kappa: f64,
+    sigma_sq: f64,
+    risk_horizon: f64,
+    inventory_limit: u64,
     end_time: f64,
 
-    // Inventory
     inventory: i64,
-
-    // Volatility estimation
-    ema_alpha: f64,
     last_mid: Option<f64>,
-    variance_estimate: f64,
+    last_trade: Option<f64>,
 
-    // State
     agent_id: AgentId,
     next_seq: u64,
     last_bid_id: Option<u64>,
     last_ask_id: Option<u64>,
 
-    // Quoting frequency
     refresh_interval: f64,
     next_action_time: f64,
 
-    // P&L Tracking
+    /// Cash in ticks × lots.
     cash: f64,
-    // Markout of each fill against the mid at the moment of the fill, in ticks x quantity
-    adverse_selection_cost: f64,
 
-    // Trust Modification
     trust_modifier_strength: f64,
     current_market_trust: f64,
 
     // Counters
     quotes_placed: u64,
     quotes_skipped: u64,
+    quotes_withheld: u64,
+    post_only_adjusted: u64,
     bid_fills: u64,
     ask_fills: u64,
     effective_gamma_sum: f64,
     refreshes: u64,
+    spread_clamped: u64,
+    shift_clamped: u64,
+    max_quote_distance: f64,
+    quote_distances: [u64; QUOTE_DISTANCE_BUCKETS],
 }
 
 impl AvellanedaStoikovMM {
+    /// `sigma_sq` is in ticks² per second; `risk_horizon` H, `session_duration`
+    /// and `refresh_interval` are in seconds. No inventory limit until
+    /// [`set_inventory_limit`](Self::set_inventory_limit).
     pub fn new(
         gamma: f64,
         kappa: f64,
+        sigma_sq: f64,
+        risk_horizon: f64,
         session_duration: f64,
         refresh_interval: f64,
         agent_id: AgentId,
@@ -111,11 +106,13 @@ impl AvellanedaStoikovMM {
         Self {
             gamma,
             kappa,
+            sigma_sq,
+            risk_horizon,
+            inventory_limit: u64::MAX,
             end_time: session_duration,
             inventory: 0,
-            ema_alpha: 0.1,
             last_mid: None,
-            variance_estimate: 1.0, // small default to prevent 0 spread initially
+            last_trade: None,
             agent_id,
             next_seq: 0,
             last_bid_id: None,
@@ -123,15 +120,20 @@ impl AvellanedaStoikovMM {
             refresh_interval,
             next_action_time: 0.0,
             cash: 0.0,
-            adverse_selection_cost: 0.0,
             trust_modifier_strength: 0.0,
             current_market_trust: 1.0,
             quotes_placed: 0,
             quotes_skipped: 0,
+            quotes_withheld: 0,
+            post_only_adjusted: 0,
             bid_fills: 0,
             ask_fills: 0,
             effective_gamma_sum: 0.0,
             refreshes: 0,
+            spread_clamped: 0,
+            shift_clamped: 0,
+            max_quote_distance: 0.0,
+            quote_distances: [0; QUOTE_DISTANCE_BUCKETS],
         }
     }
 
@@ -139,14 +141,33 @@ impl AvellanedaStoikovMM {
         self.agent_id
     }
 
-    /// Risk aversion γ before the trust modification.
+    /// Risk aversion γ before the trust modification, in 1 / (tick × lot).
     pub fn gamma(&self) -> f64 {
         self.gamma
     }
 
-    /// Order-arrival decay κ.
+    /// Order-arrival decay κ, in 1 / tick.
     pub fn kappa(&self) -> f64 {
         self.kappa
+    }
+
+    /// σ², in ticks² per second.
+    pub fn sigma_sq(&self) -> f64 {
+        self.sigma_sq
+    }
+
+    /// Risk horizon H, in seconds.
+    pub fn risk_horizon(&self) -> f64 {
+        self.risk_horizon
+    }
+
+    /// Largest |inventory| in lots that a fill of a new quote may reach.
+    pub fn set_inventory_limit(&mut self, limit: u64) {
+        self.inventory_limit = limit;
+    }
+
+    pub fn inventory_limit(&self) -> u64 {
+        self.inventory_limit
     }
 
     pub fn set_trust_modifier(&mut self, strength: f64) {
@@ -173,16 +194,8 @@ impl AvellanedaStoikovMM {
         side: Side,
         price: i64,
         quantity: u64,
-        current_mid: f64,
         order_done: bool,
     ) {
-        // Markout against the mid at fill time; positive is a loss to the market maker.
-        let markout = match side {
-            Side::Bid => price as f64 - current_mid,
-            Side::Ask => current_mid - price as f64,
-        };
-        self.adverse_selection_cost += markout * quantity as f64;
-
         let qty = quantity as i64;
         match side {
             Side::Bid => {
@@ -215,35 +228,28 @@ impl AvellanedaStoikovMM {
         }
     }
 
+    /// The mid-price after an event.
     pub fn on_tick(&mut self, current_mid: f64) {
-        if let Some(last) = self.last_mid {
-            // Clamp ret to prevent explosive variance feedback loops.
-            // See MAX_TICK_RETURN derivation: 500 ticks = 0.5% of mid-price.
-            let ret = (current_mid - last).clamp(-MAX_TICK_RETURN, MAX_TICK_RETURN);
-            let sq_ret = ret * ret;
-            // EWMA update for variance
-            self.variance_estimate =
-                (1.0 - self.ema_alpha) * self.variance_estimate + self.ema_alpha * sq_ret;
-            // Output-side clamp keeps variance in physically meaningful range.
-            self.variance_estimate = self.variance_estimate.clamp(MIN_VARIANCE, MAX_VARIANCE);
-        }
         self.last_mid = Some(current_mid);
+    }
+
+    /// The price of a trade between any two agents.
+    pub fn on_trade(&mut self, price: i64) {
+        self.last_trade = Some(price as f64);
+    }
+
+    /// The last trade price, or the book mid before the first trade.
+    pub fn fair_value(&self) -> Option<f64> {
+        self.last_trade.or(self.last_mid)
     }
 
     pub fn get_inventory(&self) -> i64 {
         self.inventory
     }
 
+    /// Cash plus inventory at `current_mid`, in ticks × lots.
     pub fn get_pnl(&self, current_mid: f64) -> f64 {
         self.cash + (self.inventory as f64 * current_mid)
-    }
-
-    pub fn get_adverse_selection_cost(&self) -> f64 {
-        self.adverse_selection_cost
-    }
-
-    pub fn get_variance_estimate(&self) -> f64 {
-        self.variance_estimate
     }
 
     pub fn quotes_placed(&self) -> u64 {
@@ -255,9 +261,36 @@ impl AvellanedaStoikovMM {
         self.quotes_skipped
     }
 
+    /// Quotes not placed because a fill would take |inventory| past the limit.
+    pub fn quotes_withheld(&self) -> u64 {
+        self.quotes_withheld
+    }
+
+    /// Quotes moved one tick inside another agent's best price so as not to
+    /// trade on arrival.
+    pub fn post_only_adjusted(&self) -> u64 {
+        self.post_only_adjusted
+    }
+
     /// Number of fills of the market maker's bids and of its asks.
     pub fn fill_counts(&self) -> (u64, u64) {
         (self.bid_fills, self.ask_fills)
+    }
+
+    /// Refreshes at which the spread and the inventory shift hit their clamps.
+    pub fn clamp_counts(&self) -> (u64, u64) {
+        (self.spread_clamped, self.shift_clamped)
+    }
+
+    /// Largest |quote price − mid| over the quotes placed, in ticks.
+    pub fn max_quote_distance(&self) -> f64 {
+        self.max_quote_distance
+    }
+
+    /// Number of placed quotes by distance from the mid in whole ticks, rounded up;
+    /// the last bucket holds every larger distance.
+    pub fn quote_distance_counts(&self) -> &[u64; QUOTE_DISTANCE_BUCKETS] {
+        &self.quote_distances
     }
 
     /// Mean γ_eff over the refreshes at which it quoted, or γ if it never quoted.
@@ -280,16 +313,15 @@ impl AvellanedaStoikovMM {
 
     /// All actions of one refresh, in order: cancel the previous bid and ask, then place
     /// the new bid and ask. Every action carries the refresh time.
-    pub fn pop_actions(&mut self, _book: &OrderBook) -> Vec<AgentAction> {
+    pub fn pop_actions(&mut self, book: &OrderBook) -> Vec<AgentAction> {
         let current_time = self.next_action_time;
         if current_time >= self.end_time {
             return Vec::new(); // Session ended
         }
         self.next_action_time += self.refresh_interval;
 
-        let mid = match self.last_mid {
-            Some(m) => m,
-            None => return Vec::new(),
+        let Some(fair) = self.fair_value() else {
+            return Vec::new();
         };
 
         // Trust modification mechanism: if the market looks toxic (trust < 1.0),
@@ -299,29 +331,50 @@ impl AvellanedaStoikovMM {
         self.effective_gamma_sum += effective_gamma;
         self.refreshes += 1;
 
-        // Time remaining
-        let t_remaining = (self.end_time - current_time).max(0.001);
+        // Inventory risk over the horizon, in ticks per lot.
+        let risk = effective_gamma * self.sigma_sq * self.risk_horizon;
 
-        // Calculate A-S params
-        let inventory_shift =
-            self.inventory as f64 * effective_gamma * self.variance_estimate * t_remaining;
-        let inventory_shift = inventory_shift.clamp(-MAX_INVENTORY_SHIFT, MAX_INVENTORY_SHIFT);
-        let r = mid - inventory_shift;
+        let raw_shift = self.inventory as f64 * risk;
+        let inventory_shift = raw_shift.clamp(-MAX_INVENTORY_SHIFT, MAX_INVENTORY_SHIFT);
+        if inventory_shift != raw_shift {
+            self.shift_clamped += 1;
+        }
+        let r = fair - inventory_shift;
 
-        // optimal spread
         let ln_term = (1.0 + effective_gamma / self.kappa).ln();
-        let delta = effective_gamma * self.variance_estimate * t_remaining
-            + (2.0 / effective_gamma) * ln_term;
-        let delta = delta.clamp(MIN_SPREAD, MAX_SPREAD);
+        let raw_delta = risk + (2.0 / effective_gamma) * ln_term;
+        let delta = raw_delta.clamp(MIN_SPREAD, MAX_SPREAD);
+        if delta != raw_delta {
+            self.spread_clamped += 1;
+        }
 
         // Half spread on each side of the reservation price
-        let bid_price = (r - delta / 2.0).round() as i64;
+        let mut bid_price = (r - delta / 2.0).round() as i64;
         let mut ask_price = (r + delta / 2.0).round() as i64;
+
+        // Post-only against the other agents' touch, the market maker's own
+        // quotes (cancelled below) set aside.
+        if let Some(a) = book.best_ask_excluding(self.agent_id) {
+            if bid_price >= a {
+                bid_price = a - 1;
+                self.post_only_adjusted += 1;
+            }
+        }
+        if let Some(b) = book.best_bid_excluding(self.agent_id) {
+            if ask_price <= b {
+                ask_price = b + 1;
+                self.post_only_adjusted += 1;
+            }
+        }
 
         // Ensure bid < ask
         if bid_price >= ask_price {
             ask_price = bid_price.saturating_add(1);
         }
+
+        // Distances are measured from the mid of the book as it stands before
+        // this refresh, the mid every other agent sees.
+        let displayed_mid = self.last_mid.unwrap_or(fair);
 
         let timestamp = micros(current_time);
         let mut actions = Vec::with_capacity(4);
@@ -338,6 +391,14 @@ impl AvellanedaStoikovMM {
         }
 
         for (side, price) in [(Side::Bid, bid_price), (Side::Ask, ask_price)] {
+            let after_fill = match side {
+                Side::Bid => self.inventory.saturating_add(1),
+                Side::Ask => self.inventory.saturating_sub(1),
+            };
+            if after_fill.unsigned_abs() > self.inventory_limit {
+                self.quotes_withheld += 1;
+                continue;
+            }
             if price < 1 {
                 self.quotes_skipped += 1;
                 continue;
@@ -349,6 +410,10 @@ impl AvellanedaStoikovMM {
                 Side::Ask => self.last_ask_id = Some(id),
             }
             self.quotes_placed += 1;
+            let distance = (price as f64 - displayed_mid).abs();
+            self.max_quote_distance = self.max_quote_distance.max(distance);
+            let bucket = (distance.ceil() as usize).min(QUOTE_DISTANCE_BUCKETS - 1);
+            self.quote_distances[bucket] += 1;
             actions.push(AgentAction::PlaceOrder(Order {
                 id,
                 agent_id: self.agent_id,
@@ -367,10 +432,36 @@ impl AvellanedaStoikovMM {
 mod tests {
     use super::*;
 
+    /// γ = 0.1, κ = 1, σ² = 1 tick²/s, H = 1 s, refresh every 1 s, mid 100,000.
     fn quoting_mm() -> AvellanedaStoikovMM {
-        let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 100.0, 1.0, 5);
+        let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 1.0, 1.0, 100.0, 1.0, 5);
         mm.on_tick(100_000.0);
         mm
+    }
+
+    fn quotes(actions: &[AgentAction]) -> (Option<i64>, Option<i64>) {
+        let mut bid = None;
+        let mut ask = None;
+        for a in actions {
+            if let AgentAction::PlaceOrder(o) = a {
+                match o.side {
+                    Side::Bid => bid = Some(o.price),
+                    Side::Ask => ask = Some(o.price),
+                }
+            }
+        }
+        (bid, ask)
+    }
+
+    fn resting(id: u64, agent: AgentId, side: Side, price: i64) -> Order {
+        Order {
+            id,
+            agent_id: agent,
+            side,
+            price,
+            quantity: 5,
+            timestamp: 0,
+        }
     }
 
     #[test]
@@ -400,21 +491,113 @@ mod tests {
         assert_eq!(sides, vec![Side::Bid, Side::Ask]);
     }
 
+    /// Hand-computed: γσ²H = 0.1 · 1 · 1 = 0.1 tick per lot and
+    /// (2/γ)·ln(1 + γ/κ) = 20 · ln 1.1 = 1.906204, so δ = 2.006204.
+    /// Flat: r = 100,000, bid = round(99,998.997) = 99,999, ask = 100,001.
+    /// Long 10 lots: r = 100,000 − 10 · 0.1 = 99,999, bid 99,998, ask 100,000.
+    #[test]
+    fn test_quotes_match_hand_computed_prices() {
+        let book = OrderBook::new();
+        let mut flat = quoting_mm();
+        assert_eq!(
+            quotes(&flat.pop_actions(&book)),
+            (Some(99_999), Some(100_001))
+        );
+        let mut long = quoting_mm();
+        long.inventory = 10;
+        assert_eq!(
+            quotes(&long.pop_actions(&book)),
+            (Some(99_998), Some(100_000))
+        );
+    }
+
+    /// The inventory term is in ticks per lot, γσ²H, and does not depend on the
+    /// time left in the session. σ² = 4, H = 5: 2 ticks per lot; long 10 lots
+    /// shifts r by 20; δ = 2 + 1.906204; bid = round(100,000 − 20 − 1.953) = 99,978.
+    #[test]
+    fn test_inventory_term_uses_horizon_not_time_left() {
+        let book = OrderBook::new();
+        let bid_at = |horizon: f64, session: f64| {
+            let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 4.0, horizon, session, 1.0, 5);
+            mm.on_tick(100_000.0);
+            mm.inventory = 10;
+            quotes(&mm.pop_actions(&book)).0
+        };
+        assert_eq!(bid_at(5.0, 100.0), Some(99_978));
+        assert_eq!(bid_at(5.0, 10_000.0), Some(99_978));
+        assert!(bid_at(10.0, 100.0) < bid_at(5.0, 100.0));
+    }
+
+    /// The fair value is the last trade, not the book's resting prices.
+    #[test]
+    fn test_fair_value_is_the_last_trade() {
+        let mut mm = quoting_mm();
+        assert_eq!(mm.fair_value(), Some(100_000.0));
+        mm.on_trade(100_050);
+        mm.on_tick(100_000.0);
+        assert_eq!(mm.fair_value(), Some(100_050.0));
+        assert_eq!(
+            quotes(&mm.pop_actions(&OrderBook::new())),
+            (Some(100_049), Some(100_051))
+        );
+    }
+
+    /// A bid that would trade with another agent's ask is moved one tick inside
+    /// it; the market maker's own resting ask does not count.
+    #[test]
+    fn test_quotes_are_post_only_against_other_agents() {
+        let mut mm = quoting_mm();
+        mm.on_trade(100_003); // bid 100,002, ask 100,004 before the adjustment
+        let mut book = OrderBook::new();
+        book.add_limit_order(resting(1, 1, Side::Ask, 100_000))
+            .unwrap();
+        book.add_limit_order(resting(2, 1, Side::Bid, 99_990))
+            .unwrap();
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(99_999), Some(100_004))
+        );
+        assert_eq!(mm.post_only_adjusted(), 1);
+
+        let mut own = quoting_mm();
+        own.on_trade(100_003);
+        let mut book = OrderBook::new();
+        book.add_limit_order(resting(3, 5, Side::Ask, 100_000))
+            .unwrap();
+        assert_eq!(
+            quotes(&own.pop_actions(&book)),
+            (Some(100_002), Some(100_004))
+        );
+        assert_eq!(own.post_only_adjusted(), 0);
+    }
+
+    /// At the limit the side that would exceed it is not quoted.
+    #[test]
+    fn test_inventory_limit_withholds_one_side() {
+        let mut mm = quoting_mm();
+        mm.set_inventory_limit(10);
+        mm.inventory = 10;
+        assert_eq!(
+            quotes(&mm.pop_actions(&OrderBook::new())),
+            (None, Some(100_000))
+        );
+        assert_eq!(mm.quotes_withheld(), 1);
+        mm.inventory = -10;
+        let (bid, ask) = quotes(&mm.pop_actions(&OrderBook::new()));
+        assert!(bid.is_some() && ask.is_none());
+        mm.inventory = 9;
+        let (bid, ask) = quotes(&mm.pop_actions(&OrderBook::new()));
+        assert!(bid.is_some() && ask.is_some());
+        assert_eq!(mm.quotes_withheld(), 2);
+    }
+
     #[test]
     fn test_reservation_price_moves_against_inventory() {
         let book = OrderBook::new();
         let quote_prices = |inventory: i64| {
             let mut mm = quoting_mm();
             mm.inventory = inventory;
-            let mut bid = 0;
-            for a in mm.pop_actions(&book) {
-                if let AgentAction::PlaceOrder(o) = a {
-                    if o.side == Side::Bid {
-                        bid = o.price;
-                    }
-                }
-            }
-            bid
+            quotes(&mm.pop_actions(&book)).0
         };
         let flat = quote_prices(0);
         assert!(quote_prices(10) < flat, "long inventory lowers the bid");
@@ -422,11 +605,33 @@ mod tests {
     }
 
     #[test]
+    fn test_clamps_are_counted() {
+        let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 2_500.0, 100.0, 100.0, 1.0, 5);
+        mm.on_tick(100_000.0);
+        mm.inventory = 1_000;
+        let _ = mm.pop_actions(&OrderBook::new());
+        assert_eq!(mm.clamp_counts(), (1, 1));
+
+        let mut calm = quoting_mm();
+        let _ = calm.pop_actions(&OrderBook::new());
+        assert_eq!(calm.clamp_counts(), (0, 0));
+    }
+
+    #[test]
+    fn test_quote_distances_are_recorded() {
+        let mut mm = quoting_mm();
+        let _ = mm.pop_actions(&OrderBook::new());
+        // Bid 99,999 and ask 100,001 are each 1 tick from the mid.
+        assert_eq!(mm.max_quote_distance(), 1.0);
+        assert_eq!(mm.quote_distance_counts()[1], 2);
+        assert_eq!(mm.quote_distance_counts().iter().sum::<u64>(), 2);
+    }
+
+    #[test]
     fn test_never_quotes_non_positive_price() {
-        let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 100.0, 1.0, 5);
         // Mid 50 ticks with the widest spread: the bid would be far below zero.
+        let mut mm = AvellanedaStoikovMM::new(0.1, 1.0, 2_500.0, 100.0, 100.0, 1.0, 5);
         mm.on_tick(50.0);
-        mm.variance_estimate = MAX_VARIANCE;
         let actions = mm.pop_actions(&OrderBook::new());
         for a in &actions {
             if let AgentAction::PlaceOrder(o) = a {
@@ -455,10 +660,12 @@ mod tests {
     }
 
     #[test]
-    fn test_gamma_and_kappa_are_kept_apart() {
-        let mm = AvellanedaStoikovMM::new(0.7, 3.0, 100.0, 1.0, 5);
+    fn test_parameters_are_kept_apart() {
+        let mm = AvellanedaStoikovMM::new(0.7, 3.0, 4.0, 2.5, 100.0, 1.0, 5);
         assert_eq!(mm.gamma(), 0.7);
         assert_eq!(mm.kappa(), 3.0);
+        assert_eq!(mm.sigma_sq(), 4.0);
+        assert_eq!(mm.risk_horizon(), 2.5);
     }
 
     #[test]
@@ -474,11 +681,12 @@ mod tests {
     #[test]
     fn test_fill_uses_quantity_and_side() {
         let mut mm = quoting_mm();
-        mm.on_fill(1, Side::Bid, 99_990, 3, 100_000.0, true);
-        mm.on_fill(2, Side::Ask, 100_010, 1, 100_000.0, true);
+        mm.on_fill(1, Side::Bid, 99_990, 3, true);
+        mm.on_fill(2, Side::Ask, 100_010, 1, true);
         assert_eq!(mm.get_inventory(), 2);
         assert_eq!(mm.fill_counts(), (1, 1));
-        assert_eq!(mm.get_adverse_selection_cost(), 3.0 * -10.0 + -10.0);
+        // Cash −3 · 99,990 + 100,010; P&L at mid 100,000 adds 2 · 100,000.
+        assert_eq!(mm.get_pnl(100_000.0), -299_970.0 + 100_010.0 + 200_000.0);
     }
 
     #[test]

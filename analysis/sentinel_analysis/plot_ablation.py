@@ -1,9 +1,13 @@
-"""Plot P&L against inventory variance per regime from a sweep output.
+"""Plot the market maker's P&L against its inventory variance per regime.
 
 Usage:
     python plot_ablation.py <sweep.csv> <output.png>
 
 The input is written by `sentinel-sim sweep --out <sweep.csv>` (simulation).
+P&L is cash plus inventory at the final mid, in ticks times lots; inventory
+variance is time-weighted, in lots squared. Each seed is run with the trust
+modifier off (baseline, s = 0) and on. The plot is descriptive and computes no
+test.
 """
 import argparse
 
@@ -21,20 +25,20 @@ def plot_pareto(df, regime_name, ax):
     mean_mod_var = regime_df['Mod_Inv_Var'].mean()
     
     # Scatter all points for background
-    ax.scatter(regime_df['Base_Inv_Var'], regime_df['Base_PnL'], alpha=0.1, color='blue', label='Base (Individual)')
-    ax.scatter(regime_df['Mod_Inv_Var'], regime_df['Mod_PnL'], alpha=0.1, color='orange', label='Trust-Mod (Individual)')
+    ax.scatter(regime_df['Base_Inv_Var'], regime_df['Base_PnL'], alpha=0.1, color='blue', label='Baseline s = 0 (per seed)')
+    ax.scatter(regime_df['Mod_Inv_Var'], regime_df['Mod_PnL'], alpha=0.1, color='orange', label='Trust modifier on (per seed)')
     
     # Plot means
-    ax.scatter(mean_base_var, mean_base_pnl, color='darkblue', marker='X', s=200, label='Base (Mean)')
-    ax.scatter(mean_mod_var, mean_mod_pnl, color='darkred', marker='X', s=200, label='Trust-Mod (Mean)')
+    ax.scatter(mean_base_var, mean_base_pnl, color='darkblue', marker='X', s=200, label='Baseline (mean)')
+    ax.scatter(mean_mod_var, mean_mod_pnl, color='darkred', marker='X', s=200, label='Trust modifier on (mean)')
     
     # Arrow showing movement
     ax.annotate('', xy=(mean_mod_var, mean_mod_pnl), xytext=(mean_base_var, mean_base_pnl),
                 arrowprops=dict(facecolor='black', shrink=0.05, width=1, headwidth=8))
     
     ax.set_title(f'Regime: {regime_name}')
-    ax.set_xlabel('Inventory variance (lots squared)')
-    ax.set_ylabel('P&L (ticks)')
+    ax.set_xlabel('Inventory variance, time-weighted (lots²)')
+    ax.set_ylabel('P&L (ticks × lots)')
     ax.grid(True, alpha=0.3)
     ax.legend(loc='lower right')
 
@@ -54,7 +58,7 @@ def main():
     for i, regime in enumerate(regimes):
         plot_pareto(df, regime, axes[i])
 
-    fig.suptitle('Simulation: market maker P&L (ticks) vs inventory variance')
+    fig.suptitle('Simulation: market maker P&L vs inventory variance')
     plt.tight_layout()
     plt.savefig(args.output, dpi=300)
     print(f"Plot saved to {args.output}")

@@ -1,12 +1,16 @@
-"""Plot the mean paired difference of the recorded cost over the intensity grid.
+"""Plot the mean paired difference in adverse selection over the intensity grid.
 
 Usage:
     python plot_phase_boundary.py <grid.csv> <output.png>
 
 The input is written by `sentinel-sim phase-boundary --out <grid.csv>` (simulation).
-Each cell is the mean over seeds of `base_as - mod_as`, in ticks times lots. The
-quantity compares each fill with the mid-price at the moment of the fill, so it
-measures the spread captured; the plot is descriptive and computes no test.
+Adverse selection is the market maker's loss from the mid moving against each
+fill over the 5 s after it, summed over fills, in ticks times lots; it does not
+contain the fill price, so a wider spread does not lower it by construction.
+Each cell is the mean over seeds of `mod_as - base_as` (trust modifier on minus
+the baseline s = 0), so a negative value means less adverse selection with the
+modifier. The plot is descriptive and computes no test; any test over the 30
+cells needs a correction for 30 comparisons.
 """
 import argparse
 
@@ -22,7 +26,7 @@ def main():
     args = parser.parse_args()
 
     df = pd.read_csv(args.input)
-    df["difference"] = df["base_as"] - df["mod_as"]
+    df["difference"] = df["mod_as"] - df["base_as"]
     cells = df.groupby(["spoofer_lambda0", "noise_lambda0"])["difference"]
     means = cells.mean().unstack()
     counts = cells.count()
@@ -40,7 +44,7 @@ def main():
     ax.set_xlabel("Noise trader base intensity (λ₀)")
     ax.set_ylabel("Spoofer base intensity (λ₀)")
     ax.set_title(
-        f"Simulation: recorded cost, baseline minus trust modifier\n"
+        f"Simulation: adverse selection at 5 s, trust modifier minus baseline\n"
         f"mean over {seeds} seeds per cell",
         fontsize=11,
     )

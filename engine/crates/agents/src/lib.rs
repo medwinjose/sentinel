@@ -3,6 +3,7 @@ pub mod adaptive_spoofer;
 pub mod hawkes;
 pub mod informed_trader;
 pub mod market_maker;
+pub mod mm_metrics;
 pub mod noise_trader;
 pub mod sim;
 pub mod spoofer;

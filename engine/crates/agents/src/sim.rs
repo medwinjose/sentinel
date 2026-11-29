@@ -6,13 +6,18 @@
 //! earliest acts (ties go to the order noise, informed, spoofer, adaptive
 //! spoofer, market maker). After each event the mid-price is updated, the
 //! trust scorer and the market maker see it, and the market maker receives
-//! the mean trust score of the agents being scored.
+//! the mean trust score of the agents being scored. The price of every trade
+//! is passed to the market maker, which uses the last one as its fair value.
+//!
+//! The market maker's fills are also recorded with the event time and the mid
+//! in force before the event, for the metrics of [`crate::mm_metrics`].
 
-use crate::action::AgentAction;
+use crate::action::{micros, AgentAction};
 use crate::adaptive_spoofer::{AdaptiveSpoofer, QTable};
 use crate::hawkes::HawkesSimulator;
 use crate::informed_trader::InformedTrader;
 use crate::market_maker::AvellanedaStoikovMM;
+use crate::mm_metrics::{InventoryRisk, InventorySummary, MarkoutSummary, MarkoutTracker};
 use crate::noise_trader::NoiseTrader;
 use crate::spoofer::{Spoofer, SpooferConfig};
 use crate::trust_scorer::TrustScorer;
@@ -91,10 +96,18 @@ pub struct AdaptiveSetup {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MmSetup {
-    /// Risk aversion γ before the trust modification.
+    /// Risk aversion γ before the trust modification, in 1 / (tick × lot).
     pub gamma: f64,
-    /// Order-arrival decay κ of the Avellaneda-Stoikov spread.
+    /// Order-arrival decay κ of the Avellaneda-Stoikov spread, in 1 / tick.
     pub kappa: f64,
+    /// Variance σ² of the price per second, in ticks² per second.
+    pub sigma_sq: f64,
+    /// Risk horizon H in seconds, used in place of the time left in the session.
+    pub risk_horizon: f64,
+    /// Horizon h in seconds of the realised spread and adverse selection.
+    pub markout_horizon: f64,
+    /// Largest |inventory| in lots; the side that would exceed it is not quoted.
+    pub inventory_limit: u64,
     /// Seconds between quote refreshes.
     pub refresh_interval: f64,
     /// Session length T in seconds; the market maker stops quoting at T.
@@ -161,9 +174,27 @@ pub const DEFAULT_ADAPTIVE: AdaptiveSetup = AdaptiveSetup {
     discount_factor: 0.9,
 };
 
-/// Seconds of session per step in the standard configurations (about ten
-/// events per second, set by the market maker's 0.1 s refresh).
+/// Session length per step in the standard configurations, in seconds. The
+/// market maker stops quoting at the session end. The standard configuration
+/// has about 16 events per second (10 of them the market maker's refreshes),
+/// so a run of N events ends at about 0.6 of the session; the quotes do not
+/// depend on the session length.
 pub const SECONDS_PER_STEP: f64 = 0.1;
+
+/// Market maker defaults of the standard configuration. They are working values
+/// that keep the quotes near the touch, not values chosen for a research question.
+/// γ in 1 / (tick × lot).
+pub const DEFAULT_MM_GAMMA: f64 = 0.1;
+/// σ² in ticks² per second. Below the realised variance of the trade price in
+/// these runs, which is dominated by jumps; with σ² near that value the market
+/// maker's quotes move the price.
+pub const DEFAULT_SIGMA_SQ: f64 = 1.0;
+/// Risk horizon H in seconds.
+pub const DEFAULT_RISK_HORIZON: f64 = 1.0;
+/// Inventory limit Q in lots.
+pub const DEFAULT_INVENTORY_LIMIT: u64 = 50;
+/// Horizon of the realised spread and adverse selection, in seconds.
+pub const DEFAULT_MARKOUT_HORIZON: f64 = 5.0;
 
 impl SimConfig {
     /// Noise trader, informed trader, spoofer and market maker with the
@@ -179,8 +210,12 @@ impl SimConfig {
             adaptive: None,
             adaptive_q_table: None,
             mm: Some(MmSetup {
-                gamma: 0.1,
+                gamma: DEFAULT_MM_GAMMA,
                 kappa: 1.0,
+                sigma_sq: DEFAULT_SIGMA_SQ,
+                risk_horizon: DEFAULT_RISK_HORIZON,
+                markout_horizon: DEFAULT_MARKOUT_HORIZON,
+                inventory_limit: DEFAULT_INVENTORY_LIMIT,
                 refresh_interval: 0.1,
                 session_seconds: steps as f64 * SECONDS_PER_STEP,
                 trust_modifier_strength: 0.0,
@@ -344,23 +379,42 @@ impl RunStats {
     }
 }
 
+/// The market maker's results over a run. Money is in ticks × lots, inventory
+/// in lots, time in seconds; the metric definitions are in [`crate::mm_metrics`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct MmSummary {
-    /// Cash plus inventory at the final mid, in ticks.
+    /// Cash plus inventory at the final mid, in ticks × lots.
     pub pnl: f64,
     pub inventory: i64,
-    /// Sum over fills of the markout against the mid at fill time, in ticks × quantity.
-    pub adverse_selection_cost: f64,
-    /// Variance of the inventory over the events of the run.
-    pub inventory_variance: f64,
+    /// Effective spread, realised spread and adverse selection at the horizon.
+    pub markout: MarkoutSummary,
+    /// Time-weighted inventory over the run.
+    pub inventory_risk: InventorySummary,
     pub bid_fills: u64,
     pub ask_fills: u64,
+    /// Fills of resting quotes and of quotes that crossed the spread when placed.
+    pub maker_fills: u64,
+    pub taker_fills: u64,
     pub quotes_placed: u64,
     pub quotes_skipped: u64,
+    /// Quotes not placed because a fill would take |inventory| past the limit.
+    pub quotes_withheld: u64,
+    pub inventory_limit: u64,
+    /// Largest and median |quote − mid| over the quotes placed, in ticks (the
+    /// median in whole ticks, rounded up).
+    pub max_quote_distance: f64,
+    pub median_quote_distance: u64,
+    /// Refreshes at which the spread and inventory-shift clamps bound.
+    pub spread_clamped: u64,
+    pub shift_clamped: u64,
+    /// Quotes moved inside another agent's best price so as not to trade on arrival.
+    pub post_only_adjusted: u64,
     pub gamma: f64,
     pub kappa: f64,
+    /// σ², in ticks² per second.
+    pub sigma_sq: f64,
+    pub risk_horizon: f64,
     pub mean_effective_gamma: f64,
-    pub max_variance_estimate: f64,
     /// Number of fills of the market maker's orders, by counterparty.
     pub fills_by_counterparty: Vec<(AgentId, u64)>,
 }
@@ -474,9 +528,12 @@ struct Simulation {
     stats: RunStats,
     per_agent: [AgentStats; AGENT_SLOTS],
     mm_counterparty_fills: [u64; AGENT_SLOTS],
-    inv_sum: f64,
-    inv_sq_sum: f64,
-    max_variance: f64,
+    mm_maker_fills: u64,
+    mm_taker_fills: u64,
+    markout: MarkoutTracker,
+    inventory_risk: InventoryRisk,
+    /// Time of the event being applied, and of the last event applied.
+    now: f64,
 }
 
 impl Simulation {
@@ -548,11 +605,14 @@ impl Simulation {
             let mut mm = AvellanedaStoikovMM::new(
                 m.gamma,
                 m.kappa,
+                m.sigma_sq,
+                m.risk_horizon,
                 m.session_seconds,
                 m.refresh_interval,
                 MM_ID,
             );
             mm.set_trust_modifier(m.trust_modifier_strength);
+            mm.set_inventory_limit(m.inventory_limit);
             mm
         });
 
@@ -603,9 +663,14 @@ impl Simulation {
             stats: RunStats::default(),
             per_agent,
             mm_counterparty_fills: [0; AGENT_SLOTS],
-            inv_sum: 0.0,
-            inv_sq_sum: 0.0,
-            max_variance: 0.0,
+            mm_maker_fills: 0,
+            mm_taker_fills: 0,
+            markout: MarkoutTracker::new(
+                cfg.mm
+                    .map_or(DEFAULT_MARKOUT_HORIZON, |m| m.markout_horizon),
+            ),
+            inventory_risk: InventoryRisk::default(),
+            now: 0.0,
         }
     }
 
@@ -636,9 +701,16 @@ impl Simulation {
         if let Some(mm) = self.mm.as_ref() {
             consider(MM_ID, mm.next_event_time());
         }
-        let Some((id, _)) = next else {
+        let Some((id, time)) = next else {
             return false;
         };
+        // The metrics use the event time in whole microseconds, the unit of every
+        // order timestamp. Arrival times come from `ln` and `exp`, whose last bit
+        // can differ between platform math libraries; whole microseconds make the
+        // time-weighted metrics the same on every platform.
+        self.now = micros(time) as f64 / 1_000_000.0;
+        // Fills due before this event are marked at the mid that held until now.
+        self.markout.advance(self.now, self.current_mid);
 
         self.stats.events += 1;
         self.per_agent[slot(id)].events += 1;
@@ -700,10 +772,6 @@ impl Simulation {
         if let Some(mm) = self.mm.as_mut() {
             mm.on_tick(self.current_mid);
             mm.update_market_trust(trust);
-            let inv = mm.get_inventory() as f64;
-            self.inv_sum += inv;
-            self.inv_sq_sum += inv * inv;
-            self.max_variance = self.max_variance.max(mm.get_variance_estimate());
         }
         true
     }
@@ -741,6 +809,12 @@ impl Simulation {
                         }
                         self.stats.trades += fills.len() as u64 / 2;
                         for fill in fills {
+                            if fill.maker {
+                                // One maker fill per trade.
+                                if let Some(mm) = self.mm.as_mut() {
+                                    mm.on_trade(fill.price);
+                                }
+                            }
                             self.on_fill(&fill);
                         }
                     }
@@ -788,15 +862,17 @@ impl Simulation {
         }
         if f.agent_id == MM_ID {
             self.mm_counterparty_fills[slot(f.counterparty)] += 1;
+            if f.maker {
+                self.mm_maker_fills += 1;
+            } else {
+                self.mm_taker_fills += 1;
+            }
             if let Some(mm) = self.mm.as_mut() {
-                mm.on_fill(
-                    f.order_id,
-                    f.side,
-                    f.price,
-                    f.quantity,
-                    self.current_mid,
-                    f.order_done,
-                );
+                mm.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
+                // `current_mid` is still the mid from before this event.
+                self.markout
+                    .record_fill(self.now, f.side, f.price, f.quantity, self.current_mid);
+                self.inventory_risk.update(self.now, mm.get_inventory());
             }
         } else if f.agent_id == ADAPTIVE_ID {
             if let Some((a, _)) = self.adaptive.as_mut() {
@@ -806,23 +882,34 @@ impl Simulation {
     }
 
     fn finish(self) -> SimResult {
-        let events = self.stats.events.max(1) as f64;
+        let markout = self.markout.finish(self.now, self.current_mid);
+        let inventory_risk = self.inventory_risk.finish(self.now);
         let mm = self.mm.as_ref().map(|mm| {
-            let mean_inv = self.inv_sum / events;
             let (bid_fills, ask_fills) = mm.fill_counts();
+            let (spread_clamped, shift_clamped) = mm.clamp_counts();
             MmSummary {
                 pnl: mm.get_pnl(self.current_mid),
                 inventory: mm.get_inventory(),
-                adverse_selection_cost: mm.get_adverse_selection_cost(),
-                inventory_variance: (self.inv_sq_sum / events - mean_inv * mean_inv).max(0.0),
+                markout,
+                inventory_risk,
                 bid_fills,
                 ask_fills,
+                maker_fills: self.mm_maker_fills,
+                taker_fills: self.mm_taker_fills,
                 quotes_placed: mm.quotes_placed(),
                 quotes_skipped: mm.quotes_skipped(),
+                quotes_withheld: mm.quotes_withheld(),
+                inventory_limit: mm.inventory_limit(),
+                max_quote_distance: mm.max_quote_distance(),
+                median_quote_distance: median_bucket(mm.quote_distance_counts()),
+                spread_clamped,
+                shift_clamped,
+                post_only_adjusted: mm.post_only_adjusted(),
                 gamma: mm.gamma(),
                 kappa: mm.kappa(),
+                sigma_sq: mm.sigma_sq(),
+                risk_horizon: mm.risk_horizon(),
                 mean_effective_gamma: mm.mean_effective_gamma(),
-                max_variance_estimate: self.max_variance,
                 fills_by_counterparty: self
                     .mm_counterparty_fills
                     .iter()
@@ -861,6 +948,20 @@ impl Simulation {
             adaptive_q_updates,
         }
     }
+}
+
+/// The bucket that holds the median of the counted values (the lower median
+/// for an even count); 0 when nothing was counted.
+fn median_bucket(counts: &[u64]) -> u64 {
+    let total: u64 = counts.iter().sum();
+    let mut seen = 0;
+    for (bucket, &n) in counts.iter().enumerate() {
+        seen += n;
+        if total > 0 && 2 * seen >= total {
+            return bucket as u64;
+        }
+    }
+    0
 }
 
 /// Index of an agent's counters; ids outside the known range share the seed-book slot.
