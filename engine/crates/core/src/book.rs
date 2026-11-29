@@ -1,4 +1,4 @@
-use crate::order::{BookError, Order, Side, Trade};
+use crate::order::{AgentId, BookError, Order, Side, Trade};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// A single-threaded limit order book with price-time priority.
@@ -30,6 +30,25 @@ impl OrderBook {
             (Some(b), Some(a)) => Some(a - b),
             _ => None,
         }
+    }
+
+    /// The best bid among the orders of every agent other than `agent`: what
+    /// that agent sees as the touch once its own orders are set aside. Walks
+    /// the levels from the best price until one holds another agent's order.
+    pub fn best_bid_excluding(&self, agent: AgentId) -> Option<i64> {
+        self.bids
+            .iter()
+            .rev()
+            .find(|(_, queue)| queue.iter().any(|o| o.agent_id != agent))
+            .map(|(&price, _)| price)
+    }
+
+    /// The best ask among the orders of every agent other than `agent`.
+    pub fn best_ask_excluding(&self, agent: AgentId) -> Option<i64> {
+        self.asks
+            .iter()
+            .find(|(_, queue)| queue.iter().any(|o| o.agent_id != agent))
+            .map(|(&price, _)| price)
     }
 
     /// The resting order with this id, with its remaining quantity.
@@ -395,5 +414,36 @@ mod tests {
         assert_eq!(book.best_ask(), Some(101));
         let resting = book.orders.get(&2).unwrap();
         assert_eq!(resting.quantity, 5);
+    }
+
+    #[test]
+    fn test_best_prices_excluding_one_agent() {
+        let mut book = OrderBook::new();
+        fn place(book: &mut OrderBook, id: u64, agent: AgentId, side: Side, price: i64) {
+            let mut o = create_order(id, side, price, 1);
+            o.agent_id = agent;
+            book.add_limit_order(o).unwrap();
+        }
+        // Agent 5 alone at the best bid 101 and best ask 104; agent 1 behind it.
+        place(&mut book, 1, 5, Side::Bid, 101);
+        place(&mut book, 2, 1, Side::Bid, 100);
+        place(&mut book, 3, 5, Side::Ask, 104);
+        place(&mut book, 4, 1, Side::Ask, 106);
+        // A level shared with another agent counts.
+        place(&mut book, 5, 5, Side::Bid, 99);
+        place(&mut book, 6, 2, Side::Bid, 99);
+        assert_eq!(book.best_bid(), Some(101));
+        assert_eq!(book.best_bid_excluding(5), Some(100));
+        assert_eq!(book.best_ask(), Some(104));
+        assert_eq!(book.best_ask_excluding(5), Some(106));
+        assert_eq!(book.best_bid_excluding(1), Some(101));
+        assert_eq!(book.best_ask_excluding(1), Some(104));
+
+        place(&mut book, 7, 1, Side::Ask, 104);
+        assert_eq!(book.best_ask_excluding(5), Some(104));
+        book.cancel_order(4).unwrap();
+        book.cancel_order(7).unwrap();
+        assert_eq!(book.best_ask_excluding(5), None);
+        assert_eq!(book.best_ask(), Some(104));
     }
 }
