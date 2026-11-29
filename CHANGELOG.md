@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
 - Clippy lints that deny `unwrap`, `expect` and `panic!` outside tests.
 
 ### Fixed
+- With one side of the book empty, the noise trader, informed trader, spoofer and adaptive
+  spoofer priced from fixed levels near 100,000 ticks, so a joining order could cross the whole
+  opposite side once the price had moved. They now price from the side that is present.
 - The market maker's fill side came from comparing the trade price with the best bid; it is now
   the opposite of the incoming order's side.
 - The sweep setting for γ was passed to the market maker as κ; regimes now set γ and κ separately.

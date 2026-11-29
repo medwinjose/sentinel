@@ -1,4 +1,4 @@
-use crate::action::{micros, AgentAction};
+use crate::action::{join_ask, join_bid, micros, take_ask, take_bid, AgentAction};
 use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
@@ -57,18 +57,11 @@ impl NoiseTrader {
 
         let crosses_spread = rng.random_bool(self.p_cross_spread);
 
-        let price = if is_bid {
-            if crosses_spread {
-                book.best_ask().unwrap_or(100_000)
-            } else {
-                book.best_bid().unwrap_or(99_990)
-            }
-        } else {
-            if crosses_spread {
-                book.best_bid().unwrap_or(100_000)
-            } else {
-                book.best_ask().unwrap_or(100_010)
-            }
+        let price = match (is_bid, crosses_spread) {
+            (true, true) => take_ask(book, 100_000),
+            (true, false) => join_bid(book, 99_990),
+            (false, true) => take_bid(book, 100_000),
+            (false, false) => join_ask(book, 100_010),
         };
 
         let order = Order {

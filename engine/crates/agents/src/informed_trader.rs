@@ -1,4 +1,4 @@
-use crate::action::{micros, AgentAction};
+use crate::action::{micros, take_ask, take_bid, AgentAction};
 use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
@@ -96,9 +96,9 @@ impl InformedTrader {
         let quantity = rng.random_range(self.min_qty..=self.max_qty);
 
         let price = if is_bid {
-            book.best_ask().unwrap_or(100_000)
+            take_ask(book, 100_000)
         } else {
-            book.best_bid().unwrap_or(100_000)
+            take_bid(book, 100_000)
         };
 
         let order = Order {

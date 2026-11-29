@@ -49,12 +49,12 @@ fn standard_run_fingerprint() {
     let got = fingerprint(&cfg, &[NOISE_ID, INFORMED_ID, SPOOFER_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 326,
+        trades: 327,
         placed: vec![181, 159, 189, 2470],
-        cancels: vec![0, 0, 187, 2354],
-        mm_bid_fills: 57,
-        mm_ask_fills: 57,
-        mm_pnl: -3741182.0,
+        cancels: vec![0, 0, 187, 2358],
+        mm_bid_fills: 55,
+        mm_ask_fills: 55,
+        mm_pnl: -3761410.0,
         final_best_bid: Some(151137),
         final_best_ask: Some(156212),
     };

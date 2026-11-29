@@ -1,4 +1,4 @@
-use crate::action::{micros, AgentAction};
+use crate::action::{join_ask, join_bid, micros, AgentAction};
 use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
@@ -206,8 +206,8 @@ impl AdaptiveSpoofer {
         self.next_arrival_time = None; // Consume arrival
         let timestamp = micros(current_time);
 
-        let best_bid = book.best_bid().unwrap_or(100000);
-        let best_ask = book.best_ask().unwrap_or(100050);
+        let best_bid = join_bid(book, 100_000);
+        let best_ask = join_ask(book, 100_050);
         let spread = best_ask - best_bid;
         let current_state = Self::state_for(trust_score, spread);
 

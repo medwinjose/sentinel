@@ -1,4 +1,4 @@
-use crate::action::{micros, AgentAction};
+use crate::action::{join_ask, join_bid, micros, AgentAction};
 use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
@@ -97,7 +97,7 @@ impl Spoofer {
         // Decide price
         let accidental = rng.random_bool(self.p_accidental_fill);
         let price = if is_bid {
-            let best_bid = book.best_bid().unwrap_or(99_900);
+            let best_bid = join_bid(book, 99_900);
             if accidental {
                 // cross the spread or place at best bid
                 book.best_ask().unwrap_or(best_bid)
@@ -105,7 +105,7 @@ impl Spoofer {
                 best_bid.saturating_sub(self.distance_from_touch)
             }
         } else {
-            let best_ask = book.best_ask().unwrap_or(100_100);
+            let best_ask = join_ask(book, 100_100);
             if accidental {
                 book.best_bid().unwrap_or(best_ask)
             } else {
