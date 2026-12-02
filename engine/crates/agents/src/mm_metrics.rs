@@ -39,6 +39,8 @@ pub struct MarkoutSummary {
     pub matured_fills: u64,
     /// Fills whose horizon ended after the run's last event.
     pub censored_fills: u64,
+    /// Σ q over the matured fills, in lots.
+    pub matured_quantity: f64,
     /// Σ ES over all fills, in ticks × lots.
     pub effective_spread: f64,
     /// Σ ES over the matured fills, in ticks × lots; equals
@@ -54,7 +56,21 @@ pub struct MarkoutSummary {
     pub inventory_revaluation: f64,
 }
 
-/// Records the market maker's fills and resolves each at its horizon.
+impl MarkoutSummary {
+    /// Realised spread per matured lot, in ticks: the mean gain at the horizon
+    /// per lot traded (the horizon markout); 0 when no fill matured.
+    pub fn markout_per_lot(&self) -> f64 {
+        if self.matured_quantity > 0.0 {
+            self.realised_spread / self.matured_quantity
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Records one agent's fills and resolves each at its horizon. The simulation
+/// keeps one for the market maker and one for every other agent; for an agent
+/// other than the market maker, the realised spread is its horizon markout.
 #[derive(Clone, Debug)]
 pub struct MarkoutTracker {
     horizon: f64,
@@ -80,6 +96,11 @@ impl MarkoutTracker {
         }
     }
 
+    /// Number of fills recorded so far.
+    pub fn fills(&self) -> u64 {
+        self.sum.fills
+    }
+
     /// Resolves every fill due strictly before `time`, at `mid_in_force`, the
     /// mid that held from the previous event up to `time`. Call it before the
     /// event at `time` is applied.
@@ -98,6 +119,7 @@ impl MarkoutTracker {
         let es = p.sign * (p.mid_at_fill - p.price) * p.quantity;
         let rs = p.sign * (mid_at_horizon - p.price) * p.quantity;
         self.sum.matured_fills += 1;
+        self.sum.matured_quantity += p.quantity;
         self.sum.effective_spread_matured += es;
         self.sum.realised_spread += rs;
         self.sum.adverse_selection += es - rs;
@@ -235,6 +257,9 @@ mod tests {
         assert_eq!(s.adverse_selection, -9.0);
         assert_eq!(s.inventory_revaluation, 3.0);
         assert_eq!(s.effective_spread + s.inventory_revaluation, 6.0);
+        // Horizon markout per lot: RS 12 over 3 matured lots.
+        assert_eq!(s.matured_quantity, 3.0);
+        assert_eq!(s.markout_per_lot(), 4.0);
     }
 
     /// A sell followed by a rise of the mid is adverse selection (a loss), and

@@ -42,6 +42,7 @@ graph TD
     end
 
     subgraph Engine["engine/ (Rust, run by sentinel-sim and the tests)"]
+        V["Fundamental value V, latent random walk"] -->|"observed with noise"| I
         H["Hawkes arrivals, hand-set parameters"] --> N["Noise trader"]
         H --> I["Informed trader"]
         H --> S["Spoofer"]
@@ -62,13 +63,14 @@ graph TD
 |---|---|---|
 | Order book | `engine/crates/core` | Price-time priority matching of limit orders on integer tick prices, with partial fills and cancel by id. Price levels are a `BTreeMap` of queues. Each order carries its owner's id, which the book copies onto its trades together with the incoming order's side. Besides the best bid and ask it can report the best prices among all agents' orders but one. The book is single-threaded: callers hand it one order or cancel at a time. |
 | Arrival process | `engine/crates/agents/src/hawkes.rs` | Univariate exponential Hawkes process sampled by Ogata thinning. |
+| Fundamental value | `fundamental.rs` | A latent value V in whole ticks that moves one tick up or down at random on a 0.1 s grid, with a set variance per second; its path does not depend on the agents. |
 | Noise trader | `noise_trader.rs` | Random side and size; crosses the spread with a set probability, otherwise joins the best price on its own side. |
-| Informed trader | `informed_trader.rs` | Trades in the direction of a pre-drawn mean-reverting random signal when the signal is large enough; one signal value per arrival, as many as the run has steps. |
+| Informed trader | `informed_trader.rs` | Observes V with noise and trades towards it when the best price is far enough from its observation, with a limit price it does not pass. |
 | Spoofer | `spoofer.rs` | Places large orders behind the best price and cancels them after a random delay. |
 | Adaptive spoofer | `adaptive_spoofer.rs` | Tabular Q-learning variant; its Q-table can be carried from one run to the next. |
 | Trust scorer | `trust_scorer.rs` | Per-agent score from markout, cancel ratio, order lifetime and aggressiveness. |
 | Market maker | `market_maker.rs` | Avellaneda-Stoikov quotes of size one, cancelled and replaced together every 0.1 s, around the last trade price; a fixed volatility parameter and a constant risk horizon; post-only quotes; an inventory limit; trust-scaled risk aversion. |
-| Execution metrics | `mm_metrics.rs` | Effective spread, realised spread and adverse selection of each market-maker fill at a 5 s horizon, and time-weighted inventory. |
+| Execution metrics | `mm_metrics.rs` | Effective spread, realised spread and adverse selection of each market-maker fill at a 5 s horizon, and time-weighted inventory. The runner applies the same horizon markout to every other agent's fills and samples the gap between the mid-price and V. |
 | Runner | `agents/src/sim.rs`, `agents/src/bin/sentinel-sim.rs` | The one simulation loop: the agent with the earliest next event acts, each fill goes to both owners and to the trust scorer, and rejected orders are counted. `sentinel-sim` runs one seed, the regime sweep or the phase-boundary grid, and writes CSV. |
 | Data pipeline | `analysis/sentinel_analysis/data` | Fetches Binance depth snapshots and trades and writes a Parquet event stream with a manifest. |
 | Calibration | `analysis/sentinel_analysis/hawkes` | Univariate exponential Hawkes fit (L-BFGS-B, several starting points), time-rescaling, Kolmogorov-Smirnov and Ljung-Box checks. Its output is not read by the Rust engine. |
@@ -81,6 +83,7 @@ This describes what the adversaries do in the code and what the defender can see
 description of the simulator, not of real markets.
 
 **What the agents observe.** The order book exposes the best bid, the best ask and the spread.
+Only the informed trader observes the fundamental value V, with noise.
 There is no query for depth or order imbalance. The traders and spoofers price from the best
 prices alone; when one side of the book is empty they price from the side that is present. The
 market maker prices from the last trade and uses the best prices of the other agents' orders
@@ -100,7 +103,13 @@ credited at its next arrival, is the quantity of its orders filled in between, r
 plus 100 times the change in its own trust score. It is run against the market maker alone, on a
 book seeded with two resting orders.
 
-**Informed trader.** Trades in the direction of a signal drawn before the run.
+**Informed trader.** At each arrival it cancels what is left of its previous order and observes
+V plus an error drawn uniformly from the integers −2 to 2. If another agent's best ask is at least
+2 ticks below its observation, it buys with a limit price 2 ticks below the observation, taking
+every ask up to that price; if the best bid is at least 2 ticks above, it sells in the same way;
+otherwise it does nothing. Its orders are the only channel from V to the price: no other agent
+sees V and the mid-price has no drift term. It has no inventory limit and does not model its own
+price impact.
 
 **Defender.** The trust scorer keeps rolling windows of 100 events per agent and is told the true
 owner of each order it records, so it has more information than a market maker watching an
@@ -132,9 +141,10 @@ of the time left in the session, γ the risk aversion in 1 / (tick × lot) and �
 decay in 1 / tick. The trust
 modifier replaces γ by γ_eff. A quote that would trade on arrival with another agent's order is
 moved one tick inside that order's price, and the market maker does not quote the side whose fill
-would take |q| above the inventory limit Q. The standard configuration uses γ = 0.1, κ = 1,
-σ² = 1 tick² / s, H = 1 s and Q = 50 lots: working values that keep the quotes near the best
-prices (see [Limitations](#limitations)), not values chosen for a research question.
+would take |q| above the inventory limit Q. In the standard configuration σ² = 1 tick² / s, the
+variance per second of the fundamental value, and γ = 0.1, κ = 1, H = 1 s and Q = 50 lots are
+working values that keep the quotes near the best prices, not values chosen for a research
+question.
 
 ### Market maker metrics
 
@@ -153,7 +163,14 @@ construction. Fills whose horizon ends after the run's last event are counted as
 left out of the realised spread and adverse selection. P&L is cash plus inventory at the final mid,
 in ticks × lots, and equals the effective spread plus the change in value of the positions marked
 at the final mid. Inventory risk is the time-weighted variance of the inventory, in lots², and
-its largest absolute value. `sentinel-sim sweep` and `phase-boundary` run each seed with the trust
+its largest absolute value.
+
+The same horizon markout, ε_i · (m_i(h) − p_i) · q_i summed over an agent's fills, is reported
+for every other agent, in ticks × lots and per lot traded; over all agents the markouts of one
+trade sum to zero. The gap between the mid-price and V is sampled every 0.1 s and reported as its
+mean and maximum in ticks.
+
+`sentinel-sim sweep` and `phase-boundary` run each seed with the trust
 modifier off (s = 0, the baseline) and on, and write the differences as modified minus baseline.
 
 ## Results
@@ -162,14 +179,16 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 65 Rust tests pass: 11 order book unit tests, 3 property-based tests (1,000 cases
+- **Tests.** 78 Rust tests pass: 11 order book unit tests, 3 property-based tests (1,000 cases
   each: quantity conservation checked against the book's own resting orders, non-negative
-  balances, price-time priority), 35 agent unit tests (among them hand-computed quotes and
-  hand-computed fills for each execution metric), 14 simulation tests and 2 fixed-seed
+  balances, price-time priority), 43 agent unit tests (among them hand-computed quotes and
+  hand-computed fills for each execution metric), 19 simulation tests and 2 fixed-seed
   fingerprint tests. The simulation tests check mechanics and counts (fill attribution, which
   parameters reach the market maker, rejected orders, the trust score reaching γ, the agreement
-  of the metrics with the market maker's cash, and that its quotes stay within 50 ticks of the mid
-  in eight fixed runs) and never whether the trust modifier helps. Each regression test was checked by putting the old behaviour
+  of the metrics with the market maker's cash, that its quotes stay within 50 ticks of the mid
+  in eight fixed runs, that the informed trader's fills gain at the 5 s horizon and the noise
+  trader's lose, and that the informed trader keeps the mid-price closer to V) and never whether
+  the trust modifier helps. Each regression test was checked by putting the old behaviour
   back into the code and confirming that the test fails. 19 Python tests cover the data
   pipeline, kernels, likelihood, calibration and goodness-of-fit code.
 - **Determinism.** Each agent draws from its own generator, derived from the run's seed. The
@@ -244,11 +263,10 @@ yet fixed, and there is no paper.
 
 Planned, in order:
 
-1. An informed trader whose signal is related to the future price.
-2. A view of book depth for the agents, and a spoofer that profits from the reaction it causes.
-3. A calibration that recovers known parameters on synthetic data, and a statement of what the
+1. A view of book depth for the agents, and a spoofer that profits from the reaction it causes.
+2. A calibration that recovers known parameters on synthetic data, and a statement of what the
    market data sample can support.
-4. A written hypothesis, test, sample size and pass criterion, then the experiments.
+3. A written hypothesis, test, sample size and pass criterion, then the experiments.
 
 ## Limitations
 
@@ -258,21 +276,17 @@ Simulation:
   behaviour. The spoofer affects the market maker only when its order becomes, or is priced at,
   a best price. The simulator therefore cannot yet show harm from spoofing.
 - The adaptive spoofer is not rewarded for moving the price.
-- The informed trader's signal is unrelated to the price.
+- The fundamental value is a driftless random walk without jumps, and the informed trader is the
+  only agent that sees it.
 - The book is thin. The noise traders only join or take the best price, so one crossing order can
   empty a side, and a spoofer order resting 50 ticks behind the best price can become the best
-  price. The trade price therefore moves in jumps: in eight standard runs of 5,000 events the
-  largest change within one 0.1 s interval was up to 55 ticks.
-- The market maker's σ² of 1 tick² per second is a working value, chosen so that its quotes stay
-  near the best prices. The realised variance of the trade price in those eight runs was between
-  0.8 and 23 ticks² per second, mostly from the jumps. With σ² = 40 the market maker's
-  wider and more skewed quotes moved the final mid-price by up to about 4,300 ticks in 5,000
-  events: it supplies most of the liquidity at the best prices, and the noise traders join
-  whatever the best price is.
-- In one of 40 checked runs (seed 204, `s = 0`) a market-maker quote was 58 ticks from the
-  mid-price, placed while the displayed spread was about 100 ticks wide.
-- Against long one-sided runs of the informed trader the market maker reaches its 50-lot inventory
-  limit; in the `Extreme_Tox` regime it did so in each of the five seeds checked.
+  price. In eight standard runs of 5,000 events the mid-price, sampled every 0.1 s, never changed
+  by more than 6 ticks in one interval and its realised variance was 0.59 to 1.11 ticks² per
+  second; in 40 further runs the variance was 0.47 to 17.4, and in two of them (one seed, with and
+  without the trust modifier) the mid-price moved 51 ticks in one interval.
+- The spoofer's orders that trade by accident are large and uninformed. In one of the four
+  standard runs checked (seed 100) the noise trader's horizon markout was positive, +0.10 ticks
+  per lot, from trades against them; without the spoofer it was −0.17.
 - The regime parameters are those the earlier sweeps used: γ = 0.1 in every regime and κ = 1.0,
   1.0 and 0.05. They have not been chosen for the research question.
 

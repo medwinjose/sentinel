@@ -57,18 +57,18 @@ fn standard_run_fingerprint() {
     let got = fingerprint(&cfg, &[NOISE_ID, INFORMED_ID, SPOOFER_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 296,
-        placed: vec![181, 159, 189, 2470],
-        cancels: vec![0, 0, 187, 2399],
-        mm_bid_fills: 42,
-        mm_ask_fills: 27,
-        mm_pnl: -2826.5,
-        mm_effective_spread: 59.5,
-        mm_adverse_selection: 1325.0,
-        mm_max_abs_inventory: 17,
-        mm_max_quote_distance: 28.0,
-        final_best_bid: Some(100014),
-        final_best_ask: Some(100015),
+        trades: 243,
+        placed: vec![181, 71, 189, 2484],
+        cancels: vec![0, 9, 189, 2452],
+        mm_bid_fills: 15,
+        mm_ask_fills: 15,
+        mm_pnl: -25.0,
+        mm_effective_spread: 26.0,
+        mm_adverse_selection: 53.0,
+        mm_max_abs_inventory: 3,
+        mm_max_quote_distance: 24.0,
+        final_best_bid: Some(99988),
+        final_best_ask: Some(99990),
     };
     assert_eq!(got, expected);
 }

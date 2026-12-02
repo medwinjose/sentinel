@@ -10,10 +10,16 @@
 //! is passed to the market maker, which uses the last one as its fair value.
 //!
 //! The market maker's fills are also recorded with the event time and the mid
-//! in force before the event, for the metrics of [`crate::mm_metrics`].
+//! in force before the event, for the metrics of [`crate::mm_metrics`]; every
+//! other agent's fills are recorded the same way, for its horizon markout.
+//!
+//! A latent fundamental value V ([`crate::fundamental`]) runs alongside. Only
+//! the informed trader observes it; the gap between the mid and V is sampled
+//! on V's time grid.
 
 use crate::action::{micros, AgentAction};
 use crate::adaptive_spoofer::{AdaptiveSpoofer, QTable};
+use crate::fundamental::Fundamental;
 use crate::hawkes::HawkesSimulator;
 use crate::informed_trader::InformedTrader;
 use crate::market_maker::AvellanedaStoikovMM;
@@ -67,9 +73,24 @@ pub struct NoiseSetup {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InformedSetup {
     pub hawkes: HawkesParams,
-    pub confidence_threshold: f64,
+    /// Largest observation error of V, in ticks (uniform on −n … n).
+    pub observation_noise: i64,
+    /// Smallest mispricing of the touch against its observation of V that it
+    /// trades on, in ticks; also the distance of its limit price from that observation.
+    pub edge: i64,
     pub min_qty: u64,
     pub max_qty: u64,
+}
+
+/// The latent fundamental value V.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FundamentalSetup {
+    /// V at time 0, in ticks.
+    pub initial: i64,
+    /// Variance of V per second, in ticks² per second.
+    pub sigma_sq: f64,
+    /// Grid step Δ of V, in seconds.
+    pub step_seconds: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +158,7 @@ pub struct SimConfig {
     pub adaptive_q_table: Option<QTable>,
     pub mm: Option<MmSetup>,
     pub trust: TrustSetup,
+    pub fundamental: FundamentalSetup,
 }
 
 pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
@@ -149,9 +171,18 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
 
 pub const DEFAULT_INFORMED: InformedSetup = InformedSetup {
     hawkes: HawkesParams::new(1.0, 0.5, 1.5),
-    confidence_threshold: 0.5,
+    observation_noise: 2,
+    edge: 2,
     min_qty: 10,
     max_qty: 50,
+};
+
+/// V starts at the seed book's mid and has the market maker's σ² as its
+/// variance per second, on the market maker's 0.1 s refresh grid.
+pub const DEFAULT_FUNDAMENTAL: FundamentalSetup = FundamentalSetup {
+    initial: 100_000,
+    sigma_sq: DEFAULT_SIGMA_SQ,
+    step_seconds: 0.1,
 };
 
 pub const DEFAULT_SPOOFER: SpooferSetup = SpooferSetup {
@@ -185,9 +216,9 @@ pub const SECONDS_PER_STEP: f64 = 0.1;
 /// that keep the quotes near the touch, not values chosen for a research question.
 /// γ in 1 / (tick × lot).
 pub const DEFAULT_MM_GAMMA: f64 = 0.1;
-/// σ² in ticks² per second. Below the realised variance of the trade price in
-/// these runs, which is dominated by jumps; with σ² near that value the market
-/// maker's quotes move the price.
+/// σ² in ticks² per second: the variance per second of the fundamental value
+/// in the standard configuration. The realised variance of the trade price is
+/// larger, because the thin book makes it jump.
 pub const DEFAULT_SIGMA_SQ: f64 = 1.0;
 /// Risk horizon H in seconds.
 pub const DEFAULT_RISK_HORIZON: f64 = 1.0;
@@ -224,6 +255,7 @@ impl SimConfig {
                 window_size: 100,
                 markout_horizon_steps: 5,
             },
+            fundamental: DEFAULT_FUNDAMENTAL,
         }
     }
 
@@ -429,6 +461,39 @@ pub struct SimResult {
     pub trust_scores: Vec<(AgentId, f64)>,
     pub adaptive_q_table: Option<QTable>,
     pub adaptive_q_updates: u64,
+    /// Horizon markout of every agent other than the market maker that had a
+    /// fill, at the market maker's horizon; the market maker's is in `mm`.
+    pub agent_markouts: Vec<(AgentId, MarkoutSummary)>,
+    pub price_discovery: PriceDiscovery,
+}
+
+impl SimResult {
+    /// The horizon markout of one agent other than the market maker.
+    pub fn agent_markout(&self, id: AgentId) -> Option<&MarkoutSummary> {
+        self.agent_markouts
+            .iter()
+            .find(|(a, _)| *a == id)
+            .map(|(_, m)| m)
+    }
+}
+
+/// How far the mid was from the fundamental value V, sampled at every grid
+/// time of V up to the run's last event (the mid in force at a grid time is
+/// the mid after every event at or before it), in ticks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PriceDiscovery {
+    pub samples: u64,
+    /// Mean of |mid − V| over the samples.
+    pub mean_abs_gap: f64,
+    /// Largest |mid − V| over the samples.
+    pub max_abs_gap: f64,
+    /// Σ (change of the mid between consecutive samples)² divided by the time
+    /// they span: the realised variance of the mid, in ticks² per second.
+    pub mid_variance_per_second: f64,
+    /// Largest |change of the mid| between consecutive samples, in ticks.
+    pub max_mid_step: f64,
+    /// V at the run's last event.
+    pub final_value: i64,
 }
 
 /// One side of one trade, as seen by the owner of that order.
@@ -523,6 +588,17 @@ struct Simulation {
     spoofer: Option<(Spoofer, StdRng)>,
     adaptive: Option<(AdaptiveSpoofer, StdRng)>,
     mm: Option<AvellanedaStoikovMM>,
+    fundamental: Fundamental,
+    /// Grid step of V, and the number of grid times already sampled for the gap.
+    grid_step: f64,
+    grid_sampled: u64,
+    gap_sum: f64,
+    gap_max: f64,
+    /// Mid at the previous sample, Σ of squared changes, largest change.
+    prev_sample_mid: f64,
+    mid_step_sq_sum: f64,
+    mid_step_max: f64,
+    agent_markout: Vec<MarkoutTracker>,
     scored: Vec<AgentId>,
     current_mid: f64,
     stats: RunStats,
@@ -546,6 +622,17 @@ impl Simulation {
         let rng_informed = StdRng::seed_from_u64(master.next_u64());
         let rng_spoofer = StdRng::seed_from_u64(master.next_u64());
         let rng_adaptive = StdRng::seed_from_u64(master.next_u64());
+        // Drawn after the agents' generators, so their streams are unchanged.
+        let rng_fundamental = StdRng::seed_from_u64(master.next_u64());
+        let fundamental = Fundamental::new(
+            cfg.fundamental.initial,
+            cfg.fundamental.sigma_sq,
+            cfg.fundamental.step_seconds,
+            rng_fundamental,
+        );
+        let horizon = cfg
+            .mm
+            .map_or(DEFAULT_MARKOUT_HORIZON, |m| m.markout_horizon);
 
         let noise = cfg.noise.map(|n| {
             let agent = NoiseTrader::new(
@@ -559,18 +646,15 @@ impl Simulation {
             (agent, rng_noise)
         });
         let informed = cfg.informed.map(|i| {
-            // The signal is drawn from the informed trader's own generator.
-            let mut rng = rng_informed;
             let agent = InformedTrader::new(
                 i.hawkes.build(),
-                cfg.steps,
-                i.confidence_threshold,
+                i.observation_noise,
+                i.edge,
                 i.min_qty,
                 i.max_qty,
                 INFORMED_ID,
-                &mut rng,
             );
-            (agent, rng)
+            (agent, rng_informed)
         });
         let spoofer = cfg.spoofer.map(|s| {
             let agent = Spoofer::new(
@@ -658,6 +742,21 @@ impl Simulation {
             spoofer,
             adaptive,
             mm,
+            fundamental,
+            grid_step: if cfg.fundamental.step_seconds > 0.0 {
+                cfg.fundamental.step_seconds
+            } else {
+                1.0
+            },
+            grid_sampled: 0,
+            gap_sum: 0.0,
+            gap_max: 0.0,
+            prev_sample_mid: INITIAL_MID,
+            mid_step_sq_sum: 0.0,
+            mid_step_max: 0.0,
+            agent_markout: (0..AGENT_SLOTS)
+                .map(|_| MarkoutTracker::new(horizon))
+                .collect(),
             scored,
             current_mid: INITIAL_MID,
             stats: RunStats::default(),
@@ -665,10 +764,7 @@ impl Simulation {
             mm_counterparty_fills: [0; AGENT_SLOTS],
             mm_maker_fills: 0,
             mm_taker_fills: 0,
-            markout: MarkoutTracker::new(
-                cfg.mm
-                    .map_or(DEFAULT_MARKOUT_HORIZON, |m| m.markout_horizon),
-            ),
+            markout: MarkoutTracker::new(horizon),
             inventory_risk: InventoryRisk::default(),
             now: 0.0,
         }
@@ -711,6 +807,10 @@ impl Simulation {
         self.now = micros(time) as f64 / 1_000_000.0;
         // Fills due before this event are marked at the mid that held until now.
         self.markout.advance(self.now, self.current_mid);
+        for t in self.agent_markout.iter_mut() {
+            t.advance(self.now, self.current_mid);
+        }
+        self.sample_gap(self.now, false);
 
         self.stats.events += 1;
         self.per_agent[slot(id)].events += 1;
@@ -723,12 +823,13 @@ impl Simulation {
                 .and_then(|(a, rng)| a.pop_action(rng, book))
                 .into_iter()
                 .collect(),
-            INFORMED_ID => self
-                .informed
-                .as_mut()
-                .and_then(|(a, rng)| a.pop_action(rng, book))
-                .into_iter()
-                .collect(),
+            INFORMED_ID => {
+                let value = self.fundamental.value_at(self.now);
+                self.informed
+                    .as_mut()
+                    .map(|(a, rng)| a.pop_actions(rng, book, value))
+                    .unwrap_or_default()
+            }
             SPOOFER_ID => self
                 .spoofer
                 .as_mut()
@@ -793,6 +894,10 @@ impl Simulation {
                             }
                         } else if id == ADAPTIVE_ID {
                             if let Some((a, _)) = self.adaptive.as_mut() {
+                                a.on_reject(order.id);
+                            }
+                        } else if id == INFORMED_ID {
+                            if let Some((a, _)) = self.informed.as_mut() {
                                 a.on_reject(order.id);
                             }
                         }
@@ -874,14 +979,73 @@ impl Simulation {
                     .record_fill(self.now, f.side, f.price, f.quantity, self.current_mid);
                 self.inventory_risk.update(self.now, mm.get_inventory());
             }
-        } else if f.agent_id == ADAPTIVE_ID {
-            if let Some((a, _)) = self.adaptive.as_mut() {
-                a.on_fill(f.order_id, f.quantity, f.order_done);
+        } else {
+            self.agent_markout[slot(f.agent_id)].record_fill(
+                self.now,
+                f.side,
+                f.price,
+                f.quantity,
+                self.current_mid,
+            );
+            if f.agent_id == ADAPTIVE_ID {
+                if let Some((a, _)) = self.adaptive.as_mut() {
+                    a.on_fill(f.order_id, f.quantity, f.order_done);
+                }
+            } else if f.agent_id == INFORMED_ID {
+                if let Some((a, _)) = self.informed.as_mut() {
+                    a.on_fill(f.order_id, f.order_done);
+                }
             }
         }
     }
 
-    fn finish(self) -> SimResult {
+    /// Adds |mid − V| at each grid time of V before `time` (or at or before
+    /// it when `inclusive`), with the mid in force since the previous event.
+    fn sample_gap(&mut self, time: f64, inclusive: bool) {
+        loop {
+            let k = self.grid_sampled + 1;
+            let g = k as f64 * self.grid_step;
+            let due = if inclusive { g <= time } else { g < time };
+            if !due {
+                break;
+            }
+            let v = self.fundamental.value_at(g);
+            let gap = (self.current_mid - v as f64).abs();
+            self.gap_sum += gap;
+            self.gap_max = self.gap_max.max(gap);
+            let step = self.current_mid - self.prev_sample_mid;
+            self.mid_step_sq_sum += step * step;
+            self.mid_step_max = self.mid_step_max.max(step.abs());
+            self.prev_sample_mid = self.current_mid;
+            self.grid_sampled = k;
+        }
+    }
+
+    fn finish(mut self) -> SimResult {
+        self.sample_gap(self.now, true);
+        let price_discovery = PriceDiscovery {
+            samples: self.grid_sampled,
+            mean_abs_gap: if self.grid_sampled > 0 {
+                self.gap_sum / self.grid_sampled as f64
+            } else {
+                0.0
+            },
+            max_abs_gap: self.gap_max,
+            mid_variance_per_second: if self.grid_sampled > 0 {
+                self.mid_step_sq_sum / (self.grid_sampled as f64 * self.grid_step)
+            } else {
+                0.0
+            },
+            max_mid_step: self.mid_step_max,
+            final_value: self.fundamental.value_at(self.now),
+        };
+        let agent_markouts = self
+            .agent_markout
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| *i != MM_ID as usize && t.fills() > 0)
+            .map(|(i, t)| (i as AgentId, t.clone().finish(self.now, self.current_mid)))
+            .collect();
         let markout = self.markout.finish(self.now, self.current_mid);
         let inventory_risk = self.inventory_risk.finish(self.now);
         let mm = self.mm.as_ref().map(|mm| {
@@ -946,6 +1110,8 @@ impl Simulation {
             trust_scores,
             adaptive_q_table,
             adaptive_q_updates,
+            agent_markouts,
+            price_discovery,
         }
     }
 }

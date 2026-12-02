@@ -1,5 +1,6 @@
 pub mod action;
 pub mod adaptive_spoofer;
+pub mod fundamental;
 pub mod hawkes;
 pub mod informed_trader;
 pub mod market_maker;

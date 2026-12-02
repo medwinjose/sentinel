@@ -146,6 +146,24 @@ fn cmd_run(o: &Options) -> Result<(), String> {
     for (id, t) in &r.trust_scores {
         println!("trust agent {id}: {t:.4}");
     }
+    for (id, m) in &r.agent_markouts {
+        println!(
+            "agent {id}: horizon markout {:.2} ticks x lots over {:.0} matured lots, {:.3} ticks per lot (horizon {} s)",
+            m.realised_spread,
+            m.matured_quantity,
+            m.markout_per_lot(),
+            m.horizon
+        );
+    }
+    let d = &r.price_discovery;
+    println!(
+        "fundamental: final value {}, |mid - value| mean {:.2} max {:.1} ticks over {} samples",
+        d.final_value, d.mean_abs_gap, d.max_abs_gap, d.samples
+    );
+    println!(
+        "mid on the fundamental's grid: realised variance {:.3} ticks^2/s, largest change {:.1} ticks",
+        d.mid_variance_per_second, d.max_mid_step
+    );
     if let Some(mm) = &r.mm {
         let m = &mm.markout;
         println!(

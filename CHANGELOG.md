@@ -31,6 +31,10 @@ All notable changes to this project are documented here. The format follows
   quotes.
 - A test that the market maker's quotes stay within 50 ticks of the mid-price and the price stays
   within 2,000 ticks of its start in eight fixed runs, with the criteria written before the run.
+- A latent fundamental value (`sentinel_agents::fundamental`): an integer random walk on a 0.1 s
+  grid with a set variance per second, drawn from its own generator.
+- The horizon markout of every agent's fills, the gap between the mid-price and the fundamental
+  value, and the realised variance of the mid-price, in the run summary and `sentinel-sim run`.
 
 ### Fixed
 - The market maker's inputs mixed units: its variance was per event in ticks² while the time
@@ -57,6 +61,10 @@ All notable changes to this project are documented here. The format follows
 - The adaptive spoofer stamped orders in whole seconds; all agents now use microseconds.
 - The adaptive spoofer's test never gave the market maker a price, so it never quoted.
 - The informed trader kept drawing arrivals after its signal ran out.
+- The informed trader's signal was a random walk unrelated to the price, and it took the best
+  price whatever it was, in long one-sided runs that drove the market maker to its inventory limit.
+  It now observes the fundamental value with noise, trades only when the best price is at least
+  2 ticks from its observation, and never passes its limit price.
 - The trust scorer recorded an order's lifetime at its first partial fill; it now records it when
   the order is complete.
 - The market maker counted one lot per fill whatever the fill quantity.
