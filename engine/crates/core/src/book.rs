@@ -51,6 +51,60 @@ impl OrderBook {
             .map(|(&price, _)| price)
     }
 
+    /// Resting quantity on one side at prices within `ticks` of that side's
+    /// best price (the best price included). With `exclude`, that agent's
+    /// orders are left out and the range is measured from the best price
+    /// among the other agents' orders. 0 when the side holds no such order.
+    /// Reads the book only; linear in the orders within the range.
+    pub fn depth_within(&self, side: Side, ticks: i64, exclude: Option<AgentId>) -> u64 {
+        let counts = |o: &&Order| exclude != Some(o.agent_id);
+        let ticks = ticks.max(0);
+        match side {
+            Side::Bid => {
+                let best = match exclude {
+                    Some(a) => self.best_bid_excluding(a),
+                    None => self.best_bid(),
+                };
+                best.map_or(0, |b| {
+                    self.bids
+                        .range(b.saturating_sub(ticks)..=b)
+                        .flat_map(|(_, q)| q.iter())
+                        .filter(counts)
+                        .map(|o| o.quantity)
+                        .sum()
+                })
+            }
+            Side::Ask => {
+                let best = match exclude {
+                    Some(a) => self.best_ask_excluding(a),
+                    None => self.best_ask(),
+                };
+                best.map_or(0, |a| {
+                    self.asks
+                        .range(a..=a.saturating_add(ticks))
+                        .flat_map(|(_, q)| q.iter())
+                        .filter(counts)
+                        .map(|o| o.quantity)
+                        .sum()
+                })
+            }
+        }
+    }
+
+    /// Order imbalance near the touch, (B − A) / (B + A), with B and A the
+    /// bid and ask depth within `ticks` of each best price (see
+    /// [`depth_within`](Self::depth_within)). In [−1, 1]; positive when more
+    /// quantity rests on the bid side. None when both depths are 0.
+    pub fn imbalance(&self, ticks: i64, exclude: Option<AgentId>) -> Option<f64> {
+        let b = self.depth_within(Side::Bid, ticks, exclude) as f64;
+        let a = self.depth_within(Side::Ask, ticks, exclude) as f64;
+        if a + b > 0.0 {
+            Some((b - a) / (b + a))
+        } else {
+            None
+        }
+    }
+
     /// The resting order with this id, with its remaining quantity.
     pub fn order(&self, order_id: u64) -> Option<&Order> {
         self.orders.get(&order_id)
@@ -445,5 +499,56 @@ mod tests {
         book.cancel_order(7).unwrap();
         assert_eq!(book.best_ask_excluding(5), None);
         assert_eq!(book.best_ask(), Some(104));
+    }
+
+    fn place_qty(book: &mut OrderBook, id: u64, agent: AgentId, side: Side, price: i64, q: u64) {
+        let mut o = create_order(id, side, price, q);
+        o.agent_id = agent;
+        book.add_limit_order(o).unwrap();
+    }
+
+    /// Bids: 10 @ 100, 20 @ 98, 40 @ 94. Asks: 5 @ 103, 7 @ 105, 9 @ 109.
+    /// Within 2 ticks of the best: bids 100 and 98 (30), asks 103 and 105 (12).
+    #[test]
+    fn test_depth_within_counts_levels_in_range() {
+        let mut book = OrderBook::new();
+        place_qty(&mut book, 1, 1, Side::Bid, 100, 10);
+        place_qty(&mut book, 2, 1, Side::Bid, 98, 20);
+        place_qty(&mut book, 3, 1, Side::Bid, 94, 40);
+        place_qty(&mut book, 4, 1, Side::Ask, 103, 5);
+        place_qty(&mut book, 5, 1, Side::Ask, 105, 7);
+        place_qty(&mut book, 6, 1, Side::Ask, 109, 9);
+        assert_eq!(book.depth_within(Side::Bid, 0, None), 10);
+        assert_eq!(book.depth_within(Side::Bid, 2, None), 30);
+        assert_eq!(book.depth_within(Side::Bid, 6, None), 70);
+        assert_eq!(book.depth_within(Side::Ask, 0, None), 5);
+        assert_eq!(book.depth_within(Side::Ask, 2, None), 12);
+        assert_eq!(book.depth_within(Side::Ask, 5, None), 12);
+        assert_eq!(book.depth_within(Side::Ask, 6, None), 21);
+        // I = (30 − 12) / 42.
+        let i = book.imbalance(2, None).unwrap();
+        assert!((i - 18.0 / 42.0).abs() < 1e-12);
+        assert_eq!(OrderBook::new().imbalance(2, None), None);
+        assert_eq!(OrderBook::new().depth_within(Side::Bid, 5, None), 0);
+    }
+
+    /// With one agent left out, its orders do not count and the range starts
+    /// at the best price of the others.
+    #[test]
+    fn test_depth_within_excluding_one_agent() {
+        let mut book = OrderBook::new();
+        place_qty(&mut book, 1, 5, Side::Bid, 101, 1);
+        place_qty(&mut book, 2, 1, Side::Bid, 99, 10);
+        place_qty(&mut book, 3, 5, Side::Bid, 99, 3);
+        place_qty(&mut book, 4, 1, Side::Bid, 96, 20);
+        place_qty(&mut book, 5, 1, Side::Ask, 104, 10);
+        // All agents: best bid 101, within 2 ticks: 1 + 10 + 3.
+        assert_eq!(book.depth_within(Side::Bid, 2, None), 14);
+        // Without agent 5: best bid 99, within 3 ticks: 10 + 20.
+        assert_eq!(book.depth_within(Side::Bid, 3, Some(5)), 30);
+        assert_eq!(book.depth_within(Side::Bid, 2, Some(5)), 10);
+        // I without agent 5 within 2 ticks = (10 − 10) / 20.
+        assert_eq!(book.imbalance(2, Some(5)), Some(0.0));
+        assert_eq!(book.depth_within(Side::Ask, 2, Some(1)), 0);
     }
 }
