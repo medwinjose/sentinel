@@ -7,6 +7,10 @@ pub fn micros(seconds: f64) -> u64 {
     (seconds * 1_000_000.0) as u64
 }
 
+/// Ticks from each best price within which the agents that react to depth
+/// (the noise trader and the market maker) measure the order imbalance.
+pub const IMBALANCE_TICKS: i64 = 5;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentAction {
     PlaceOrder(Order),

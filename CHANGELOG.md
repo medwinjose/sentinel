@@ -35,6 +35,13 @@ All notable changes to this project are documented here. The format follows
   grid with a set variance per second, drawn from its own generator.
 - The horizon markout of every agent's fills, the gap between the mid-price and the fundamental
   value, and the realised variance of the mid-price, in the run summary and `sentinel-sim run`.
+- `OrderBook::depth_within` and `OrderBook::imbalance`: resting quantity within a number of ticks
+  of each best price, optionally without one agent's orders, and the order imbalance from it.
+- The market maker's fair value is shifted by ψ times the order imbalance (ψ = 2 ticks in the
+  standard configuration), and the noise trader's crossing orders lean with the imbalance.
+- Tests that the spoofer raises the market maker's adverse selection, that the harm is larger
+  with the layer than without it and than when the market maker ignores depth.
+- `SimConfig::adaptive`: the standard market with the adaptive spoofer in place of the spoofer.
 
 ### Fixed
 - The market maker's inputs mixed units: its variance was per event in ticks² while the time
@@ -83,6 +90,14 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The spoofer places a large order 2 ticks behind the best price, then cancels it and trades on
+  the other side, at most the quantity at the best price; a control setting omits the layer. It
+  no longer sends orders that cross the spread by accident.
+- The adaptive spoofer's reward is the change in its mark-to-market P&L, and its actions are to
+  place layers, trade at the best price, cancel its layers or wait; it runs in the standard
+  market rather than alone with the market maker.
+- The market maker receives the agents' trust scores weighted by their orders in the last 10 s,
+  instead of the unweighted mean over the agents present.
 - The market maker prices around the last trade price instead of the book mid, which contained
   its own quotes; it uses a fixed σ² (1 tick² per second in the standard configuration) and a
   constant risk horizon H (1 s) in place of the time left in the session.

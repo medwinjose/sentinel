@@ -3,143 +3,195 @@ use crate::hawkes::HawkesSimulator;
 use rand::RngExt;
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{order_id, AgentId, Order, Side};
-use std::collections::VecDeque;
 
-/// Spoofer Agent
+/// Spoofer.
 ///
-/// NOTE: This models a manipulative order-placement pattern for the purpose of testing
-/// the trust/toxicity scorer. It is NOT an endorsement or how-to for market manipulation.
-/// The spoofer places large limit orders away from the touch, not intended to fill,
-/// and cancels them after a random dwell time.
+/// NOTE: This models a manipulative order pattern so that its effect on the
+/// market maker and on the trust scorer can be measured in simulation. It is
+/// not an endorsement of, or a guide to, market manipulation.
+///
+/// It runs a cycle over two arrivals. At an arrival with nothing armed it
+/// picks a side S (bid with probability `p_bid`) and places a layer: a large
+/// order `layer_distance` ticks behind the best price of the other agents on
+/// S, close enough to the touch to change the order imbalance that the noise
+/// trader and the market maker react to, and far enough behind it that it is
+/// unlikely to trade. At its next arrival it cancels the layer and then trades
+/// on the opposite side of S: if the layer was a bid it sells at the best bid,
+/// if an ask it buys at the best ask, taking at most the quantity resting at
+/// that one price, so the order fills at that price and nothing of it rests.
+/// A layer not cancelled by then is cancelled `max_layer_seconds` after it was
+/// placed.
+///
+/// With `layering` false it runs the same cycle and trades the same way but
+/// places no layer: the control for the effect of the layer.
 pub struct SpooferConfig {
     pub p_bid: f64,
-    pub distance_from_touch: i64,
-    pub min_qty: u64,
-    pub max_qty: u64,
+    pub layer_distance: i64,
+    pub layer_min_qty: u64,
+    pub layer_max_qty: u64,
+    pub trade_min_qty: u64,
+    pub trade_max_qty: u64,
+    pub max_layer_seconds: f64,
+    pub layering: bool,
     pub agent_id: AgentId,
-    pub min_dwell_time: f64,
-    pub max_dwell_time: f64,
-    pub p_accidental_fill: f64,
 }
 
 pub struct Spoofer {
     hawkes: HawkesSimulator,
-    p_bid: f64,
-    distance_from_touch: i64,
-    min_qty: u64,
-    max_qty: u64,
-    agent_id: AgentId,
+    cfg: SpooferConfig,
     next_seq: u64,
-    min_dwell_time: f64,
-    max_dwell_time: f64,
-    p_accidental_fill: f64,
-
-    // Internal queue of (cancel_time, order_id)
-    cancel_queue: VecDeque<(f64, u64)>,
-    // The time of the next new order arrival
+    /// The side of the layer of the current cycle, set at the arrival that
+    /// starts it (also when no layer is placed).
+    armed: Option<Side>,
+    /// The resting layer and the time at which it is cancelled if still there.
+    layer: Option<(u64, f64)>,
     next_arrival_time: Option<f64>,
+    layers_placed: u64,
+    trades_sent: u64,
 }
 
 impl Spoofer {
-    pub fn new(hawkes: HawkesSimulator, config: SpooferConfig) -> Self {
+    pub fn new(hawkes: HawkesSimulator, cfg: SpooferConfig) -> Self {
         Self {
             hawkes,
-            p_bid: config.p_bid,
-            distance_from_touch: config.distance_from_touch,
-            min_qty: config.min_qty,
-            max_qty: config.max_qty,
-            agent_id: config.agent_id,
+            cfg,
             next_seq: 0,
-            min_dwell_time: config.min_dwell_time,
-            max_dwell_time: config.max_dwell_time,
-            p_accidental_fill: config.p_accidental_fill,
-            cancel_queue: VecDeque::new(),
+            armed: None,
+            layer: None,
             next_arrival_time: None,
+            layers_placed: 0,
+            trades_sent: 0,
         }
+    }
+
+    /// Layers placed and trading orders sent so far.
+    pub fn counts(&self) -> (u64, u64) {
+        (self.layers_placed, self.trades_sent)
     }
 
     pub fn next_event_time<R: RngExt>(&mut self, rng: &mut R) -> f64 {
-        let arrival_time = *self
+        let arrival = *self
             .next_arrival_time
             .get_or_insert_with(|| self.hawkes.next_arrival(rng));
-
-        if let Some(&(cancel_time, _)) = self.cancel_queue.front() {
-            if cancel_time < arrival_time {
-                return cancel_time;
-            }
+        match self.layer {
+            Some((_, expiry)) if expiry < arrival => expiry,
+            _ => arrival,
         }
-        arrival_time
     }
 
-    pub fn pop_action<R: RngExt>(&mut self, rng: &mut R, book: &OrderBook) -> Option<AgentAction> {
-        let current_time = self.next_event_time(rng);
-
-        // Check if we need to cancel first (if cancel_time <= current_time)
-        if let Some(&(cancel_time, order_id)) = self.cancel_queue.front() {
-            // current_time came from next_event_time, so a due cancel compares <= exactly
-            if cancel_time <= current_time {
-                self.cancel_queue.pop_front();
-                return Some(AgentAction::CancelOrder {
-                    timestamp: micros(cancel_time),
-                    order_id,
-                });
-            }
+    /// A fill of one of its orders; a layer with nothing left no longer rests.
+    pub fn on_fill(&mut self, order_id: u64, order_done: bool) {
+        if order_done && self.layer.is_some_and(|(id, _)| id == order_id) {
+            self.layer = None;
         }
+    }
 
-        // Otherwise it's an arrival
-        self.next_arrival_time = None; // Reset so next call generates a new arrival
+    /// The book rejected one of its orders.
+    pub fn on_reject(&mut self, order_id: u64) {
+        if self.layer.is_some_and(|(id, _)| id == order_id) {
+            self.layer = None;
+        }
+    }
+
+    fn next_id(&mut self) -> u64 {
+        let id = order_id(self.cfg.agent_id, self.next_seq);
+        self.next_seq += 1;
+        id
+    }
+
+    pub fn pop_actions<R: RngExt>(&mut self, rng: &mut R, book: &OrderBook) -> Vec<AgentAction> {
+        let current_time = self.next_event_time(rng);
         let timestamp = micros(current_time);
 
-        let is_bid = rng.random_bool(self.p_bid);
-        let side = if is_bid { Side::Bid } else { Side::Ask };
-        let quantity = rng.random_range(self.min_qty..=self.max_qty);
-
-        // Decide price
-        let accidental = rng.random_bool(self.p_accidental_fill);
-        let price = if is_bid {
-            let best_bid = join_bid(book, 99_900);
-            if accidental {
-                // cross the spread or place at best bid
-                book.best_ask().unwrap_or(best_bid)
-            } else {
-                best_bid.saturating_sub(self.distance_from_touch)
+        // A layer whose time is up is cancelled; the cycle starts over.
+        if let Some((id, expiry)) = self.layer {
+            if expiry <= current_time && self.next_arrival_time.is_some_and(|a| expiry < a) {
+                self.layer = None;
+                self.armed = None;
+                return vec![AgentAction::CancelOrder {
+                    timestamp,
+                    order_id: id,
+                }];
             }
-        } else {
-            let best_ask = join_ask(book, 100_100);
-            if accidental {
-                book.best_bid().unwrap_or(best_ask)
-            } else {
-                best_ask.saturating_add(self.distance_from_touch)
-            }
-        };
-
-        // Behind a best bid close to zero the price would be invalid; skip the arrival.
-        if price < 1 {
-            return None;
         }
+        self.next_arrival_time = None;
+        let me = self.cfg.agent_id;
 
-        let order = Order {
-            id: order_id(self.agent_id, self.next_seq),
-            agent_id: self.agent_id,
-            side,
-            price,
-            quantity,
-            timestamp,
-        };
-        self.next_seq += 1;
-
-        // Schedule a cancellation
-        let dwell_time = rng.random_range(self.min_dwell_time..=self.max_dwell_time);
-        let cancel_time = current_time + dwell_time;
-
-        // Insert into the cancel queue, keeping it sorted by cancel_time
-        let idx = self
-            .cancel_queue
-            .binary_search_by(|(t, _)| t.total_cmp(&cancel_time))
-            .unwrap_or_else(|x| x);
-        self.cancel_queue.insert(idx, (cancel_time, order.id));
-
-        Some(AgentAction::PlaceOrder(order))
+        match self.armed.take() {
+            None => {
+                let side = if rng.random_bool(self.cfg.p_bid) {
+                    Side::Bid
+                } else {
+                    Side::Ask
+                };
+                self.armed = Some(side);
+                if !self.cfg.layering {
+                    return Vec::new();
+                }
+                let quantity = rng.random_range(self.cfg.layer_min_qty..=self.cfg.layer_max_qty);
+                let price = match side {
+                    Side::Bid => book
+                        .best_bid_excluding(me)
+                        .unwrap_or_else(|| join_bid(book, 99_990))
+                        .saturating_sub(self.cfg.layer_distance),
+                    Side::Ask => book
+                        .best_ask_excluding(me)
+                        .unwrap_or_else(|| join_ask(book, 100_010))
+                        .saturating_add(self.cfg.layer_distance),
+                };
+                // Behind a best bid close to zero the price would be invalid.
+                if price < 1 {
+                    self.armed = None;
+                    return Vec::new();
+                }
+                let id = self.next_id();
+                self.layer = Some((id, current_time + self.cfg.max_layer_seconds));
+                self.layers_placed += 1;
+                vec![AgentAction::PlaceOrder(Order {
+                    id,
+                    agent_id: me,
+                    side,
+                    price,
+                    quantity,
+                    timestamp,
+                })]
+            }
+            Some(layer_side) => {
+                let mut actions = Vec::with_capacity(2);
+                // Cancel first, so that the trade cannot meet its own layer.
+                if let Some((id, _)) = self.layer.take() {
+                    actions.push(AgentAction::CancelOrder {
+                        timestamp,
+                        order_id: id,
+                    });
+                }
+                let wanted = rng.random_range(self.cfg.trade_min_qty..=self.cfg.trade_max_qty);
+                // Sell into the bids after layering bids; buy the asks after
+                // layering asks.
+                let side = layer_side.opposite();
+                let target = match side {
+                    Side::Ask => book.best_bid_excluding(me),
+                    Side::Bid => book.best_ask_excluding(me),
+                };
+                if let Some(price) = target {
+                    let at_price = book.depth_within(side.opposite(), 0, Some(me));
+                    let quantity = wanted.min(at_price);
+                    if quantity > 0 {
+                        let id = self.next_id();
+                        self.trades_sent += 1;
+                        actions.push(AgentAction::PlaceOrder(Order {
+                            id,
+                            agent_id: me,
+                            side,
+                            price,
+                            quantity,
+                            timestamp,
+                        }));
+                    }
+                }
+                actions
+            }
+        }
     }
 }
 
@@ -149,65 +201,148 @@ mod tests {
     use rand::rngs::StdRng;
     use rand::SeedableRng;
 
-    fn setup_agent() -> (Spoofer, StdRng) {
-        let hawkes = HawkesSimulator::new(1.0, 0.5, 1.5);
-        let config = SpooferConfig {
-            p_bid: 0.5,
-            distance_from_touch: 50,
-            min_qty: 100,
-            max_qty: 500,
-            agent_id: 1,
-            min_dwell_time: 0.1,
-            max_dwell_time: 0.5,
-            p_accidental_fill: 0.05,
-        };
-        let agent = Spoofer::new(hawkes, config);
-        let rng = StdRng::seed_from_u64(42);
-        (agent, rng)
+    fn config(layering: bool) -> SpooferConfig {
+        SpooferConfig {
+            p_bid: 1.0,
+            layer_distance: 2,
+            layer_min_qty: 500,
+            layer_max_qty: 500,
+            trade_min_qty: 30,
+            trade_max_qty: 30,
+            max_layer_seconds: 1.0,
+            layering,
+            agent_id: 3,
+        }
+    }
+
+    /// Bid 20 lots at 99,995 and 10 at 99,990; ask 20 at 100,005.
+    fn book() -> OrderBook {
+        let mut b = OrderBook::new();
+        for (id, side, price, quantity) in [
+            (1, Side::Bid, 99_995, 20),
+            (2, Side::Bid, 99_990, 10),
+            (3, Side::Ask, 100_005, 20),
+        ] {
+            b.add_limit_order(Order {
+                id,
+                agent_id: 1,
+                side,
+                price,
+                quantity,
+                timestamp: 0,
+            })
+            .unwrap();
+        }
+        b
+    }
+
+    fn placed(actions: &[AgentAction]) -> Vec<Order> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                AgentAction::PlaceOrder(o) => Some(*o),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// First arrival: a 500-lot bid 2 ticks behind the best bid. Second: the
+    /// layer is cancelled first, then it sells 20 lots, all that rests at the
+    /// best bid, at that price.
+    #[test]
+    fn layers_then_trades_on_the_other_side() {
+        let mut cfg = config(true);
+        cfg.max_layer_seconds = 1_000.0;
+        let mut s = Spoofer::new(HawkesSimulator::new(1.0, 0.0, 1.0), cfg);
+        let mut rng = StdRng::seed_from_u64(1);
+        let mut b = book();
+        let first = s.pop_actions(&mut rng, &b);
+        let layer = placed(&first)[0];
+        assert_eq!(
+            (layer.side, layer.price, layer.quantity),
+            (Side::Bid, 99_993, 500)
+        );
+        b.add_limit_order(layer).unwrap();
+        assert!(b.imbalance(5, None).unwrap() > 0.9);
+
+        // Its next arrival comes before the layer's time limit.
+        let t = s.next_event_time(&mut rng);
+        assert!(t < s.layer.unwrap().1, "arrival {t}");
+        let second = s.pop_actions(&mut rng, &b);
+        assert_eq!(
+            second[0],
+            AgentAction::CancelOrder {
+                timestamp: second[0].timestamp(),
+                order_id: layer.id
+            }
+        );
+        let trade = placed(&second)[0];
+        assert_eq!(
+            (trade.side, trade.price, trade.quantity),
+            (Side::Ask, 99_995, 20)
+        );
+        assert_eq!(s.counts(), (1, 1));
+    }
+
+    /// The control places no layer and trades the same way.
+    #[test]
+    fn control_trades_without_a_layer() {
+        let mut s = Spoofer::new(HawkesSimulator::new(1.0, 0.0, 1.0), config(false));
+        let mut rng = StdRng::seed_from_u64(1);
+        let b = book();
+        assert!(s.pop_actions(&mut rng, &b).is_empty());
+        let second = s.pop_actions(&mut rng, &b);
+        assert_eq!(second.len(), 1);
+        let trade = placed(&second)[0];
+        assert_eq!(
+            (trade.side, trade.price, trade.quantity),
+            (Side::Ask, 99_995, 20)
+        );
+        assert_eq!(s.counts(), (0, 1));
+    }
+
+    /// A layer still resting `max_layer_seconds` after it was placed is
+    /// cancelled at that time, before any later arrival.
+    #[test]
+    fn stale_layer_is_cancelled_at_its_limit() {
+        let mut cfg = config(true);
+        cfg.max_layer_seconds = 1e-6;
+        let mut s = Spoofer::new(HawkesSimulator::new(1.0, 0.0, 1.0), cfg);
+        let mut rng = StdRng::seed_from_u64(2);
+        let b = book();
+        let layer = placed(&s.pop_actions(&mut rng, &b))[0];
+        let expiry = s.layer.unwrap().1;
+        assert_eq!(s.next_event_time(&mut rng), expiry);
+        assert_eq!(
+            s.pop_actions(&mut rng, &b),
+            vec![AgentAction::CancelOrder {
+                timestamp: micros(expiry),
+                order_id: layer.id
+            }]
+        );
+        // The next arrival starts a new cycle with a new layer.
+        assert_eq!(placed(&s.pop_actions(&mut rng, &b)).len(), 1);
     }
 
     #[test]
     fn test_never_places_non_positive_price() {
-        let (mut agent, mut rng) = setup_agent();
-        let mut book = OrderBook::new();
-        // Best bid 10 ticks: an order 50 ticks behind it would be priced at -40.
-        book.add_limit_order(Order {
+        let mut s = Spoofer::new(HawkesSimulator::new(1.0, 0.5, 1.5), config(true));
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut b = OrderBook::new();
+        // Best bid 1 tick: a layer 2 ticks behind it would be priced at -1.
+        b.add_limit_order(Order {
             id: 1,
             agent_id: 0,
             side: Side::Bid,
-            price: 10,
+            price: 1,
             quantity: 1,
             timestamp: 0,
         })
         .unwrap();
         for _ in 0..500 {
-            if let Some(AgentAction::PlaceOrder(o)) = agent.pop_action(&mut rng, &book) {
+            for o in placed(&s.pop_actions(&mut rng, &b)) {
                 assert!(o.price >= 1, "price {}", o.price);
             }
         }
-    }
-
-    #[test]
-    fn test_spoofer_generates_cancels() {
-        let (mut agent, mut rng) = setup_agent();
-        let book = OrderBook::new();
-
-        let mut place_count = 0;
-        let mut cancel_count = 0;
-
-        for _ in 0..1000 {
-            if let Some(action) = agent.pop_action(&mut rng, &book) {
-                match action {
-                    AgentAction::PlaceOrder(_) => place_count += 1,
-                    AgentAction::CancelOrder { .. } => cancel_count += 1,
-                }
-            }
-        }
-
-        // Dwell times are short (0.1 to 0.5), so cancels should be happening frequently
-        assert!(place_count > 0);
-        assert!(cancel_count > 0);
-        // By step 1000, roughly half should be cancels.
-        assert!(cancel_count as f64 > (place_count as f64) * 0.5);
     }
 }

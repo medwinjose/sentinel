@@ -57,18 +57,18 @@ fn standard_run_fingerprint() {
     let got = fingerprint(&cfg, &[NOISE_ID, INFORMED_ID, SPOOFER_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 243,
-        placed: vec![181, 71, 189, 2484],
-        cancels: vec![0, 9, 189, 2452],
-        mm_bid_fills: 15,
-        mm_ask_fills: 15,
-        mm_pnl: -25.0,
-        mm_effective_spread: 26.0,
-        mm_adverse_selection: 53.0,
-        mm_max_abs_inventory: 3,
-        mm_max_quote_distance: 24.0,
-        final_best_bid: Some(99988),
-        final_best_ask: Some(99990),
+        trades: 357,
+        placed: vec![191, 111, 190, 2750],
+        cancels: vec![0, 30, 108, 2653],
+        mm_bid_fills: 47,
+        mm_ask_fills: 48,
+        mm_pnl: -48.5,
+        mm_effective_spread: 77.0,
+        mm_adverse_selection: 114.0,
+        mm_max_abs_inventory: 5,
+        mm_max_quote_distance: 7.5,
+        final_best_bid: Some(99992),
+        final_best_ask: Some(99993),
     };
     assert_eq!(got, expected);
 }
@@ -76,22 +76,22 @@ fn standard_run_fingerprint() {
 /// `sentinel-sim run --adaptive --seed 42 --steps 2000 --strength 0`
 #[test]
 fn adaptive_run_fingerprint() {
-    let cfg = SimConfig::adaptive_vs_mm(42, 2000);
+    let cfg = SimConfig::adaptive(42, 2000);
     let got = fingerprint(&cfg, &[ADAPTIVE_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 412,
-        placed: vec![769, 2384],
-        cancels: vec![25, 2345],
+        trades: 197,
+        placed: vec![74, 1982],
+        cancels: vec![55, 1956],
         mm_bid_fills: 16,
-        mm_ask_fills: 21,
-        mm_pnl: -158.0,
-        mm_effective_spread: 26.0,
-        mm_adverse_selection: 87.0,
+        mm_ask_fills: 8,
+        mm_pnl: -62.0,
+        mm_effective_spread: 18.5,
+        mm_adverse_selection: 41.0,
         mm_max_abs_inventory: 11,
-        mm_max_quote_distance: 18.5,
-        final_best_bid: Some(100025),
-        final_best_ask: Some(100027),
+        mm_max_quote_distance: 6.0,
+        final_best_bid: Some(99990),
+        final_best_ask: Some(99991),
     };
     assert_eq!(got, expected);
 }

@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! sentinel-sim run [--seed N] [--steps N] [--strength S] [--adaptive]
+//!     (--adaptive: the adaptive spoofer in place of the spoofer)
 //! sentinel-sim sweep --out FILE [--seeds N] [--first-seed N] [--steps N] [--strength S] [--threads N]
 //! sentinel-sim phase-boundary --out FILE [--seeds N] [--first-seed N] [--steps N] [--strength S] [--threads N]
 //! ```
@@ -114,7 +115,7 @@ fn io(e: std::io::Error) -> String {
 
 fn cmd_run(o: &Options) -> Result<(), String> {
     let base = if o.adaptive {
-        SimConfig::adaptive_vs_mm(o.seed, o.steps)
+        SimConfig::adaptive(o.seed, o.steps)
     } else {
         SimConfig::standard(o.seed, o.steps)
     };
@@ -191,8 +192,8 @@ fn cmd_run(o: &Options) -> Result<(), String> {
             mm.post_only_adjusted
         );
         println!(
-            "market maker: gamma {}, kappa {}, sigma^2 {} ticks^2/s, risk horizon {} s, mean effective gamma {:.4}",
-            mm.gamma, mm.kappa, mm.sigma_sq, mm.risk_horizon, mm.mean_effective_gamma
+            "market maker: gamma {}, kappa {}, sigma^2 {} ticks^2/s, risk horizon {} s, imbalance weight {} ticks, mean effective gamma {:.4}",
+            mm.gamma, mm.kappa, mm.sigma_sq, mm.risk_horizon, mm.imbalance_weight, mm.mean_effective_gamma
         );
         for (id, n) in &mm.fills_by_counterparty {
             println!("market maker fills against agent {id}: {n}");

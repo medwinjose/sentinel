@@ -6,8 +6,11 @@
 //! earliest acts (ties go to the order noise, informed, spoofer, adaptive
 //! spoofer, market maker). After each event the mid-price is updated, the
 //! trust scorer and the market maker see it, and the market maker receives
-//! the mean trust score of the agents being scored. The price of every trade
-//! is passed to the market maker, which uses the last one as its fair value.
+//! one market-wide trust score: the scores of the agents being scored,
+//! weighted by each one's number of orders placed in the last
+//! `TRUST_FLOW_WINDOW` seconds. The price of every trade is passed to the
+//! market maker, which uses the last one, adjusted by the order imbalance, as
+//! its fair value.
 //!
 //! The market maker's fills are also recorded with the event time and the mid
 //! in force before the event, for the metrics of [`crate::mm_metrics`]; every
@@ -18,7 +21,7 @@
 //! on V's time grid.
 
 use crate::action::{micros, AgentAction};
-use crate::adaptive_spoofer::{AdaptiveSpoofer, QTable};
+use crate::adaptive_spoofer::{AdaptiveSpoofer, AdaptiveSpooferConfig, QTable};
 use crate::fundamental::Fundamental;
 use crate::hawkes::HawkesSimulator;
 use crate::informed_trader::InformedTrader;
@@ -31,6 +34,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{order_id, AgentId, BookError, Order, Side};
+use std::collections::VecDeque;
 
 /// Owner of the two orders that seed the book; never scored.
 pub const SEED_BOOK_ID: AgentId = 0;
@@ -43,6 +47,10 @@ const AGENT_SLOTS: usize = 6;
 
 /// Mid-price assumed before the book has both a bid and an ask.
 pub const INITIAL_MID: f64 = 100_000.0;
+
+/// Seconds of order flow over which the agents' trust scores are weighted
+/// into the one score the market maker receives.
+pub const TRUST_FLOW_WINDOW: f64 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HawkesParams {
@@ -66,6 +74,8 @@ pub struct NoiseSetup {
     pub hawkes: HawkesParams,
     pub p_bid: f64,
     pub p_cross_spread: f64,
+    /// θ: a crossing order buys with probability p_bid + θ · I / 2.
+    pub imbalance_reaction: f64,
     pub min_qty: u64,
     pub max_qty: u64,
 }
@@ -93,23 +103,32 @@ pub struct FundamentalSetup {
     pub step_seconds: f64,
 }
 
+/// See [`crate::spoofer::Spoofer`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpooferSetup {
     pub hawkes: HawkesParams,
+    /// Probability that a cycle's layer is a bid.
     pub p_bid: f64,
-    pub distance_from_touch: i64,
-    pub min_qty: u64,
-    pub max_qty: u64,
-    pub min_dwell_time: f64,
-    pub max_dwell_time: f64,
-    pub p_accidental_fill: f64,
+    /// Ticks behind the other agents' best price at which the layer rests.
+    pub layer_distance: i64,
+    pub layer_min_qty: u64,
+    pub layer_max_qty: u64,
+    pub trade_min_qty: u64,
+    pub trade_max_qty: u64,
+    /// A layer still resting this many seconds after it was placed is cancelled.
+    pub max_layer_seconds: f64,
+    /// False for the control that trades the same way without layers.
+    pub layering: bool,
 }
 
+/// See [`crate::adaptive_spoofer::AdaptiveSpoofer`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AdaptiveSetup {
     pub hawkes: HawkesParams,
-    pub distance_from_touch: i64,
-    pub qty: u64,
+    pub layer_distance: i64,
+    pub layer_qty: u64,
+    pub take_qty: u64,
+    pub inventory_limit: u64,
     pub epsilon: f64,
     pub learning_rate: f64,
     pub discount_factor: f64,
@@ -135,6 +154,8 @@ pub struct MmSetup {
     pub session_seconds: f64,
     /// s in γ_eff = γ · (1 + s · (1 − trust)); 0 is the baseline.
     pub trust_modifier_strength: f64,
+    /// ψ in ticks: the fair value is the last trade plus ψ · I; 0 ignores depth.
+    pub imbalance_weight: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -165,9 +186,15 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     hawkes: HawkesParams::new(1.0, 0.5, 1.5),
     p_bid: 0.5,
     p_cross_spread: 0.2,
+    imbalance_reaction: DEFAULT_IMBALANCE_REACTION,
     min_qty: 10,
     max_qty: 50,
 };
+
+/// θ of the noise trader's crossing orders in the standard configuration.
+pub const DEFAULT_IMBALANCE_REACTION: f64 = 0.5;
+/// ψ of the market maker in the standard configuration, in ticks.
+pub const DEFAULT_IMBALANCE_WEIGHT: f64 = 2.0;
 
 pub const DEFAULT_INFORMED: InformedSetup = InformedSetup {
     hawkes: HawkesParams::new(1.0, 0.5, 1.5),
@@ -188,18 +215,21 @@ pub const DEFAULT_FUNDAMENTAL: FundamentalSetup = FundamentalSetup {
 pub const DEFAULT_SPOOFER: SpooferSetup = SpooferSetup {
     hawkes: HawkesParams::new(1.0, 0.5, 1.5),
     p_bid: 0.5,
-    distance_from_touch: 50,
-    min_qty: 500,
-    max_qty: 1000,
-    min_dwell_time: 0.1,
-    max_dwell_time: 0.5,
-    p_accidental_fill: 0.05,
+    layer_distance: 2,
+    layer_min_qty: 500,
+    layer_max_qty: 1000,
+    trade_min_qty: 10,
+    trade_max_qty: 50,
+    max_layer_seconds: 1.0,
+    layering: true,
 };
 
 pub const DEFAULT_ADAPTIVE: AdaptiveSetup = AdaptiveSetup {
     hawkes: HawkesParams::new(5.0, 0.5, 1.5),
-    distance_from_touch: 50,
-    qty: 100,
+    layer_distance: 2,
+    layer_qty: 500,
+    take_qty: 20,
+    inventory_limit: 200,
     epsilon: 0.1,
     learning_rate: 0.1,
     discount_factor: 0.9,
@@ -250,6 +280,7 @@ impl SimConfig {
                 refresh_interval: 0.1,
                 session_seconds: steps as f64 * SECONDS_PER_STEP,
                 trust_modifier_strength: 0.0,
+                imbalance_weight: DEFAULT_IMBALANCE_WEIGHT,
             }),
             trust: TrustSetup {
                 window_size: 100,
@@ -259,13 +290,22 @@ impl SimConfig {
         }
     }
 
-    /// The adaptive spoofer and the market maker alone, on a seeded book.
-    pub fn adaptive_vs_mm(seed: u64, steps: usize) -> Self {
+    /// The standard configuration with the adaptive spoofer in place of the
+    /// spoofer: noise trader, informed trader, adaptive spoofer, market maker.
+    pub fn adaptive(seed: u64, steps: usize) -> Self {
         let mut cfg = Self::standard(seed, steps);
-        cfg.noise = None;
-        cfg.informed = None;
         cfg.spoofer = None;
         cfg.adaptive = Some(DEFAULT_ADAPTIVE);
+        cfg
+    }
+
+    /// The adaptive spoofer and the market maker alone, on a seeded book. With
+    /// no other traders the market maker's fair value, the last trade price,
+    /// is set by its own trades with the spoofer and has nothing to hold it.
+    pub fn adaptive_vs_mm(seed: u64, steps: usize) -> Self {
+        let mut cfg = Self::adaptive(seed, steps);
+        cfg.noise = None;
+        cfg.informed = None;
         cfg
     }
 
@@ -446,6 +486,8 @@ pub struct MmSummary {
     /// σ², in ticks² per second.
     pub sigma_sq: f64,
     pub risk_horizon: f64,
+    /// ψ, in ticks per unit of imbalance.
+    pub imbalance_weight: f64,
     pub mean_effective_gamma: f64,
     /// Number of fills of the market maker's orders, by counterparty.
     pub fills_by_counterparty: Vec<(AgentId, u64)>,
@@ -599,6 +641,9 @@ struct Simulation {
     mid_step_sq_sum: f64,
     mid_step_max: f64,
     agent_markout: Vec<MarkoutTracker>,
+    /// Orders placed by scored agents in the trust flow window: time and owner.
+    recent_orders: VecDeque<(f64, AgentId)>,
+    recent_counts: [u64; AGENT_SLOTS],
     scored: Vec<AgentId>,
     current_mid: f64,
     stats: RunStats,
@@ -642,7 +687,8 @@ impl Simulation {
                 n.min_qty,
                 n.max_qty,
                 NOISE_ID,
-            );
+            )
+            .with_imbalance_reaction(n.imbalance_reaction);
             (agent, rng_noise)
         });
         let informed = cfg.informed.map(|i| {
@@ -661,13 +707,14 @@ impl Simulation {
                 s.hawkes.build(),
                 SpooferConfig {
                     p_bid: s.p_bid,
-                    distance_from_touch: s.distance_from_touch,
-                    min_qty: s.min_qty,
-                    max_qty: s.max_qty,
+                    layer_distance: s.layer_distance,
+                    layer_min_qty: s.layer_min_qty,
+                    layer_max_qty: s.layer_max_qty,
+                    trade_min_qty: s.trade_min_qty,
+                    trade_max_qty: s.trade_max_qty,
+                    max_layer_seconds: s.max_layer_seconds,
+                    layering: s.layering,
                     agent_id: SPOOFER_ID,
-                    min_dwell_time: s.min_dwell_time,
-                    max_dwell_time: s.max_dwell_time,
-                    p_accidental_fill: s.p_accidental_fill,
                 },
             );
             (agent, rng_spoofer)
@@ -675,12 +722,16 @@ impl Simulation {
         let adaptive = cfg.adaptive.map(|a| {
             let agent = AdaptiveSpoofer::new(
                 a.hawkes.build(),
-                ADAPTIVE_ID,
-                a.distance_from_touch,
-                a.qty,
-                a.epsilon,
-                a.learning_rate,
-                a.discount_factor,
+                AdaptiveSpooferConfig {
+                    agent_id: ADAPTIVE_ID,
+                    layer_distance: a.layer_distance,
+                    layer_qty: a.layer_qty,
+                    take_qty: a.take_qty,
+                    inventory_limit: a.inventory_limit,
+                    epsilon: a.epsilon,
+                    learning_rate: a.learning_rate,
+                    discount_factor: a.discount_factor,
+                },
             )
             .with_q_table(cfg.adaptive_q_table.clone().unwrap_or_default());
             (agent, rng_adaptive)
@@ -696,6 +747,7 @@ impl Simulation {
                 MM_ID,
             );
             mm.set_trust_modifier(m.trust_modifier_strength);
+            mm.set_imbalance_weight(m.imbalance_weight);
             mm.set_inventory_limit(m.inventory_limit);
             mm
         });
@@ -757,6 +809,8 @@ impl Simulation {
             agent_markout: (0..AGENT_SLOTS)
                 .map(|_| MarkoutTracker::new(horizon))
                 .collect(),
+            recent_orders: VecDeque::new(),
+            recent_counts: [0; AGENT_SLOTS],
             scored,
             current_mid: INITIAL_MID,
             stats: RunStats::default(),
@@ -833,16 +887,15 @@ impl Simulation {
             SPOOFER_ID => self
                 .spoofer
                 .as_mut()
-                .and_then(|(a, rng)| a.pop_action(rng, book))
-                .into_iter()
-                .collect(),
+                .map(|(a, rng)| a.pop_actions(rng, book))
+                .unwrap_or_default(),
             ADAPTIVE_ID => {
                 let trust = self.scorer.get_trust_score(ADAPTIVE_ID as u64);
+                let mid = self.current_mid;
                 self.adaptive
                     .as_mut()
-                    .and_then(|(a, rng)| a.pop_action(rng, book, trust))
-                    .into_iter()
-                    .collect()
+                    .map(|(a, rng)| a.pop_actions(rng, book, trust, mid))
+                    .unwrap_or_default()
             }
             _ => self
                 .mm
@@ -861,15 +914,7 @@ impl Simulation {
         }
         self.scorer.on_tick(self.current_mid);
 
-        let trust = if self.scored.is_empty() {
-            1.0
-        } else {
-            self.scored
-                .iter()
-                .map(|&a| self.scorer.get_trust_score(a as u64))
-                .sum::<f64>()
-                / self.scored.len() as f64
-        };
+        let trust = self.market_trust();
         if let Some(mm) = self.mm.as_mut() {
             mm.on_tick(self.current_mid);
             mm.update_market_trust(trust);
@@ -900,6 +945,10 @@ impl Simulation {
                             if let Some((a, _)) = self.informed.as_mut() {
                                 a.on_reject(order.id);
                             }
+                        } else if id == SPOOFER_ID {
+                            if let Some((a, _)) = self.spoofer.as_mut() {
+                                a.on_reject(order.id);
+                            }
                         }
                     }
                     Ok(fills) => {
@@ -911,6 +960,8 @@ impl Simulation {
                                 aggressive,
                                 order.timestamp,
                             );
+                            self.recent_orders.push_back((self.now, id));
+                            self.recent_counts[slot(id)] += 1;
                         }
                         self.stats.trades += fills.len() as u64 / 2;
                         for fill in fills {
@@ -989,13 +1040,44 @@ impl Simulation {
             );
             if f.agent_id == ADAPTIVE_ID {
                 if let Some((a, _)) = self.adaptive.as_mut() {
-                    a.on_fill(f.order_id, f.quantity, f.order_done);
+                    a.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
                 }
             } else if f.agent_id == INFORMED_ID {
                 if let Some((a, _)) = self.informed.as_mut() {
                     a.on_fill(f.order_id, f.order_done);
                 }
+            } else if f.agent_id == SPOOFER_ID {
+                if let Some((a, _)) = self.spoofer.as_mut() {
+                    a.on_fill(f.order_id, f.order_done);
+                }
             }
+        }
+    }
+
+    /// The one trust score the market maker receives: the scored agents'
+    /// scores weighted by their orders placed in the last `TRUST_FLOW_WINDOW`
+    /// seconds; 1.0 when none placed an order in that window.
+    fn market_trust(&mut self) -> f64 {
+        while let Some(&(t, id)) = self.recent_orders.front() {
+            if t > self.now - TRUST_FLOW_WINDOW {
+                break;
+            }
+            self.recent_orders.pop_front();
+            let c = &mut self.recent_counts[slot(id)];
+            *c = c.saturating_sub(1);
+        }
+        let (mut weighted, mut total) = (0.0, 0u64);
+        for &a in &self.scored {
+            let n = self.recent_counts[slot(a)];
+            if n > 0 {
+                weighted += n as f64 * self.scorer.get_trust_score(a as u64);
+                total += n;
+            }
+        }
+        if total == 0 {
+            1.0
+        } else {
+            weighted / total as f64
         }
     }
 
@@ -1073,6 +1155,7 @@ impl Simulation {
                 kappa: mm.kappa(),
                 sigma_sq: mm.sigma_sq(),
                 risk_horizon: mm.risk_horizon(),
+                imbalance_weight: mm.imbalance_weight(),
                 mean_effective_gamma: mm.mean_effective_gamma(),
                 fills_by_counterparty: self
                     .mm_counterparty_fills
@@ -1137,5 +1220,43 @@ fn slot(id: AgentId) -> usize {
         i
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The market maker's trust score weights each agent's score by its orders
+    /// placed in the last `TRUST_FLOW_WINDOW` seconds; orders older than that
+    /// drop out, and with none left the score is 1.
+    #[test]
+    fn market_trust_is_weighted_by_recent_orders() {
+        let mut sim = Simulation::new(&SimConfig::standard(1, 10));
+        // Noise trader: 3 orders, all passive and cancelled at once (a low
+        // score). Spoofer: 1 order, nothing else recorded (score from defaults).
+        for k in 0..3 {
+            sim.scorer.record_order(NOISE_ID as u64, k, false, 0);
+            sim.scorer.record_cancel(NOISE_ID as u64, k, 1);
+        }
+        sim.scorer.record_order(SPOOFER_ID as u64, 100, false, 0);
+        let noise = sim.scorer.get_trust_score(NOISE_ID as u64);
+        let spoofer = sim.scorer.get_trust_score(SPOOFER_ID as u64);
+        assert!((noise - spoofer).abs() > 0.1);
+        for _ in 0..3 {
+            sim.recent_orders.push_back((0.0, NOISE_ID));
+            sim.recent_counts[slot(NOISE_ID)] += 1;
+        }
+        sim.recent_orders.push_back((5.0, SPOOFER_ID));
+        sim.recent_counts[slot(SPOOFER_ID)] += 1;
+
+        sim.now = 6.0;
+        let expected = (3.0 * noise + spoofer) / 4.0;
+        assert!((sim.market_trust() - expected).abs() < 1e-12);
+        // At 10 s the noise trader's orders, placed at 0, are out of the window.
+        sim.now = 10.0;
+        assert!((sim.market_trust() - spoofer).abs() < 1e-12);
+        sim.now = 15.0;
+        assert_eq!(sim.market_trust(), 1.0);
     }
 }

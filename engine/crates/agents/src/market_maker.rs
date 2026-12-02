@@ -1,4 +1,4 @@
-use crate::action::{micros, AgentAction};
+use crate::action::{micros, AgentAction, IMBALANCE_TICKS};
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{order_id, AgentId, Order, Side};
 
@@ -36,7 +36,11 @@ pub const QUOTE_DISTANCE_BUCKETS: usize = 101;
 /// far into the run they are placed.
 ///
 /// The fair value m is the price of the last trade between any two agents (the
-/// book mid before the first trade). It is not read from the resting orders,
+/// book mid before the first trade) plus ψ · I, where I is the order imbalance
+/// of the other agents' orders within `IMBALANCE_TICKS` of the touch and ψ
+/// (`imbalance_weight`, in ticks, 0 by default) sets how far displayed depth
+/// moves its quotes: a linear imbalance adjustment in the spirit of the
+/// micro-price. The price level itself is not read from the resting orders,
 /// because the noise traders join whatever the best price is, the market
 /// maker's own quotes included, so the book reflects the market maker back.
 ///
@@ -74,6 +78,8 @@ pub struct AvellanedaStoikovMM {
 
     trust_modifier_strength: f64,
     current_market_trust: f64,
+    /// ψ, ticks of fair-value shift per unit of order imbalance.
+    imbalance_weight: f64,
 
     // Counters
     quotes_placed: u64,
@@ -122,6 +128,7 @@ impl AvellanedaStoikovMM {
             cash: 0.0,
             trust_modifier_strength: 0.0,
             current_market_trust: 1.0,
+            imbalance_weight: 0.0,
             quotes_placed: 0,
             quotes_skipped: 0,
             quotes_withheld: 0,
@@ -168,6 +175,15 @@ impl AvellanedaStoikovMM {
 
     pub fn inventory_limit(&self) -> u64 {
         self.inventory_limit
+    }
+
+    /// ψ in ticks: the fair value is the last trade plus ψ · I.
+    pub fn set_imbalance_weight(&mut self, psi: f64) {
+        self.imbalance_weight = psi;
+    }
+
+    pub fn imbalance_weight(&self) -> f64 {
+        self.imbalance_weight
     }
 
     pub fn set_trust_modifier(&mut self, strength: f64) {
@@ -323,6 +339,13 @@ impl AvellanedaStoikovMM {
         let Some(fair) = self.fair_value() else {
             return Vec::new();
         };
+        let imbalance = if self.imbalance_weight != 0.0 {
+            book.imbalance(IMBALANCE_TICKS, Some(self.agent_id))
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let fair = fair + self.imbalance_weight * imbalance;
 
         // Trust modification mechanism: if the market looks toxic (trust < 1.0),
         // effective_gamma increases, which widens the spread and skews the
@@ -538,6 +561,45 @@ mod tests {
         assert_eq!(mm.fair_value(), Some(100_050.0));
         assert_eq!(
             quotes(&mm.pop_actions(&OrderBook::new())),
+            (Some(100_049), Some(100_051))
+        );
+    }
+
+    /// With ψ = 2 and the other agents' depth near the touch almost all on
+    /// the bid side (I = 495 / 505), the fair value is the last trade plus
+    /// about 2: quotes 100,051 and 100,053 around 100,052. Its own 500-lot ask
+    /// inside the window does not enter I (counted, it would make I about 0),
+    /// and ψ = 0 leaves the quotes at the last trade.
+    #[test]
+    fn test_imbalance_shifts_the_fair_value() {
+        let mut book = OrderBook::new();
+        let mut bid = resting(1, 1, Side::Bid, 100_000);
+        bid.quantity = 500;
+        book.add_limit_order(bid).unwrap();
+        let mut own = resting(2, 5, Side::Ask, 100_088);
+        own.quantity = 500;
+        book.add_limit_order(own).unwrap();
+        book.add_limit_order(resting(3, 1, Side::Ask, 100_090))
+            .unwrap();
+        // Other agents: bids 500 within 5 ticks of 100,000; asks 5 at 100,090.
+        let i = book.imbalance(IMBALANCE_TICKS, Some(5)).unwrap();
+        assert!((i - 495.0 / 505.0).abs() < 1e-12);
+        assert!(book.imbalance(IMBALANCE_TICKS, None).unwrap().abs() < 0.01);
+
+        let mut mm = quoting_mm();
+        mm.set_imbalance_weight(2.0);
+        mm.on_trade(100_050);
+        // fair = 100,050 + 2 · 0.9802 = 100,051.96; δ ≈ 2.0; quotes round to
+        // 100,051 and 100,053.
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(100_051), Some(100_053))
+        );
+
+        let mut plain = quoting_mm();
+        plain.on_trade(100_050);
+        assert_eq!(
+            quotes(&plain.pop_actions(&book)),
             (Some(100_049), Some(100_051))
         );
     }
