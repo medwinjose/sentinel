@@ -188,3 +188,36 @@ class HawkesProcess:
                 events.append((t, min(accepted_dim, self.dim - 1)))
 
         return events
+
+
+def simulate_exponential_hawkes(
+    mu: float,
+    alpha: float,
+    beta: float,
+    T_end: float,
+    rng: np.random.Generator | int | None = None,
+) -> np.ndarray:
+    """Simulate a univariate Hawkes process with kernel alpha * exp(-beta * dt) on [0, T_end).
+
+    Ogata thinning with the excitation carried recursively, so the cost is
+    linear in the number of events (``HawkesProcess.simulate`` rescans the
+    whole history at every step). Returns the sorted event times in seconds.
+    """
+    if mu <= 0 or alpha < 0 or beta <= 0:
+        raise ValueError(f"need mu > 0, alpha >= 0, beta > 0; got {mu}, {alpha}, {beta}")
+    gen = rng if isinstance(rng, np.random.Generator) else np.random.default_rng(rng)
+    times: list[float] = []
+    t = 0.0
+    # Sum of alpha * exp(-beta * (t - t_i)) over past events, at time t.
+    excitation = 0.0
+    while True:
+        lambda_bar = mu + excitation
+        w = gen.exponential(1.0 / lambda_bar)
+        t += w
+        if t >= T_end:
+            break
+        excitation *= np.exp(-beta * w)
+        if gen.uniform(0.0, lambda_bar) <= mu + excitation:
+            times.append(t)
+            excitation += alpha
+    return np.asarray(times, dtype=np.float64)

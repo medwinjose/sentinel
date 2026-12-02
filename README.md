@@ -77,7 +77,7 @@ graph TD
 | Execution metrics | `mm_metrics.rs` | Effective spread, realised spread and adverse selection of each market-maker fill at a 5 s horizon, and time-weighted inventory. The runner applies the same horizon markout to every other agent's fills and samples the gap between the mid-price and V. |
 | Runner | `agents/src/sim.rs`, `agents/src/bin/sentinel-sim.rs` | The one simulation loop: the agent with the earliest next event acts, each fill goes to both owners and to the trust scorer, and rejected orders are counted. `sentinel-sim` runs one seed, the regime sweep or the phase-boundary grid, and writes CSV. |
 | Data pipeline | `analysis/sentinel_analysis/data` | Fetches Binance depth snapshots and trades and writes a Parquet event stream, with one manifest per dataset that records its source endpoint and the SHA-256 of the processed and raw files. |
-| Calibration | `analysis/sentinel_analysis/hawkes` | Univariate exponential Hawkes fit (L-BFGS-B, several starting points), time-rescaling, Kolmogorov-Smirnov and Ljung-Box checks. Its output is not read by the Rust engine. |
+| Calibration | `analysis/sentinel_analysis/hawkes` | Maximum likelihood fit of a univariate exponential Hawkes process with its analytic gradient, in coordinates where the branching ratio stays below one; standard errors from the Hessian; time-rescaling, Kolmogorov-Smirnov and Ljung-Box checks. Timestamps that share a millisecond are spread over it, or kept once. Its output is not read by the Rust engine. |
 
 Every test and the `sentinel-sim` command run the simulation through `sentinel_agents::sim::run`.
 
@@ -207,8 +207,9 @@ Results: planned.
   raises the market maker's adverse selection more with its layer than without it and more when
   the market maker reads the imbalance than when it does not) and never whether the trust
   modifier helps. Each regression test was checked by putting the old behaviour
-  back into the code and confirming that the test fails. 21 Python tests cover the data
-  pipeline and its manifests, kernels, likelihood, calibration and goodness-of-fit code.
+  back into the code and confirming that the test fails. 27 Python tests cover the data
+  pipeline and its manifests, kernels, likelihood and its gradient, calibration (including
+  recovery of known parameters from simulated data) and goodness-of-fit code.
 - **Determinism.** Each agent draws from its own generator, derived from the run's seed. The
   500-seed regime sweep (`sentinel-sim sweep`, release build) gives byte-identical output on
   Windows 11 and on Linux (WSL2) on the same machine, and with 1, 7 or 12 threads. Two fixed-seed runs
@@ -281,9 +282,7 @@ yet fixed, and there is no paper.
 
 Planned, in order:
 
-1. A calibration that recovers known parameters on synthetic data, and a statement of what the
-   market data sample can support.
-2. A written hypothesis, test, sample size and pass criterion, then the experiments.
+1. A written hypothesis, test, sample size and pass criterion, then the experiments.
 
 ## Limitations
 
@@ -324,8 +323,17 @@ Metric and statistics:
 Data and calibration:
 
 - The engine's arrival parameters are set by hand.
-- The calibration of the largest local sample (5,000 trades over about 24 minutes) stayed at one
-  of its starting points and failed the goodness-of-fit test.
+- The calibration recovers known parameters from simulated data: in 20 simulations of about
+  2,000 events the 95 % intervals of the baseline rate, the excitation and the decay rate
+  contained the true values in 16, 19 and 19 cases, and in 500 simulations in 94.4 %, 96.0 % and
+  95.8 %; with 5 ms decay and timestamps cut to whole milliseconds, in 18, 19 and 19 of 20.
+- On the largest local sample, 5,000 Binance aggregate trades of BTCUSDT over 24 minutes, the
+  fit is rejected by its goodness-of-fit tests. Of the consecutive trades that share a
+  millisecond, nearly all are one aggressive order trading through several prices, and the trade
+  rate varies between 803 and 1,200 per five minutes. Counting one event per millisecond, the
+  branching ratio is 0.23 (95 % interval 0.21 to 0.25) with a decay time of about 20 ms; the
+  Kolmogorov-Smirnov test rejects the fit (p = 7 × 10⁻⁴). The sample cannot identify excitation
+  faster than its 1 ms resolution, and a constant baseline rate does not describe it.
 - Exchange data is not included in the repository.
 
 Engineering:

@@ -1,9 +1,9 @@
 /// Univariate Exponential Hawkes Process Simulator.
 ///
 /// Parameters are set by the caller; they are not read from the Python calibration, whose
-/// univariate exponential fit fails its goodness-of-fit test on the BTCUSDT sample tried so
-/// far (1 ms timestamp truncation leaves many tied arrivals). This simulator models arrival
-/// timing only; it is not a validated model of real market order flow.
+/// univariate exponential fit is rejected by its goodness-of-fit tests on the BTCUSDT samples
+/// held locally. This simulator models arrival timing only; it is not a validated model of
+/// real market order flow.
 use rand::RngExt;
 
 pub struct HawkesSimulator {

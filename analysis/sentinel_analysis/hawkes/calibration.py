@@ -1,8 +1,25 @@
-"""Maximum Likelihood Estimation (MLE) calibration for Hawkes process models."""
+"""Maximum likelihood calibration of a univariate exponential Hawkes process.
+
+The intensity is lambda(t) = mu + alpha * sum_{t_i < t} exp(-beta * (t - t_i)),
+with branching ratio n = alpha / beta. The fit maximises the log-likelihood in
+the coordinates theta = (log mu, logit n, log beta), in which positivity and
+stationarity (n < 1) hold by construction and every coordinate is of order
+one, using the analytic gradient. It starts from a grid of points, keeps the
+three with the lowest negative log-likelihood, runs L-BFGS-B from each and
+keeps the best result. Standard errors come from the inverse of the Hessian of
+the negative log-likelihood in (mu, alpha, beta).
+
+Exchange timestamps are truncated (to 1 ms for Binance), so several events can
+share a timestamp. A Hawkes process has no simultaneous events, and ties
+broken by a tiny offset look like clusters a very fast kernel can explain.
+`load_event_stream_parquet` therefore spreads each timestamp uniformly over
+its resolution interval, or keeps one event per distinct timestamp.
+"""
 
 import argparse
 import json
-from dataclasses import asdict, dataclass
+import math
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -13,10 +30,29 @@ from scipy.optimize import minimize
 from sentinel_analysis.hawkes.kernels import ExponentialKernel
 from sentinel_analysis.hawkes.model import HawkesProcess
 
+# A fit is flagged when the branching ratio or the decay rate is at an edge of
+# what the data can identify.
+MAX_BRANCHING_RATIO = 0.999
+MIN_BETA = 1e-4
+MAX_BETA = 1e6
+
+# Bounds on theta, wide enough never to bind in a fit that is not flagged; they
+# keep exp and the logistic function finite.
+THETA_BOUNDS = [(-25.0, 15.0), (-20.0, 20.0), (math.log(1e-7), math.log(1e9))]
+
+# L-BFGS-B can stop its line search at the optimum once the objective's
+# rounding error is larger than the decrease it looks for, and then reports
+# failure. The fit counts as converged when every component of the gradient in
+# theta is below this many nats.
+GRADIENT_TOLERANCE = 1e-3
+
+START_BRANCHING = (0.2, 0.5, 0.8)
+START_BETA = (0.01, 0.1, 1.0, 10.0, 100.0, 1_000.0, 10_000.0)
+
 
 @dataclass
 class HawkesCalibrationResult:
-    """Dataclass holding complete Hawkes process calibration results and metrics."""
+    """Fitted parameters, uncertainty and optimiser diagnostics."""
 
     fitted_mu: float
     fitted_alpha: float
@@ -39,129 +75,118 @@ class HawkesCalibrationResult:
     optimizer_status: int
     optimizer_message: str
     n_evaluations: int
+    branching_ratio_se: float = 0.0
+    branching_ratio_ci_95: tuple[float, float] = (0.0, 0.0)
     is_degenerate: bool = False
     degeneracy_reason: str | None = None
     duplicate_timestamp_ratio: float = 0.0
     ci_method: str = "asymptotic_hessian"
+    starts: list[dict[str, float]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
-        # Convert tuples to lists for JSON serialization
-        d["mu_ci_95"] = list(self.mu_ci_95)
-        d["alpha_ci_95"] = list(self.alpha_ci_95)
-        d["beta_ci_95"] = list(self.beta_ci_95)
+        for k in ("mu_ci_95", "alpha_ci_95", "beta_ci_95", "branching_ratio_ci_95"):
+            d[k] = list(getattr(self, k))
         return d
+
+
+def _loglik_and_grad(
+    mu: float, alpha: float, beta: float, times: list[float], T_end: float
+) -> tuple[float, np.ndarray]:
+    """Log-likelihood and its gradient in (mu, alpha, beta), one pass over the events.
+
+    With R_i = sum_{j<i} exp(-beta (t_i - t_j)) and S_i = -dR_i/dbeta:
+    R_i = e_i (1 + R_{i-1}), S_i = e_i (S_{i-1} + d_i (1 + R_{i-1})), where
+    d_i = t_i - t_{i-1} and e_i = exp(-beta d_i).
+    """
+    ll = 0.0
+    g_mu = g_alpha = g_beta = 0.0
+    r = s = 0.0
+    prev: float | None = None
+    for t in times:
+        if prev is not None:
+            d = t - prev
+            e = math.exp(-beta * d)
+            s = e * (s + d * (1.0 + r))
+            r = e * (1.0 + r)
+        lam = mu + alpha * r
+        if lam <= 0.0:
+            return -math.inf, np.zeros(3)
+        ll += math.log(lam)
+        inv = 1.0 / lam
+        g_mu += inv
+        g_alpha += r * inv
+        g_beta -= alpha * s * inv
+        prev = t
+    arr = np.asarray(times, dtype=np.float64)
+    rest = T_end - arr
+    tail = np.exp(-beta * rest)
+    one_minus = float(np.sum(1.0 - tail))
+    ll -= mu * T_end + (alpha / beta) * one_minus
+    g_mu -= T_end
+    g_alpha -= one_minus / beta
+    g_beta += (alpha / beta**2) * one_minus - (alpha / beta) * float(np.sum(rest * tail))
+    return ll, np.array([g_mu, g_alpha, g_beta])
+
+
+def hawkes_log_likelihood(
+    mu: float, alpha: float, beta: float, event_times: np.ndarray, T_end: float
+) -> float:
+    """Log-likelihood of sorted event times on [0, T_end]."""
+    return _loglik_and_grad(mu, alpha, beta, list(map(float, event_times)), T_end)[0]
 
 
 def fast_hawkes_neg_log_likelihood(
     params: np.ndarray,
     event_times: np.ndarray,
     T_end: float,
-    eps: float = 1e-12,
 ) -> float:
-    """Fast O(N) recursive negative log-likelihood for univariate exponential Hawkes process.
-
-    params: [mu, alpha, beta]
-    """
-    mu, alpha, beta = params
+    """Negative log-likelihood at params = [mu, alpha, beta]; 1e12 outside mu > 0,
+    alpha >= 0, beta > 0. No stationarity penalty is added."""
+    mu, alpha, beta = (float(p) for p in params)
     if mu <= 0 or alpha < 0 or beta <= 0:
         return 1e12
-
-    N = len(event_times)
-    if N == 0:
-        return float(mu * T_end)
-
-    # Recursive calculation of R(i) = sum_{j < i} exp(-beta * (t_i - t_j))
-    R = np.zeros(N, dtype=np.float64)
-    for i in range(1, N):
-        dt = event_times[i] - event_times[i - 1]
-        R[i] = np.exp(-beta * dt) * (1.0 + R[i - 1])
-
-    lambda_vals = mu + alpha * R
-    lambda_vals = np.maximum(lambda_vals, eps)
-
-    # 1. Sum of log intensities
-    log_sum = np.sum(np.log(lambda_vals))
-
-    # 2. Integrated intensity over [0, T_end]
-    # integral_0^T lambda(t) dt = mu * T + (alpha / beta) * sum_{i=1}^N (1 - exp(-beta * (T - t_i)))
-    dt_end = T_end - event_times
-    integrated = mu * T_end + (alpha / beta) * np.sum(1.0 - np.exp(-beta * dt_end))
-
-    log_likelihood = log_sum - integrated
-
-    # Stationarity penalty if branching ratio >= 1
-    if beta > 0 and (alpha / beta) >= 1.0:
-        log_likelihood -= 1e5 * ((alpha / beta) - 0.999) ** 2
-
-    return -float(log_likelihood)
+    ll = hawkes_log_likelihood(mu, alpha, beta, np.asarray(event_times), T_end)
+    return -ll if math.isfinite(ll) else 1e12
 
 
-def compute_hessian_standard_errors(
-    params: np.ndarray,
-    event_times: np.ndarray,
-    T_end: float,
-    h_rel: float = 1e-4,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute standard errors and 95% CIs from numerical Hessian matrix inverse,
-    using relative parameter-scaled finite differencing step sizes.
-    """
-    n_params = len(params)
-    hessian = np.zeros((n_params, n_params), dtype=np.float64)
-    h_vec = h_rel * np.maximum(1.0, np.abs(params))
+def _from_theta(theta: np.ndarray) -> tuple[float, float, float, float]:
+    mu = math.exp(theta[0])
+    n = 1.0 / (1.0 + math.exp(-theta[1]))
+    beta = math.exp(theta[2])
+    return mu, n * beta, beta, n
 
-    # Compute numerical Hessian via central finite differences of neg_log_likelihood
-    for i in range(n_params):
-        for j in range(i, n_params):
-            if i == j:
-                hi = h_vec[i]
-                p_plus = np.copy(params)
-                p_minus = np.copy(params)
-                p_plus[i] += hi
-                p_minus[i] -= hi
 
-                f_plus = fast_hawkes_neg_log_likelihood(p_plus, event_times, T_end)
-                f_0 = fast_hawkes_neg_log_likelihood(params, event_times, T_end)
-                f_minus = fast_hawkes_neg_log_likelihood(p_minus, event_times, T_end)
+def _objective(theta: np.ndarray, times: list[float], T_end: float) -> tuple[float, np.ndarray]:
+    """Negative log-likelihood and its gradient in theta."""
+    mu, alpha, beta, n = _from_theta(theta)
+    ll, g = _loglik_and_grad(mu, alpha, beta, times, T_end)
+    if not math.isfinite(ll):
+        return 1e12, np.zeros(3)
+    g_mu, g_alpha, g_beta = g
+    grad = np.array(
+        [
+            g_mu * mu,
+            g_alpha * beta * n * (1.0 - n),
+            g_beta * beta + g_alpha * alpha,
+        ]
+    )
+    return -ll, -grad
 
-                hessian[i, i] = (f_plus - 2.0 * f_0 + f_minus) / (hi**2)
-            else:
-                hi, hj = h_vec[i], h_vec[j]
-                p_pp = np.copy(params)
-                p_pm = np.copy(params)
-                p_mp = np.copy(params)
-                p_mm = np.copy(params)
 
-                p_pp[i] += hi
-                p_pp[j] += hj
-                p_pm[i] += hi
-                p_pm[j] -= hj
-                p_mp[i] -= hi
-                p_mp[j] += hj
-                p_mm[i] -= hi
-                p_mm[j] -= hj
-
-                f_pp = fast_hawkes_neg_log_likelihood(p_pp, event_times, T_end)
-                f_pm = fast_hawkes_neg_log_likelihood(p_pm, event_times, T_end)
-                f_mp = fast_hawkes_neg_log_likelihood(p_mp, event_times, T_end)
-                f_mm = fast_hawkes_neg_log_likelihood(p_mm, event_times, T_end)
-
-                hessian[i, j] = (f_pp - f_pm - f_mp + f_mm) / (4.0 * hi * hj)
-                hessian[j, i] = hessian[i, j]
-
-    try:
-        cov_matrix = np.linalg.inv(hessian)
-        variances = np.diag(cov_matrix)
-        variances = np.maximum(variances, 1e-10)
-        se = np.sqrt(variances)
-    except np.linalg.LinAlgError:
-        se = np.array([0.1, 0.1, 0.1])
-
-    ci_lower = np.maximum(0.0, params - 1.96 * se)
-    ci_upper = params + 1.96 * se
-    cis = np.column_stack([ci_lower, ci_upper])
-
-    return se, cis
+def _hessian(params: np.ndarray, times: list[float], T_end: float, h_rel: float = 1e-5) -> np.ndarray:
+    """Hessian of the negative log-likelihood in (mu, alpha, beta), by central
+    differences of the analytic gradient."""
+    h = h_rel * np.maximum(np.abs(params), 1e-8)
+    hess = np.zeros((3, 3))
+    for i in range(3):
+        up, down = params.copy(), params.copy()
+        up[i] += h[i]
+        down[i] -= h[i]
+        g_up = _loglik_and_grad(*up, times, T_end)[1]
+        g_down = _loglik_and_grad(*down, times, T_end)[1]
+        hess[:, i] = -(g_up - g_down) / (2.0 * h[i])
+    return 0.5 * (hess + hess.T)
 
 
 def calibrate_hawkes(
@@ -170,267 +195,216 @@ def calibrate_hawkes(
     initial_guess: tuple[float, float, float] | None = None,
     seed: int = 42,
 ) -> HawkesCalibrationResult:
-    """Calibrate univariate Hawkes process with exponential kernel via Maximum Likelihood Estimation (MLE).
+    """Fit mu, alpha and beta by maximum likelihood.
 
-    Parameters:
-        events (Union[np.ndarray, List[float], pd.Series]): Array of event timestamps (sorted float seconds).
-        T_end (Optional[float]): Total duration window. If None, max(events) is used.
-        initial_guess (Optional[Tuple[float, float, float]]): Optional initial [mu, alpha, beta].
-        seed (int): Random seed for initial guess perturbation (ensures 100% determinism).
-
-    Returns:
-        HawkesCalibrationResult: Comprehensive calibration metrics, fitted params, and CIs.
+    events: event times in seconds (sorted here). T_end: end of the observation
+    window (default: the last event). initial_guess: an extra start
+    (mu, alpha, beta) with alpha < beta, added to the grid. seed is kept for
+    the interface; the fit itself uses no random numbers.
     """
+    del seed
     event_times = np.sort(np.asarray(events, dtype=np.float64))
     N = len(event_times)
-
     if N < 5:
         raise ValueError(f"Insufficient event count ({N}) for Hawkes MLE calibration.")
+    duration = float(T_end) if T_end is not None else max(float(event_times[-1]), 1.0)
+    times = event_times.tolist()
 
-    t_max = float(event_times[-1])
-    duration = T_end if T_end is not None else max(t_max, 1.0)
-
-    # Check for timestamp resolution limits and duplicate timestamps
     diffs = np.diff(event_times)
-    near_zero_count = int(np.sum(diffs < 1.1e-6))
-    duplicate_ratio = float(near_zero_count / len(diffs)) if len(diffs) > 0 else 0.0
+    duplicate_ratio = float(np.mean(diffs < 1.1e-6)) if len(diffs) else 0.0
+    is_degenerate = duplicate_ratio > 0.05
+    degeneracy_reason = (
+        f"{duplicate_ratio * 100:.2f}% of consecutive events are less than 1.1 us apart; "
+        "a Hawkes process has no simultaneous events, so ties should be spread over "
+        "the timestamp resolution first."
+        if is_degenerate
+        else None
+    )
 
-    is_degenerate = False
-    degeneracy_reason = None
-
-    if duplicate_ratio > 0.05:
-        is_degenerate = True
-        degeneracy_reason = (
-            f"The exponential Hawkes kernel cannot resolve self-excitation timescales below the 1ms data resolution "
-            f"({duplicate_ratio * 100:.2f}% duplicate millisecond timestamps). "
-            f"Fitted decay beta is driven entirely by within-cluster micro-jitter."
-        )
-
-    # Deterministic initial parameter estimation
-    if initial_guess is not None:
-        np.array(initial_guess, dtype=np.float64)
-    else:
-        # Heuristic initial guess based on event rate
-        mean_rate = N / duration
-
-    # Wide parameter bounds allowing high-frequency interior decay search
-    bounds = [
-        (1e-5, max(1000.0, mean_rate * 20.0)),
-        (1e-5, 1e8),
-        (1e-5, 1e8),
+    rate = N / duration
+    starts = [
+        np.array([math.log((1.0 - n) * rate), math.log(n / (1.0 - n)), math.log(b)])
+        for n in START_BRANCHING
+        for b in START_BETA
     ]
-
-    # Multi-start initial guesses for global interior convergence
     if initial_guess is not None:
-        guesses = [np.array(initial_guess, dtype=np.float64)]
-    else:
-        init_mu = max(0.1, mean_rate * 0.4)
-        guesses = [
-            np.array([init_mu, 10.0, 20.0]),
-            np.array([init_mu, 1000.0, 2000.0]),
-            np.array([init_mu, 100000.0, 200000.0]),
-            np.array([init_mu, 3000000.0, 6000000.0]),
-        ]
-
-    best_res = None
-    best_nll = float("inf")
-
-    for x0 in guesses:
+        mu0, a0, b0 = (float(x) for x in initial_guess)
+        n0 = min(max(a0 / b0, 1e-6), 1.0 - 1e-6)
+        starts.append(np.array([math.log(mu0), math.log(n0 / (1.0 - n0)), math.log(b0)]))
+    scored = sorted(starts, key=lambda th: _objective(th, times, duration)[0])
+    best = None
+    evaluations = 0
+    for th0 in scored[:3]:
         res = minimize(
-            fun=fast_hawkes_neg_log_likelihood,
-            x0=x0,
-            args=(event_times, duration),
+            _objective,
+            th0,
+            args=(times, duration),
+            jac=True,
             method="L-BFGS-B",
-            bounds=bounds,
-            options={"maxiter": 500, "ftol": 1e-9},
+            bounds=THETA_BOUNDS,
+            options={"maxiter": 2000, "ftol": 1e-13, "gtol": 1e-7},
         )
-        if res.fun < best_nll:
-            best_nll = float(res.fun)
-            best_res = res
+        evaluations += int(res.nfev)
+        if best is None or res.fun < best.fun:
+            best = res
+    assert best is not None
+    if initial_guess is not None and not any(np.array_equal(s, starts[-1]) for s in scored[:3]):
+        # The caller's start is always tried as well.
+        res = minimize(
+            _objective,
+            starts[-1],
+            args=(times, duration),
+            jac=True,
+            method="L-BFGS-B",
+            bounds=THETA_BOUNDS,
+            options={"maxiter": 2000, "ftol": 1e-13, "gtol": 1e-7},
+        )
+        evaluations += int(res.nfev)
+        if res.fun < best.fun:
+            best = res
 
-    res = best_res
+    mu, alpha, beta, n = _from_theta(best.x)
+    params = np.array([mu, alpha, beta])
+    log_likelihood = -float(best.fun)
+    final_gradient = _objective(best.x, times, duration)[1]
+    converged = bool(best.success) or bool(np.max(np.abs(final_gradient)) < GRADIENT_TOLERANCE)
 
-    fitted_mu, fitted_alpha, fitted_beta = res.x
-    branching_ratio = fitted_alpha / fitted_beta if fitted_beta > 0 else 0.0
-    neg_ll = float(res.fun)
-    log_likelihood = -neg_ll
+    pinned: list[str] = []
+    if n > MAX_BRANCHING_RATIO:
+        pinned.append("branching_ratio")
+    if beta > MAX_BETA or beta < MIN_BETA:
+        pinned.append("beta")
 
-    # Check if any parameter sits near optimization boundaries (within 0.01% of bound)
-    param_names = ["mu", "alpha", "beta"]
-    pinned_parameters = []
-    for i, name in enumerate(param_names):
-        val = float(res.x[i])
-        b_low, b_high = bounds[i]
-        if abs(val - b_low) <= 1e-4 * max(1.0, b_low) or abs(
-            val - b_high
-        ) <= 1e-4 * max(1.0, b_high):
-            pinned_parameters.append(name)
-    is_boundary_pinned = len(pinned_parameters) > 0
+    try:
+        cov = np.linalg.inv(_hessian(params, times, duration))
+        var = np.diag(cov)
+        se = np.sqrt(np.where(var > 0, var, np.nan))
+        # Delta method for n = alpha / beta.
+        grad_n = np.array([0.0, 1.0 / beta, -alpha / beta**2])
+        var_n = float(grad_n @ cov @ grad_n)
+        se_n = math.sqrt(var_n) if var_n > 0 else math.nan
+    except np.linalg.LinAlgError:
+        se = np.full(3, np.nan)
+        se_n = math.nan
 
-    # Compute AIC / BIC
-    k = 3  # parameters: mu, alpha, beta
-    aic = 2.0 * k - 2.0 * log_likelihood
-    bic = k * np.log(N) - 2.0 * log_likelihood
+    def ci(x: float, s: float) -> tuple[float, float]:
+        return (x - 1.96 * s, x + 1.96 * s)
 
-    # Compute Standard Errors & CIs
-    se, cis = compute_hessian_standard_errors(res.x, event_times, duration)
-
+    k = 3
     return HawkesCalibrationResult(
-        fitted_mu=float(fitted_mu),
-        fitted_alpha=float(fitted_alpha),
-        fitted_beta=float(fitted_beta),
-        branching_ratio=float(branching_ratio),
-        log_likelihood=float(log_likelihood),
-        aic=float(aic),
-        bic=float(bic),
-        n_events=int(N),
-        t_duration=float(duration),
+        fitted_mu=mu,
+        fitted_alpha=alpha,
+        fitted_beta=beta,
+        branching_ratio=n,
+        log_likelihood=log_likelihood,
+        aic=2.0 * k - 2.0 * log_likelihood,
+        bic=k * math.log(N) - 2.0 * log_likelihood,
+        n_events=N,
+        t_duration=duration,
         mu_se=float(se[0]),
         alpha_se=float(se[1]),
         beta_se=float(se[2]),
-        mu_ci_95=(float(cis[0, 0]), float(cis[0, 1])),
-        alpha_ci_95=(float(cis[1, 0]), float(cis[1, 1])),
-        beta_ci_95=(float(cis[2, 0]), float(cis[2, 1])),
-        convergence_success=bool(res.success),
-        is_boundary_pinned=is_boundary_pinned,
-        pinned_parameters=pinned_parameters,
-        optimizer_status=int(res.status),
-        optimizer_message=str(res.message),
-        n_evaluations=int(res.nfev),
+        mu_ci_95=ci(mu, float(se[0])),
+        alpha_ci_95=ci(alpha, float(se[1])),
+        beta_ci_95=ci(beta, float(se[2])),
+        convergence_success=converged,
+        is_boundary_pinned=bool(pinned),
+        pinned_parameters=pinned,
+        optimizer_status=int(best.status),
+        optimizer_message=f"{best.message}; max |gradient in theta| {np.max(np.abs(final_gradient)):.2e}",
+        n_evaluations=evaluations,
+        branching_ratio_se=se_n,
+        branching_ratio_ci_95=ci(n, se_n),
         is_degenerate=is_degenerate,
         degeneracy_reason=degeneracy_reason,
         duplicate_timestamp_ratio=duplicate_ratio,
+        starts=[
+            {"mu": _from_theta(s)[0], "alpha": _from_theta(s)[1], "beta": _from_theta(s)[2]}
+            for s in scored[:3]
+        ],
     )
+
+
+def spread_ties(
+    event_times: np.ndarray, resolution: float = 1e-3, seed: int = 42
+) -> np.ndarray:
+    """Move each time by an independent uniform draw in [0, resolution), seeded,
+    so that events truncated to the same timestamp are spread over the interval
+    they could have occurred in."""
+    rng = np.random.default_rng(seed)
+    times = np.asarray(event_times, dtype=np.float64)
+    return np.sort(times + rng.uniform(0.0, resolution, size=len(times)))
 
 
 def load_event_stream_parquet(
-    data_path: Path, filter_trades_only: bool = True, seed: int = 42
+    data_path: Path | str,
+    filter_trades_only: bool = True,
+    seed: int = 42,
+    resolution: float = 1e-3,
+    ties: str = "spread",
 ) -> np.ndarray:
-    """Load preprocessed Parquet file and extract point event timestamp array."""
+    """Load a preprocessed Parquet event stream and return trade times in seconds.
+
+    ties: "spread" (each time moved uniformly within its `resolution` interval,
+    seeded) or "distinct" (one event per distinct timestamp).
+    """
     df = pd.read_parquet(data_path)
     if "timestamp" not in df.columns:
-        raise ValueError(
-            f"Parquet file {data_path} does not contain 'timestamp' column."
-        )
-
-    if (
-        filter_trades_only
-        and "event_type" in df.columns
-        and (df["event_type"] == "trade").any()
-    ):
-        df_filtered = df[df["event_type"] == "trade"]
-    else:
-        df_filtered = df
-
-    timestamps = np.sort(df_filtered["timestamp"].values.astype(np.float64))
-
-    # De-duplicate identical timestamps using seeded random microsecond jitter
-    n = len(timestamps)
-    if n > 1:
-        rng = np.random.default_rng(seed)
-        jitter = rng.uniform(0.0, 1e-6, size=n)
-        timestamps = np.sort(timestamps + jitter)
-
-    return timestamps
+        raise ValueError(f"Parquet file {data_path} does not contain 'timestamp' column.")
+    if filter_trades_only and "event_type" in df.columns and (df["event_type"] == "trade").any():
+        df = df[df["event_type"] == "trade"]
+    timestamps = np.sort(df["timestamp"].to_numpy(dtype=np.float64))
+    if ties == "spread":
+        return spread_ties(timestamps, resolution, seed)
+    if ties == "distinct":
+        return np.unique(timestamps)
+    raise ValueError(f"unknown ties option {ties!r}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Calibrate Hawkes process via MLE.")
-    parser.add_argument(
-        "--data",
-        type=str,
-        default=None,
-        help="Path to preprocessed Parquet event stream file",
-    )
-    parser.add_argument("--seed", type=int, default=42, help="RNG seed for determinism")
-    parser.add_argument(
-        "--out-dir",
-        type=str,
-        default=None,
-        help="Directory to save calibration JSON results",
-    )
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Calibrate a Hawkes process by maximum likelihood.")
+    parser.add_argument("--data", type=str, required=True, help="Preprocessed Parquet event stream")
+    parser.add_argument("--seed", type=int, default=42, help="Seed of the within-resolution spread")
+    parser.add_argument("--ties", choices=["spread", "distinct"], default="spread")
+    parser.add_argument("--resolution", type=float, default=1e-3, help="Timestamp resolution, seconds")
+    parser.add_argument("--out", type=str, default=None, help="Write the results as JSON to this file")
     args = parser.parse_args()
 
-    repo_root = Path(__file__).resolve().parents[3]
-
-    if args.data:
-        data_path = Path(args.data)
-    else:
-        # Default to latest processed parquet file
-        processed_dir = repo_root / "data" / "processed"
-        parquet_files = sorted(processed_dir.glob("*.parquet"))
-        if not parquet_files:
-            raise FileNotFoundError(
-                "No preprocessed Parquet files found in sentinel/data/processed."
-            )
-        # Prefer v2 if available
-        v2_files = [f for f in parquet_files if "v2" in f.name]
-        data_path = v2_files[-1] if v2_files else parquet_files[-1]
-
-    print(f"Loading event stream from: {data_path}")
-    event_times = load_event_stream_parquet(data_path, seed=args.seed)
-
-    print(
-        f"Calibrating Hawkes Process (N={len(event_times)} events, Seed={args.seed})..."
-    )
-    result = calibrate_hawkes(events=event_times, seed=args.seed)
-
-    target_dir = Path(args.out_dir) if args.out_dir else data_path.parent
-    target_dir.mkdir(parents=True, exist_ok=True)
-    res_path = target_dir / "hawkes_calibration_results.json"
-    qq_plot_path = target_dir / "hawkes_qq_plot.png"
-
-    # Goodness-of-fit validation
     from sentinel_analysis.hawkes.validation import (
         compute_transformed_residuals,
         evaluate_goodness_of_fit,
-        plot_qq_residuals,
     )
 
-    fitted_kernel = ExponentialKernel(result.fitted_alpha, result.fitted_beta)
-    fitted_model = HawkesProcess(mu=result.fitted_mu, kernels=fitted_kernel)
+    event_times = load_event_stream_parquet(
+        Path(args.data), seed=args.seed, resolution=args.resolution, ties=args.ties
+    )
+    result = calibrate_hawkes(events=event_times)
+    model = HawkesProcess(
+        mu=result.fitted_mu, kernels=ExponentialKernel(result.fitted_alpha, result.fitted_beta)
+    )
+    gof = evaluate_goodness_of_fit(compute_transformed_residuals(model, event_times))
 
-    residuals = compute_transformed_residuals(fitted_model, event_times)
-    gof_result = evaluate_goodness_of_fit(residuals)
-    plot_qq_residuals(residuals, output_path=qq_plot_path)
-
-    out_dict = result.to_dict()
-    out_dict["goodness_of_fit"] = gof_result.to_dict()
-    out_dict["qq_plot_artifact"] = str(qq_plot_path)
-
-    with open(res_path, "w", encoding="utf-8") as f:
-        json.dump(out_dict, f, indent=2)
-
-    print("\nCalibration Results:")
+    print(f"data {args.data}, ties {args.ties}, seed {args.seed}, N {result.n_events}, T {result.t_duration:.3f} s")
     print(
-        f"  Convergence Status : {result.convergence_success} ({result.optimizer_message})"
+        f"mu {result.fitted_mu:.6g} [{result.mu_ci_95[0]:.6g}, {result.mu_ci_95[1]:.6g}] /s, "
+        f"alpha {result.fitted_alpha:.6g} [{result.alpha_ci_95[0]:.6g}, {result.alpha_ci_95[1]:.6g}] /s, "
+        f"beta {result.fitted_beta:.6g} [{result.beta_ci_95[0]:.6g}, {result.beta_ci_95[1]:.6g}] /s, "
+        f"n {result.branching_ratio:.4f} [{result.branching_ratio_ci_95[0]:.4f}, {result.branching_ratio_ci_95[1]:.4f}]"
     )
     print(
-        f"  Boundary Pinned    : {result.is_boundary_pinned} (Pinned params: {result.pinned_parameters})"
+        f"log-likelihood {result.log_likelihood:.3f}, converged {result.convergence_success}, "
+        f"flagged {result.pinned_parameters}, evaluations {result.n_evaluations}"
     )
     print(
-        f"  Fitted Mu          : {result.fitted_mu:.6f} (95% CI: [{result.mu_ci_95[0]:.6f}, {result.mu_ci_95[1]:.6f}])"
+        f"KS D {gof.ks_stat:.4f} p {gof.ks_pvalue:.3g}; Ljung-Box Q {gof.ljung_box_stat:.2f} "
+        f"p {gof.ljung_box_pvalue:.3g}; fit accepted at 1%: {gof.is_valid_fit}"
     )
-    print(
-        f"  Fitted Alpha       : {result.fitted_alpha:.6f} (95% CI: [{result.alpha_ci_95[0]:.6f}, {result.alpha_ci_95[1]:.6f}])"
-    )
-    print(
-        f"  Fitted Beta        : {result.fitted_beta:.6f} (95% CI: [{result.beta_ci_95[0]:.6f}, {result.beta_ci_95[1]:.6f}])"
-    )
-    print(f"  Branching Ratio    : {result.branching_ratio:.4f}")
-    print(f"  Log-Likelihood     : {result.log_likelihood:.4f}")
-    print(f"  AIC                : {result.aic:.4f}")
-    print(f"  BIC                : {result.bic:.4f}")
-    print("\nGoodness-of-Fit Validation:")
-    print(
-        f"  KS Test Stat (D)   : {gof_result.ks_stat:.6f} (p-value: {gof_result.ks_pvalue:.4e})"
-    )
-    print(
-        f"  Ljung-Box Stat (Q) : {gof_result.ljung_box_stat:.6f} (p-value: {gof_result.ljung_box_pvalue:.4e})"
-    )
-    print(f"  Fit Status Valid   : {gof_result.is_valid_fit}")
-    print(f"  Saved JSON Results : {res_path}")
-    print(f"  Saved Q-Q Artifact : {qq_plot_path}")
+    if args.out:
+        out = result.to_dict()
+        out["goodness_of_fit"] = gof.to_dict()
+        out["ties"] = args.ties
+        out["seed"] = args.seed
+        Path(args.out).write_text(json.dumps(out, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

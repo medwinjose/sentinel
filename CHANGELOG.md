@@ -42,6 +42,8 @@ All notable changes to this project are documented here. The format follows
 - Tests that the spoofer raises the market maker's adverse selection, that the harm is larger
   with the layer than without it and than when the market maker ignores depth.
 - `SimConfig::adaptive`: the standard market with the adaptive spoofer in place of the spoofer.
+- `simulate_exponential_hawkes`, a simulator of the exponential Hawkes process whose cost is
+  linear in the number of events, and tests that the calibration recovers known parameters.
 - Each processed dataset has its own manifest, `<name>.manifest.json`, with the SHA-256 of the
   raw files it was built from.
 
@@ -70,6 +72,15 @@ All notable changes to this project are documented here. The format follows
 - The adaptive spoofer stamped orders in whole seconds; all agents now use microseconds.
 - The adaptive spoofer's test never gave the market maker a price, so it never quoted.
 - The informed trader kept drawing arrivals after its signal ran out.
+- The Hawkes calibration stayed at a starting point: it optimised the excitation and decay rates
+  directly, from starting values up to 6 × 10⁶, where the numerical gradient is zero. It now fits
+  the logarithms of the baseline rate and decay rate and the logit of the branching ratio, with
+  the analytic gradient.
+- `calibrate_hawkes` failed whenever a starting guess was given.
+- A fit whose line search stopped at the optimum was reported as not converged; convergence is
+  now also accepted when the gradient is below 10⁻³.
+- Timestamps sharing a millisecond were separated by up to 1 µs, which a very fast kernel then
+  fitted; they are now spread over the millisecond, or kept once.
 - The data manifest was one file per directory, replaced on each run, and named the individual
   trades endpoint for aggregate trades.
 - The informed trader's signal was a random walk unrelated to the price, and it took the best
