@@ -42,6 +42,8 @@ All notable changes to this project are documented here. The format follows
 - Tests that the spoofer raises the market maker's adverse selection, that the harm is larger
   with the layer than without it and than when the market maker ignores depth.
 - `SimConfig::adaptive`: the standard market with the adaptive spoofer in place of the spoofer.
+- Each processed dataset has its own manifest, `<name>.manifest.json`, with the SHA-256 of the
+  raw files it was built from.
 
 ### Fixed
 - The market maker's inputs mixed units: its variance was per event in ticks² while the time
@@ -68,6 +70,8 @@ All notable changes to this project are documented here. The format follows
 - The adaptive spoofer stamped orders in whole seconds; all agents now use microseconds.
 - The adaptive spoofer's test never gave the market maker a price, so it never quoted.
 - The informed trader kept drawing arrivals after its signal ran out.
+- The data manifest was one file per directory, replaced on each run, and named the individual
+  trades endpoint for aggregate trades.
 - The informed trader's signal was a random walk unrelated to the price, and it took the best
   price whatever it was, in long one-sided runs that drove the market maker to its inventory limit.
   It now observes the fundamental value with noise, trades only when the best price is at least

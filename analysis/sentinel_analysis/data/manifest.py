@@ -16,8 +16,14 @@ def compute_file_sha256(file_path: Path) -> str:
     return sha256_hash.hexdigest()
 
 
+def manifest_path_for(processed_file: Path) -> Path:
+    """The manifest of one processed dataset: `<name>.manifest.json` next to it."""
+    return processed_file.with_name(processed_file.stem + ".manifest.json")
+
+
 class DataManifest:
-    """Class representing data provenance metadata for processed L2 market datasets."""
+    """Provenance of one processed dataset: source, time range, row counts, and the
+    SHA-256 of the processed file and of the raw files it was built from."""
 
     def __init__(
         self,
@@ -29,6 +35,7 @@ class DataManifest:
         processed_filename: str,
         dry_run: bool = False,
         seed: int | None = None,
+        raw_files: dict[str, str] | None = None,
     ):
         self.pair = pair
         self.start_time = start_time
@@ -38,6 +45,8 @@ class DataManifest:
         self.processed_filename = processed_filename
         self.dry_run = dry_run
         self.seed = seed
+        # Raw file name -> SHA-256.
+        self.raw_files = dict(raw_files or {})
         self.created_at = datetime.now(timezone.utc).isoformat()
 
     def to_dict(self, processed_file_path: Path | None = None) -> dict[str, Any]:
@@ -52,6 +61,7 @@ class DataManifest:
             "processed_filename": self.processed_filename,
             "dry_run": self.dry_run,
             "seed": self.seed,
+            "raw_files": self.raw_files,
             "created_at": self.created_at,
         }
         if processed_file_path and processed_file_path.exists():
@@ -59,9 +69,10 @@ class DataManifest:
         return data
 
     def save(self, output_dir: Path, processed_file_path: Path | None = None) -> Path:
-        """Save manifest to data_manifest.json in target output directory."""
+        """Write the manifest as `<processed file stem>.manifest.json` in output_dir,
+        so that each dataset keeps its own manifest."""
         output_dir.mkdir(parents=True, exist_ok=True)
-        manifest_path = output_dir / "data_manifest.json"
+        manifest_path = manifest_path_for(output_dir / self.processed_filename)
         manifest_dict = self.to_dict(processed_file_path)
         with open(manifest_path, "w", encoding="utf-8") as f:
             json.dump(manifest_dict, f, indent=2)
@@ -81,6 +92,7 @@ class DataManifest:
             processed_filename=data["processed_filename"],
             dry_run=data.get("dry_run", False),
             seed=data.get("seed"),
+            raw_files=data.get("raw_files"),
         )
         manifest.created_at = data.get("created_at", manifest.created_at)
         return manifest

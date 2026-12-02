@@ -8,7 +8,20 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from sentinel_analysis.data.manifest import DataManifest
+from sentinel_analysis.data.manifest import DataManifest, compute_file_sha256
+
+BINANCE_DEPTH = "https://api.binance.com/api/v3/depth"
+BINANCE_TRADES = "https://api.binance.com/api/v3/trades"
+BINANCE_AGG_TRADES = "https://api.binance.com/api/v3/aggTrades"
+
+
+def trades_endpoint(trades_data: list[dict[str, Any]]) -> str:
+    """The Binance endpoint a list of trades came from: aggregate trades carry
+    the fields `a` (aggregate id) and `T` (time); individual trades carry `id`
+    and `time`."""
+    if trades_data and "a" in trades_data[0]:
+        return BINANCE_AGG_TRADES
+    return BINANCE_TRADES
 
 
 def get_default_processed_dir() -> Path:
@@ -25,6 +38,7 @@ def preprocess_l2_data(
     version: str = "v1",
     dry_run: bool = False,
     seed: int | None = None,
+    raw_files: list[Path] | None = None,
 ) -> tuple[pd.DataFrame, Path, Path]:
     """Preprocess raw depth snapshot and trades JSON data into a clean event stream Parquet file.
 
@@ -34,6 +48,10 @@ def preprocess_l2_data(
         - size (float64): order/trade volume
         - side (str): 'bid' or 'ask'
         - event_type (str): 'limit_add', 'limit_cancel', 'trade'
+
+    raw_files: the raw JSON files the data came from; their SHA-256 are
+    recorded in the manifest, which is written next to the Parquet file as
+    `<name>.manifest.json`.
 
     Returns:
         Tuple of (df_events, parquet_path, manifest_path)
@@ -146,8 +164,8 @@ def preprocess_l2_data(
         start_time=start_iso,
         end_time=end_iso,
         source_endpoints={
-            "depth": "https://api.binance.com/api/v3/depth",
-            "trades": "https://api.binance.com/api/v3/trades",
+            "depth": BINANCE_DEPTH,
+            "trades": trades_endpoint(trades_data),
         },
         row_counts={
             "raw_depth_bids": len(bids),
@@ -158,6 +176,7 @@ def preprocess_l2_data(
         processed_filename=parquet_filename,
         dry_run=dry_run,
         seed=seed,
+        raw_files={p.name: compute_file_sha256(p) for p in raw_files or []},
     )
 
     manifest_path = manifest.save(target_dir, processed_file_path=parquet_path)
@@ -216,6 +235,7 @@ def main():
         version=args.version,
         dry_run=args.dry_run,
         seed=args.seed,
+        raw_files=[depth_path, trades_path],
     )
 
     print("Preprocessing completed:")

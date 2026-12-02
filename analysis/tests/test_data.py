@@ -46,7 +46,7 @@ def test_preprocess_l2_data(tmp_path):
 
     assert parquet_path.exists()
     assert manifest_path.exists()
-    assert manifest_path.name == "data_manifest.json"
+    assert manifest_path.name == parquet_path.stem + ".manifest.json"
 
     # Schema verification
     expected_cols = {"timestamp", "price", "size", "side", "event_type"}
@@ -66,3 +66,35 @@ def test_preprocess_l2_data(tmp_path):
     assert manifest.dry_run is True
     assert manifest.seed == 42
     assert manifest.row_counts["processed_events"] == len(df)
+
+
+def test_each_dataset_keeps_its_own_manifest(tmp_path):
+    """Two datasets preprocessed into one directory each keep a manifest naming
+    their own file and raw sources (one shared manifest used to be overwritten)."""
+    depth, trades = generate_mock_l2_data("BTCUSDT")
+    raw_depth = tmp_path / "depth.json"
+    raw_trades = tmp_path / "trades.json"
+    raw_depth.write_text(json.dumps(depth), encoding="utf-8")
+    raw_trades.write_text(json.dumps(trades), encoding="utf-8")
+    out = tmp_path / "processed"
+    _, p1, m1 = preprocess_l2_data(depth, trades, processed_dir=out, version="v1",
+                                   raw_files=[raw_depth, raw_trades])
+    _, p2, m2 = preprocess_l2_data(depth, trades[:5], processed_dir=out, version="v2")
+    assert m1 != m2
+    first, second = DataManifest.load(m1), DataManifest.load(m2)
+    assert first.processed_filename == p1.name
+    assert second.processed_filename == p2.name
+    assert first.row_counts["raw_trades"] == 10
+    assert second.row_counts["raw_trades"] == 5
+    assert set(first.raw_files) == {"depth.json", "trades.json"}
+    assert all(len(h) == 64 for h in first.raw_files.values())
+    assert second.raw_files == {}
+
+
+def test_aggregate_trades_are_attributed_to_their_endpoint(tmp_path):
+    depth, _ = generate_mock_l2_data("BTCUSDT")
+    agg = [{"a": i, "p": "100.0", "q": "1.0", "f": i, "l": i, "T": 1_000 + i, "m": False}
+           for i in range(5)]
+    _, _, manifest_path = preprocess_l2_data(depth, agg, processed_dir=tmp_path)
+    manifest = DataManifest.load(manifest_path)
+    assert manifest.source_endpoints["trades"].endswith("/api/v3/aggTrades")

@@ -76,7 +76,7 @@ graph TD
 | Market maker | `market_maker.rs` | Avellaneda-Stoikov quotes of size one, cancelled and replaced together every 0.1 s, around the last trade price shifted by the order imbalance; a fixed volatility parameter and a constant risk horizon; post-only quotes; an inventory limit; trust-scaled risk aversion. |
 | Execution metrics | `mm_metrics.rs` | Effective spread, realised spread and adverse selection of each market-maker fill at a 5 s horizon, and time-weighted inventory. The runner applies the same horizon markout to every other agent's fills and samples the gap between the mid-price and V. |
 | Runner | `agents/src/sim.rs`, `agents/src/bin/sentinel-sim.rs` | The one simulation loop: the agent with the earliest next event acts, each fill goes to both owners and to the trust scorer, and rejected orders are counted. `sentinel-sim` runs one seed, the regime sweep or the phase-boundary grid, and writes CSV. |
-| Data pipeline | `analysis/sentinel_analysis/data` | Fetches Binance depth snapshots and trades and writes a Parquet event stream with a manifest. |
+| Data pipeline | `analysis/sentinel_analysis/data` | Fetches Binance depth snapshots and trades and writes a Parquet event stream, with one manifest per dataset that records its source endpoint and the SHA-256 of the processed and raw files. |
 | Calibration | `analysis/sentinel_analysis/hawkes` | Univariate exponential Hawkes fit (L-BFGS-B, several starting points), time-rescaling, Kolmogorov-Smirnov and Ljung-Box checks. Its output is not read by the Rust engine. |
 
 Every test and the `sentinel-sim` command run the simulation through `sentinel_agents::sim::run`.
@@ -207,8 +207,8 @@ Results: planned.
   raises the market maker's adverse selection more with its layer than without it and more when
   the market maker reads the imbalance than when it does not) and never whether the trust
   modifier helps. Each regression test was checked by putting the old behaviour
-  back into the code and confirming that the test fails. 19 Python tests cover the data
-  pipeline, kernels, likelihood, calibration and goodness-of-fit code.
+  back into the code and confirming that the test fails. 21 Python tests cover the data
+  pipeline and its manifests, kernels, likelihood, calibration and goodness-of-fit code.
 - **Determinism.** Each agent draws from its own generator, derived from the run's seed. The
   500-seed regime sweep (`sentinel-sim sweep`, release build) gives byte-identical output on
   Windows 11 and on Linux (WSL2) on the same machine, and with 1, 7 or 12 threads. Two fixed-seed runs
@@ -326,7 +326,6 @@ Data and calibration:
 - The engine's arrival parameters are set by hand.
 - The calibration of the largest local sample (5,000 trades over about 24 minutes) stayed at one
   of its starting points and failed the goodness-of-fit test.
-- The data manifest is a single file per directory, replaced on each preprocessing run.
 - Exchange data is not included in the repository.
 
 Engineering:
