@@ -113,6 +113,9 @@ All notable changes to this project are documented here. The format follows
   market rather than alone with the market maker.
 - The market maker receives the agents' trust scores weighted by their orders in the last 10 s,
   instead of the unweighted mean over the agents present.
+- The calibration command takes the event file with `--data` (required), chooses how ties are
+  treated with `--ties spread|distinct`, prints its results and writes them only to a file given
+  with `--out`; it no longer picks the latest local file or writes into `data/processed/`.
 - The market maker prices around the last trade price instead of the book mid, which contained
   its own quotes; it uses a fixed σ² (1 tick² per second in the standard configuration) and a
   constant risk horizon H (1 s) in place of the time left in the session.
