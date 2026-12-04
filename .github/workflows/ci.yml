@@ -65,4 +65,4 @@ jobs:
         python-version: "3.12"
 
     - name: Check tracked files
-      run: python scripts/check_docs.py
+      run: bash scripts/check-docs.sh

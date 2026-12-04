@@ -38,7 +38,7 @@ python -m pytest
 From the repository root:
 
 ```bash
-python scripts/check_docs.py
+bash scripts/check-docs.sh
 ```
 
 To run the simulation, from `engine/`:

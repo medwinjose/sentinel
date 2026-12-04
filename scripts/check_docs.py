@@ -4,7 +4,7 @@ Fails if a tracked text file contains wording that this repository has retired:
 session labels, tool attribution, audience labels, or performance and result claims
 that no recorded run supports. Run from the repository root:
 
-    python scripts/check_docs.py
+    bash scripts/check-docs.sh
 """
 
 from __future__ import annotations

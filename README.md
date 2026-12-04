@@ -218,7 +218,7 @@ Results: planned.
   `clippy` with warnings as errors (it also denies `unwrap`, `expect` and `panic!` outside
   tests), Rust tests, one pass through each order book benchmark, Python tests, and a
   documentation check.
-- **Documentation check.** `scripts/check_docs.py` fails the build if tracked files contain
+- **Documentation check.** `scripts/check-docs.sh` fails the build if tracked files contain
   performance or result wording that no recorded measurement supports, or leftover working-note
   wording.
 - **Benchmarks.** `engine/crates/core` has Criterion benchmarks of the order book (insert,
@@ -258,7 +258,7 @@ python3 -m venv .venv
 python -m pip install -e ".[dev]"
 python -m pytest
 cd ..
-python scripts/check_docs.py
+bash scripts/check-docs.sh
 ```
 
 On Windows (PowerShell), from `sentinel\engine`:
@@ -269,7 +269,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[dev]"
 .venv\Scripts\python.exe -m pytest
 cd ..
-python scripts\check_docs.py
+bash scripts/check-docs.sh
 ```
 
 One Python test requests public market data from Binance and falls back to synthetic data if the
