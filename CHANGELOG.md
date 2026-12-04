@@ -46,6 +46,12 @@ All notable changes to this project are documented here. The format follows
   linear in the number of events, and tests that the calibration recovers known parameters.
 - Each processed dataset has its own manifest, `<name>.manifest.json`, with the SHA-256 of the
   raw files it was built from.
+- A differential test of the order book (`engine/crates/core/tests/differential.rs`): a
+  reference implementation that finds each match by a linear scan runs beside the book on random
+  sequences of orders and cancels, and after every action the two must return the same trades or
+  the same error and agree on every query, level by level.
+- `OrderBook::levels`: the resting orders of one side, level by level from the best price, each
+  level in time priority.
 
 ### Fixed
 - The order book accepted any order quantity, so a few very large orders on one side overflowed

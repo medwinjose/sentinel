@@ -55,7 +55,8 @@ impl OrderBook {
     /// best price (the best price included). With `exclude`, that agent's
     /// orders are left out and the range is measured from the best price
     /// among the other agents' orders. 0 when the side holds no such order.
-    /// Reads the book only; linear in the orders within the range.
+    /// A negative `ticks` counts as 0. Reads the book only; linear in the
+    /// orders within the range.
     pub fn depth_within(&self, side: Side, ticks: i64, exclude: Option<AgentId>) -> u64 {
         let counts = |o: &&Order| exclude != Some(o.agent_id);
         let ticks = ticks.max(0);
@@ -123,6 +124,19 @@ impl OrderBook {
             .flat_map(|queue| queue.iter())
             .map(|o| o.quantity)
             .sum()
+    }
+
+    /// The resting orders of one side, level by level from the best price,
+    /// each level in time priority, with their remaining quantities. A copy
+    /// for inspection and tests: it allocates and is not used when matching.
+    pub fn levels(&self, side: Side) -> Vec<(i64, Vec<Order>)> {
+        let copy = |(&price, queue): (&i64, &VecDeque<Order>)| {
+            (price, queue.iter().copied().collect::<Vec<Order>>())
+        };
+        match side {
+            Side::Bid => self.bids.iter().rev().map(copy).collect(),
+            Side::Ask => self.asks.iter().map(copy).collect(),
+        }
     }
 
     pub fn add_limit_order(&mut self, mut order: Order) -> Result<Vec<Trade>, BookError> {
@@ -495,6 +509,43 @@ mod tests {
         assert_eq!(book.best_ask(), Some(101));
         let resting = book.orders.get(&2).unwrap();
         assert_eq!(resting.quantity, 5);
+    }
+
+    /// Levels run from the best price outwards, each in time priority, with
+    /// partial fills shown and emptied levels gone.
+    #[test]
+    fn test_levels_in_priority_order() {
+        let mut book = OrderBook::new();
+        book.add_limit_order(create_order(1, Side::Bid, 99, 5))
+            .unwrap();
+        book.add_limit_order(create_order(2, Side::Bid, 100, 5))
+            .unwrap();
+        book.add_limit_order(create_order(3, Side::Bid, 100, 7))
+            .unwrap();
+        book.add_limit_order(create_order(4, Side::Ask, 102, 3))
+            .unwrap();
+        book.add_limit_order(create_order(5, Side::Ask, 101, 4))
+            .unwrap();
+        // Takes all of order 2 and 1 lot of order 3.
+        book.add_limit_order(create_order(6, Side::Ask, 100, 6))
+            .unwrap();
+        let ids = |levels: Vec<(i64, Vec<Order>)>| -> Vec<(i64, Vec<(u64, u64)>)> {
+            levels
+                .into_iter()
+                .map(|(p, q)| (p, q.iter().map(|o| (o.id, o.quantity)).collect()))
+                .collect()
+        };
+        assert_eq!(
+            ids(book.levels(Side::Bid)),
+            vec![(100, vec![(3, 6)]), (99, vec![(1, 5)])]
+        );
+        assert_eq!(
+            ids(book.levels(Side::Ask)),
+            vec![(101, vec![(5, 4)]), (102, vec![(4, 3)])]
+        );
+        book.cancel_order(3).unwrap();
+        assert_eq!(ids(book.levels(Side::Bid)), vec![(99, vec![(1, 5)])]);
+        assert!(OrderBook::new().levels(Side::Ask).is_empty());
     }
 
     #[test]
