@@ -1,4 +1,4 @@
-use crate::order::{AgentId, BookError, Order, Side, Trade};
+use crate::order::{AgentId, BookError, Order, Side, Trade, MAX_ORDER_QUANTITY};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// A single-threaded limit order book with price-time priority.
@@ -129,7 +129,7 @@ impl OrderBook {
         if order.price <= 0 {
             return Err(BookError::InvalidPrice);
         }
-        if order.quantity == 0 {
+        if order.quantity == 0 || order.quantity > MAX_ORDER_QUANTITY {
             return Err(BookError::InvalidQuantity);
         }
         if self.orders.contains_key(&order.id) {
@@ -329,6 +329,33 @@ mod tests {
         book.add_limit_order(order).unwrap();
         let dup = create_order(3, Side::Ask, 101, 10);
         assert_eq!(book.add_limit_order(dup), Err(BookError::DuplicateOrderId));
+    }
+
+    /// Above the maximum an order is rejected; at it, the totals of a side
+    /// still fit in u64 (four orders of u64::MAX / 4 used to overflow them).
+    #[test]
+    fn test_quantity_above_the_maximum_is_rejected() {
+        let mut book = OrderBook::new();
+        for (id, q) in [
+            (1, MAX_ORDER_QUANTITY + 1),
+            (2, u64::MAX / 4),
+            (3, u64::MAX),
+        ] {
+            assert_eq!(
+                book.add_limit_order(create_order(id, Side::Bid, 100, q)),
+                Err(BookError::InvalidQuantity)
+            );
+        }
+        for id in 4..8 {
+            book.add_limit_order(create_order(id, Side::Bid, 100, MAX_ORDER_QUANTITY))
+                .unwrap();
+        }
+        assert_eq!(book.resting_quantity(Side::Bid), 4 * MAX_ORDER_QUANTITY);
+        assert_eq!(
+            book.depth_within(Side::Bid, 0, None),
+            4 * MAX_ORDER_QUANTITY
+        );
+        assert_eq!(book.imbalance(0, None), Some(1.0));
     }
 
     #[test]

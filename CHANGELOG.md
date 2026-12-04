@@ -48,6 +48,10 @@ All notable changes to this project are documented here. The format follows
   raw files it was built from.
 
 ### Fixed
+- The order book accepted any order quantity, so a few very large orders on one side overflowed
+  the side's total in `resting_quantity` and `depth_within`: a panic in a debug build, a wrong
+  total and imbalance in a release build. Orders above 2^32 − 1 lots (`MAX_ORDER_QUANTITY`) are
+  now rejected as an invalid quantity.
 - The market maker's inputs mixed units: its variance was per event in ticks² while the time
   left in the session was in seconds, so its inventory term was at least 50 ticks per lot, its
   quotes reached thousands of ticks and it moved the mid-price from 100,000 to about 153,700 ticks

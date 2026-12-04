@@ -16,6 +16,11 @@ pub fn order_id(agent: AgentId, seq: u64) -> u64 {
     ((agent as u64) << SEQ_BITS) | (seq & SEQ_MASK)
 }
 
+/// The largest quantity one order may have, 2^32 − 1 lots. The book rejects
+/// larger orders, so the total resting on one side, summed in `u64`, cannot
+/// overflow unless the book holds 2^32 orders or more.
+pub const MAX_ORDER_QUANTITY: u64 = u32::MAX as u64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Bid,
@@ -73,7 +78,10 @@ impl fmt::Display for BookError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BookError::InvalidPrice => write!(f, "Order price must be strictly positive"),
-            BookError::InvalidQuantity => write!(f, "Order quantity must be strictly positive"),
+            BookError::InvalidQuantity => write!(
+                f,
+                "Order quantity must be between 1 and {MAX_ORDER_QUANTITY}"
+            ),
             BookError::DuplicateOrderId => write!(f, "Order ID already exists in the book"),
             BookError::OrderNotFound => write!(f, "Order ID not found in the book"),
         }
