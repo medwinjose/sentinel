@@ -1,4 +1,4 @@
-use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
+use criterion::{criterion_group, criterion_main, BatchSize, Criterion, Throughput};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use sentinel_core::book::OrderBook;
@@ -131,5 +131,144 @@ fn bench_lob(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_lob);
+/// One operation of the mixed workload.
+#[derive(Clone, Copy)]
+enum Op {
+    Place(Order),
+    Cancel(u64),
+}
+
+const MID: i64 = 100_000;
+
+/// A seeded workload replayed on a book that already holds `resting` orders:
+/// 55 % orders priced 1 to 20 ticks from a fixed mid on their own side,
+/// 35 % cancels of an order that is resting at that moment, and 10 % orders
+/// priced 20 ticks through the mid, which trade through one or more levels
+/// and rest any remainder.
+/// The ops are chosen by playing them once on a scratch book, so every cancel
+/// in the replay finds its order. Returns the starting orders, the ops and
+/// the number of trades the replay must produce.
+fn mixed_workload(seed: u64, resting: usize, ops: usize) -> (Vec<Order>, Vec<Op>, usize) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut book = OrderBook::new();
+    let mut live: Vec<u64> = Vec::new();
+    let mut next_id = 0u64;
+    let mut new_order = |rng: &mut StdRng, aggressive: bool| {
+        let side = if rng.random_bool(0.5) {
+            Side::Bid
+        } else {
+            Side::Ask
+        };
+        let offset = if aggressive {
+            -20
+        } else {
+            rng.random_range(1..=20)
+        };
+        let price = match side {
+            Side::Bid => MID - offset,
+            Side::Ask => MID + offset,
+        };
+        let quantity = if aggressive {
+            rng.random_range(1..=50)
+        } else {
+            rng.random_range(1..=10)
+        };
+        next_id += 1;
+        Order {
+            id: next_id,
+            agent_id: 0,
+            side,
+            price,
+            quantity,
+            timestamp: next_id,
+        }
+    };
+    let mut start = Vec::with_capacity(resting);
+    for _ in 0..resting {
+        let o = new_order(&mut rng, false);
+        let placed = book.add_limit_order(o);
+        assert!(placed.is_ok(), "a starting order was rejected");
+        live.push(o.id);
+        start.push(o);
+    }
+    let mut list = Vec::with_capacity(ops);
+    let mut trades = 0;
+    while list.len() < ops {
+        let roll = rng.random_range(0..100);
+        if roll < 35 {
+            // Pick a live order; drop ids that have since filled.
+            while !live.is_empty() {
+                let i = rng.random_range(0..live.len());
+                let id = live.swap_remove(i);
+                if book.cancel_order(id).is_ok() {
+                    list.push(Op::Cancel(id));
+                    break;
+                }
+            }
+        } else {
+            let o = new_order(&mut rng, roll >= 90);
+            let placed = book.add_limit_order(o);
+            assert!(placed.is_ok(), "a workload order was rejected");
+            trades += placed.map_or(0, |t| t.len());
+            if book.order(o.id).is_some() {
+                live.push(o.id);
+            }
+            list.push(Op::Place(o));
+        }
+    }
+    (start, list, trades)
+}
+
+fn bench_mixed_workload(c: &mut Criterion) {
+    let (start, ops, expected_trades) = mixed_workload(7, 10_000, 100_000);
+    let cancels = ops.iter().filter(|op| matches!(op, Op::Cancel(_))).count();
+    let crossing = ops
+        .iter()
+        .filter(|op| matches!(op, Op::Place(o) if (o.price - MID).abs() == 20 && (o.side == Side::Bid) == (o.price > MID)))
+        .count();
+    eprintln!(
+        "mixed workload: {} starting orders, {} ops: {} orders ({} priced through the mid), {} cancels, {} trades",
+        start.len(),
+        ops.len(),
+        ops.len() - cancels,
+        crossing,
+        cancels,
+        expected_trades
+    );
+    let mut group = c.benchmark_group("LOB throughput");
+    group.throughput(Throughput::Elements(ops.len() as u64));
+    group.sample_size(20);
+    group.bench_function("mixed_100k_ops", |b| {
+        b.iter_batched(
+            || {
+                let mut book = OrderBook::new();
+                for o in &start {
+                    let placed = book.add_limit_order(*o);
+                    assert!(placed.is_ok(), "a starting order was rejected");
+                }
+                book
+            },
+            |mut book| {
+                let mut trades = 0;
+                for op in &ops {
+                    match *op {
+                        Op::Place(o) => {
+                            trades += book.add_limit_order(o).map_or(0, |t| t.len());
+                        }
+                        Op::Cancel(id) => {
+                            let cancelled = book.cancel_order(id);
+                            assert!(cancelled.is_ok(), "a workload cancel missed");
+                        }
+                    }
+                }
+                assert_eq!(trades, expected_trades, "the replay traded differently");
+                book
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    group.finish();
+}
+
+criterion_group!(benches, bench_lob, bench_mixed_workload);
 criterion_main!(benches);

@@ -1,5 +1,6 @@
 //! Times single order book operations with `std::time::Instant` and prints
-//! the 50th, 90th and 99th percentiles in nanoseconds as CSV.
+//! the 50th, 90th and 99th percentiles in nanoseconds as CSV, and the size of
+//! the book at the end to standard error.
 //!
 //! The figures depend on the host, the build profile and the resolution of the
 //! timer (see the `instant_granularity` binary). Run it with `--release`.
@@ -76,6 +77,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    let bids = book.levels(Side::Bid);
+    eprintln!(
+        "book at the end: {} resting bids on {} levels, {} asks",
+        bids.iter().map(|(_, q)| q.len()).sum::<usize>(),
+        bids.len(),
+        book.levels(Side::Ask).len()
+    );
     println!("operation,samples,p50_ns,p90_ns,p99_ns");
     println!("{}", row("insert", insert));
     println!("{}", row("cross", cross));

@@ -52,6 +52,10 @@ All notable changes to this project are documented here. The format follows
   the same error and agree on every query, level by level.
 - `OrderBook::levels`: the resting orders of one side, level by level from the best price, each
   level in time priority.
+- A throughput benchmark of the order book (`LOB throughput/mixed_100k_ops`): a seeded mix of
+  100,000 resting orders, cancels of resting orders and orders that trade through several levels,
+  replayed on a book of 10,000 orders. The benchmark prints the mix and checks the trade count.
+- The latency harness prints the size of the book at the end of its run to standard error.
 
 ### Fixed
 - The order book accepted any order quantity, so a few very large orders on one side overflowed
