@@ -287,12 +287,32 @@ request fails.
 
 ## Research status and roadmap
 
-SENTINEL is in development. The research question, evaluation protocol and target venue are not
-yet fixed, and there is no paper.
+SENTINEL is in development. There is no paper, and no venue has been chosen.
 
-Planned, in order:
+The research question: in a simulated limit order book whose market maker reads displayed depth,
+does discounting each resting order by a trust score computed from an anonymous order-level feed
+(order ids, no owner ids) reduce the adverse selection that layering causes, and what does it
+cost honest liquidity providers, compared with ignoring depth, reading depth unweighted, and
+widening the spread by a market-wide trust score? A score computed from owner ids will be
+reported beside it as an upper bound, not as the result. The hypotheses, tests, sample size and
+pass criteria will be written down before the confirmatory runs, and a tie with or a loss to
+ignoring depth will be reported in the same way as a win.
 
-1. A written hypothesis, test, sample size and pass criterion, then the experiments.
+Planned:
+
+1. A more credible simulator: a fair value that the market maker's own fills cannot move, honest
+   orders that cancel, and a deeper book checked against the regularities of real order books.
+2. The matching engine: data structures chosen by profiling, a TLA+ specification and bounded
+   machine-checked proofs of the book's invariants.
+3. Empirical market microstructure on market data whose licence allows it: order-flow imbalance,
+   price impact and its decay, the micro-price, high-frequency volatility and multivariate Hawkes
+   order flow, then calibration of the simulator to these estimates.
+4. The exchange as a fault-tolerant service: an order gateway and market-data feed, a
+   write-ahead log, replicated matching with leader failover, Byzantine-fault-tolerant ordering,
+   and deterministic simulation testing.
+5. Market-making and execution research on a backtester with queue position.
+6. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
+   an adaptive spoofer.
 
 ## Limitations
 
