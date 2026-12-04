@@ -48,7 +48,8 @@ cargo run --release -p sentinel-agents --bin sentinel-sim -- run --seed 42
 cargo run --release -p sentinel-agents --bin sentinel-sim -- sweep --out sweep.csv
 ```
 
-CI runs these checks on every push and pull request to `master`.
+CI runs these checks on every push and pull request to `master`. The latency and throughput
+measurements, and the commands that repeat them, are in `docs/benchmarks.md`.
 
 ## Commit messages
 

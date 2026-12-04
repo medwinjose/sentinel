@@ -56,6 +56,8 @@ All notable changes to this project are documented here. The format follows
   100,000 resting orders, cancels of resting orders and orders that trade through several levels,
   replayed on a book of 10,000 orders. The benchmark prints the mix and checks the trade count.
 - The latency harness prints the size of the book at the end of its run to standard error.
+- `docs/benchmarks.md`: latency and throughput of the order book on one laptop, under Windows and
+  Linux (WSL2), with the host, timer resolution, build profile and commands.
 
 ### Fixed
 - The order book accepted any order quantity, so a few very large orders on one side overflowed

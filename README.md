@@ -65,7 +65,7 @@ graph TD
 
 | Component | Location | What it does today |
 |---|---|---|
-| Order book | `engine/crates/core` | Price-time priority matching of limit orders on integer tick prices, with partial fills and cancel by id. Price levels are a `BTreeMap` of queues. Each order carries its owner's id, which the book copies onto its trades together with the incoming order's side. Besides the best bid and ask it reports the best prices among all agents' orders but one, the resting quantity within a number of ticks of each best price, and the order imbalance computed from it; these queries only read the book. The book is single-threaded: callers hand it one order or cancel at a time. |
+| Order book | `engine/crates/core` | Price-time priority matching of limit orders on integer tick prices, with partial fills and cancel by id. Price levels are a `BTreeMap` of queues. It rejects an order whose price is below one tick, whose quantity is zero or above 2^32 − 1 lots, or whose id belongs to a resting order. Each order carries its owner's id, which the book copies onto its trades together with the incoming order's side. Besides the best bid and ask it reports the best prices among all agents' orders but one, the resting quantity within a number of ticks of each best price, and the order imbalance computed from it, and it returns a copy of either side level by level; these queries only read the book. The book is single-threaded: callers hand it one order or cancel at a time. |
 | Arrival process | `engine/crates/agents/src/hawkes.rs` | Univariate exponential Hawkes process sampled by Ogata thinning. |
 | Fundamental value | `fundamental.rs` | A latent value V in whole ticks that moves one tick up or down at random on a 0.1 s grid, with a set variance per second; its path does not depend on the agents. |
 | Noise trader | `noise_trader.rs` | Random size; crosses the spread with a set probability, otherwise joins the best price on its own side. Its crossing orders lean towards the side the order imbalance favours. |
@@ -195,9 +195,9 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 88 Rust tests pass: 13 order book unit tests, 3 property-based tests (1,000 cases
+- **Tests.** 92 Rust tests pass: 15 order book unit tests, 3 property-based tests (1,000 cases
   each: quantity conservation checked against the book's own resting orders, non-negative
-  balances, price-time priority), 49 agent unit tests (among them hand-computed quotes and
+  balances, price-time priority), 2 differential tests, 49 agent unit tests (among them hand-computed quotes and
   hand-computed fills for each execution metric), 21 simulation tests and 2 fixed-seed
   fingerprint tests. The simulation tests check mechanics and counts (fill attribution, which
   parameters reach the market maker, rejected orders, the trust score reaching γ, the agreement
@@ -207,7 +207,14 @@ Results: planned.
   raises the market maker's adverse selection more with its layer than without it and more when
   the market maker reads the imbalance than when it does not) and never whether the trust
   modifier helps. Each regression test was checked by putting the old behaviour
-  back into the code and confirming that the test fails. 27 Python tests cover the data
+  back into the code and confirming that the test fails.
+- **Matching engine check.** The differential tests run the order book beside a reference
+  implementation that finds every match by a linear scan, on 1,000 random sequences of up to 200
+  orders and cancels (invalid prices and quantities and reused ids included) and on one seeded
+  run of 20,000 actions. After each action both must return the same trades or the same error,
+  and agree on the whole resting book, the best prices, depth and imbalance. Each of 16 bugs
+  planted in the book (wrong priority, trade price, owner, timestamp, depth range, cancel, missing
+  checks) made the test fail. 27 Python tests cover the data
   pipeline and its manifests, kernels, likelihood and its gradient, calibration (including
   recovery of known parameters from simulated data) and goodness-of-fit code.
 - **Determinism.** Each agent draws from its own generator, derived from the run's seed. The
@@ -221,9 +228,12 @@ Results: planned.
 - **Documentation check.** `scripts/check-docs.sh` fails the build if tracked files contain
   performance or result wording that no recorded measurement supports, or leftover working-note
   wording.
-- **Benchmarks.** `engine/crates/core` has Criterion benchmarks of the order book (insert,
-  cancel, partial and multi-level crossing) and a harness, `tail_latency_harness`, that times
-  single operations and prints percentiles. No latency or throughput figure is reported.
+- **Benchmarks.** Latency and throughput of the order book are measured on one laptop (Intel
+  Core i5-12450HX, Windows 11 and Linux under WSL2), with the host, timer, build profile and
+  commands in [docs/benchmarks.md](docs/benchmarks.md). On Linux, over five runs, the median of
+  a single insert, cross or cancel was 69 to 99 ns and the 99th percentile 250 ns to 1.7 µs; a
+  seeded mix of 100,000 orders and cancels ran at 7.5 million operations per second (6.5 million
+  on Windows).
 
 ## Quick start
 
@@ -338,8 +348,10 @@ Data and calibration:
 
 Engineering:
 
-- No claim is made about latency or memory allocation. The book allocates when it fills orders and
-  creates price levels, and cancelling takes time proportional to the orders at that price.
+- Latency and throughput have been measured on one laptop only, in-process, without a network
+  or queue. No claim is made about memory allocation: the book allocates when it fills orders and
+  creates price levels. Cancelling takes time proportional to the orders at that price: with about
+  1,000 orders per level, the 99th percentile of a cancel was 1.1 to 1.7 µs on Linux.
 
 ## License
 
