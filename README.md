@@ -70,6 +70,8 @@ order carries its owner's id, which the book copies onto its trades. One runner,
   defender can see.
 - [docs/market-maker.md](docs/market-maker.md): the quoting model and the execution metrics.
 - [docs/benchmarks.md](docs/benchmarks.md): latency and throughput of the order book.
+- [docs/formal-verification.md](docs/formal-verification.md): the TLA+ specification of the order
+  book and how it is checked against the code.
 
 ## Results
 
@@ -77,7 +79,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 110 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 111 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -87,6 +89,12 @@ Results: planned.
   cancels and on a seeded run of 20,000 actions. After each action both must return the same
   trades or error and agree on the whole resting book. Each of 16 bugs planted in the book made
   it fail.
+- **Formal specification.** The order book is specified in TLA+ (`spec/OrderBook.tla`) and
+  model-checked with TLC on a bounded model: no crossed book, conservation of quantity,
+  price-time priority, fills at the resting price attributed to both owners, exact cancels.
+  Each of 8 bugs planted in the specification is caught by its property, and 400 behaviours
+  generated from it replay through the Rust book with the same results
+  ([details](docs/formal-verification.md)).
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
@@ -148,8 +156,7 @@ Planned:
 
 1. A more credible simulator: a deeper book checked against the regularities of real order
    books.
-2. The matching engine: data structures chosen by profiling, a TLA+ specification and bounded
-   machine-checked proofs of the book's invariants.
+2. The matching engine: bounded machine-checked proofs of the book's invariants on the Rust code.
 3. Empirical market microstructure on licensed market data, and calibration of the simulator to it.
 4. The exchange as a fault-tolerant service: gateway, market-data feed, write-ahead log,
    replicated matching, Byzantine-fault-tolerant ordering and deterministic simulation testing.

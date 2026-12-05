@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A TLA+ specification of the order book (`spec/OrderBook.tla`) with invariants and step
+  properties, a checker that runs TLC on a bounded model and on eight planted bugs
+  (`spec/check.py`), 400 behaviours exported from it (`spec/traces.jsonl`), and a Rust test that
+  replays them through the book (`spec_conformance`); described in `docs/formal-verification.md`.
 - `alloc_count`, a binary that counts heap allocations and bytes per order book operation on a
   warm book with a counting global allocator; listed with its results in `docs/benchmarks.md`.
 - Book shape in the run result (`SimResult::book_shape`), sampled every 0.1 s: depth by distance
