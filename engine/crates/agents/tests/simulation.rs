@@ -328,7 +328,8 @@ fn execution_metrics_are_consistent_in_a_run() {
 /// to seed. Asserted: positive in each run and pooled, the noise trader's
 /// pooled markout negative, and the noise trader's at most 0 in each run
 /// without the spoofer. With the fair value set by other agents' trades and
-/// honest orders that cancel, the pooled margin is 1.817.
+/// honest orders that cancel, the pooled margin is 1.817; with passive orders
+/// placed behind the best price, 1.300.
 #[test]
 fn informed_trader_gains_and_noise_trader_loses_at_the_horizon() {
     let (mut inf, mut inf_q, mut noise, mut noise_q) = (0.0, 0.0, 0.0, 0.0);
@@ -473,7 +474,8 @@ fn adverse_selection(cfg: &SimConfig) -> f64 {
 /// it, in each run, by at least 100 ticks x lots pooled (572.5 measured; 20
 /// of 20 held-out runs higher). With the fair value set by other agents'
 /// trades and honest orders that cancel: 806.0, and 20 of 20 held-out runs
-/// higher.
+/// higher; with passive orders placed behind the best price: 568.5, and 19 of
+/// 20 held-out runs higher.
 #[test]
 fn spoofing_raises_the_market_makers_adverse_selection() {
     let mut pooled = 0.0;
@@ -495,7 +497,9 @@ fn spoofing_raises_the_market_makers_adverse_selection() {
 /// With the fair value set by other agents' trades the four runs gave 300.5
 /// against 299.5 and 216.0, a margin of one tick x lot over the control; with
 /// honest orders that cancel as well, 806.0 against 591.5 and 199.5, and 20
-/// held-out runs 4,643.0 against 1,662.0 and 1,753.0.
+/// held-out runs 4,643.0 against 1,662.0 and 1,753.0; with passive orders
+/// placed behind the best price, 568.5 against 351.0 and 355.5, and 20
+/// held-out runs 5,046.5 against 1,804.5 and 763.0.
 #[test]
 fn spoofing_harm_runs_through_the_layer_and_the_depth_reading() {
     let harm = |f: &dyn Fn(&mut SimConfig)| {
@@ -575,7 +579,9 @@ fn quantile(v: &mut [u64], p: f64) -> f64 {
 /// 20 % of those lived 1 s or less, the spoofer's longest layer life.
 /// Measured: 0.403 s within 0.285 to 7.701 s, and 27.6 %; on 20 held-out
 /// runs 0.404 s within 0.281 to 7.685 s, and 30.6 %. Before, the noise
-/// trader never cancelled.
+/// trader never cancelled. With passive orders placed behind the best price:
+/// 0.403 s within 0.351 to 9.056 s, and 23.9 %; held-out 0.404 s within 0.333
+/// to 8.852 s, and 26.0 %.
 #[test]
 fn honest_order_lifetimes_overlap_the_spoofers_layers() {
     let (mut noise, mut layers) = (Vec::new(), Vec::new());

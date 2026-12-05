@@ -81,6 +81,15 @@ pub struct NoiseSetup {
     /// Mean of the exponential lifetime after which a resting order is
     /// cancelled, in seconds; 0 never cancels.
     pub mean_lifetime: f64,
+    /// D: largest distance, in ticks behind the best price on its side, at
+    /// which a passive order is placed; 0 joins the best price.
+    pub max_passive_distance: i64,
+    /// μ in P(d) ∝ (d + 1)^−(1+μ), d = 0 … D, the distance of a passive order.
+    pub placement_exponent: f64,
+    /// Size range of passive orders in lots; equal to the crossing orders'
+    /// range when it is (`min_qty`, `max_qty`).
+    pub passive_min_qty: u64,
+    pub passive_max_qty: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -195,7 +204,20 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     min_qty: 10,
     max_qty: 50,
     mean_lifetime: DEFAULT_NOISE_LIFETIME,
+    max_passive_distance: DEFAULT_MAX_PASSIVE_DISTANCE,
+    placement_exponent: DEFAULT_PLACEMENT_EXPONENT,
+    passive_min_qty: 10,
+    passive_max_qty: 50,
 };
+
+/// D of the noise trader's passive orders in the standard configuration, in
+/// ticks: a working value that truncates the power law.
+pub const DEFAULT_MAX_PASSIVE_DISTANCE: i64 = 20;
+
+/// μ of the noise trader's passive orders in the standard configuration: the
+/// exponent Bouchaud, Mézard and Potters (2002) report for three Paris Bourse
+/// stocks, used as a working value, not an estimate for this market.
+pub const DEFAULT_PLACEMENT_EXPONENT: f64 = 0.6;
 
 /// Mean lifetime of the noise trader's orders in the standard configuration,
 /// in seconds: a working value chosen so that its cancelled orders' lifetimes
@@ -353,6 +375,7 @@ impl Regime {
         cfg.noise = Some(NoiseSetup {
             hawkes: self.noise_hawkes,
             max_qty: self.noise_max_qty,
+            passive_max_qty: self.noise_max_qty,
             ..DEFAULT_NOISE
         });
         cfg.informed = Some(InformedSetup {
@@ -855,6 +878,8 @@ impl Simulation {
         let rng_fundamental = StdRng::seed_from_u64(master.next_u64());
         // The noise trader's order lifetimes, drawn after the fundamental's.
         let rng_noise_lifetimes = StdRng::seed_from_u64(master.next_u64());
+        // The distances of its passive orders, drawn after the lifetimes'.
+        let rng_noise_placement = StdRng::seed_from_u64(master.next_u64());
         let fundamental = Fundamental::new(
             cfg.fundamental.initial,
             cfg.fundamental.sigma_sq,
@@ -875,7 +900,13 @@ impl Simulation {
                 NOISE_ID,
             )
             .with_imbalance_reaction(n.imbalance_reaction)
-            .with_cancellation(n.mean_lifetime, rng_noise_lifetimes);
+            .with_cancellation(n.mean_lifetime, rng_noise_lifetimes)
+            .with_placement(
+                n.max_passive_distance,
+                n.placement_exponent,
+                rng_noise_placement,
+            )
+            .with_passive_sizes(n.passive_min_qty, n.passive_max_qty);
             (agent, rng_noise)
         });
         let informed = cfg.informed.map(|i| {

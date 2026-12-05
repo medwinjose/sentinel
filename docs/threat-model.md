@@ -10,8 +10,8 @@ and the best ask. Only the informed trader observes the fundamental value V, wit
 agents react to I, in a stated linear way that is not calibrated to data:
 
 - the noise trader's orders that cross the spread buy with probability 0.5 + θ · I / 2, θ = 0.5;
-  its orders that join the best price stay evenly split, so that they do not feed the imbalance
-  they would react to;
+  its passive orders stay evenly split, so that they do not feed the imbalance they would react
+  to;
 - the market maker's fair value is the price of the last trade between two other agents plus
   ψ · I ticks, ψ = 2, with I computed without its own quotes: an imbalance adjustment in the
   spirit of the micro-price. Its own trades do not move it.
@@ -24,14 +24,17 @@ empty the traders and spoofers price from the side that is present.
 through the depth they read. Whether it profits from its own trading is outside the threat model;
 in the standard runs it does not (its horizon markout is negative).
 
-**Noise trader.** At each arrival it either crosses the spread (probability 0.2) or joins the best
-price on its own side, 10 to 50 lots. Each order that rests is given a lifetime drawn from an
+**Noise trader.** At each arrival it either crosses the spread (probability 0.2) or places a
+passive order d ticks behind the best price on its own side, d = 0 to 20 with probability
+proportional to (d + 1)^−1.6, from a generator of its own; 10 to 50 lots either way. The
+exponent is the one reported for three Paris Bourse stocks by Bouchaud, Mézard and Potters (2002),
+used as a working value. Each order that rests is given a lifetime drawn from an
 exponential distribution with a mean of 5 s, from a generator of its own, and is cancelled if it
 is still resting when that lifetime ends; it is not replaced, and the next order comes at the next
 arrival. The mean is a working value, not an estimate: it was chosen, as the largest of 5, 3, 2 and
 1 s to pass criteria written before the runs, so that honest and spoofing orders have overlapping
 lifetimes. In four standard runs the spoofer's layers lived 0.40 s at the median and the noise
-trader's cancelled orders 0.29 s to 7.70 s between the 10th and the 90th percentile, 28 % of them
+trader's cancelled orders 0.35 s to 9.06 s between the 10th and the 90th percentile, 24 % of them
 1 s or less. Before this, the noise trader never cancelled, so cancelling alone separated its
 orders from the spoofer's layers.
 

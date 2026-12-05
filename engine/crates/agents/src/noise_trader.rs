@@ -23,6 +23,11 @@ use std::collections::{BinaryHeap, HashSet};
 /// set mean from a generator of its own; an order still resting when its
 /// lifetime ends is cancelled. A cancelled order is not replaced: the next
 /// order comes at the next arrival. Without it, the trader never cancels.
+///
+/// With [`with_placement`](Self::with_placement), a passive order is placed d
+/// ticks behind the best price on its side instead of joining it, d drawn
+/// from a truncated power law P(d) ∝ (d + 1)^−(1+μ), d = 0 … D, from a
+/// generator of its own. Without it, every passive order joins the best price.
 pub struct NoiseTrader {
     hawkes: HawkesSimulator,
     p_bid: f64,
@@ -40,6 +45,11 @@ pub struct NoiseTrader {
     /// resting are dropped when they reach the top.
     expiries: BinaryHeap<Reverse<(u64, u64)>>,
     resting: HashSet<u64>,
+    /// Cumulative probabilities of d = 0 … D and the generator of d; `None`:
+    /// every passive order joins the best price.
+    placement: Option<(Vec<f64>, StdRng)>,
+    /// Size range of passive orders; `None`: the same as crossing orders.
+    passive_qty: Option<(u64, u64)>,
 }
 
 impl NoiseTrader {
@@ -64,6 +74,54 @@ impl NoiseTrader {
             cancellation: None,
             expiries: BinaryHeap::new(),
             resting: HashSet::new(),
+            placement: None,
+            passive_qty: None,
+        }
+    }
+
+    /// Place each passive order d ticks behind the best price on its side,
+    /// d = 0 … `max_distance` with P(d) ∝ (d + 1)^−(1 + `exponent`), using
+    /// `rng` for d only. A `max_distance` of 0 or below leaves every passive
+    /// order joining the best price.
+    pub fn with_placement(mut self, max_distance: i64, exponent: f64, rng: StdRng) -> Self {
+        self.placement = (max_distance > 0).then(|| {
+            let weights: Vec<f64> = (0..=max_distance)
+                .map(|d| ((d + 1) as f64).powf(-(1.0 + exponent)))
+                .collect();
+            let total: f64 = weights.iter().sum();
+            let mut acc = 0.0;
+            let cumulative = weights
+                .iter()
+                .map(|w| {
+                    acc += w / total;
+                    acc
+                })
+                .collect();
+            (cumulative, rng)
+        });
+        self
+    }
+
+    /// Draw the sizes of passive orders uniformly from `min_qty` … `max_qty`
+    /// lots instead of the crossing orders' range. One draw either way, so
+    /// the order stream's generator advances as before.
+    pub fn with_passive_sizes(mut self, min_qty: u64, max_qty: u64) -> Self {
+        self.passive_qty = (min_qty >= 1 && max_qty >= min_qty).then_some((min_qty, max_qty));
+        self
+    }
+
+    /// Ticks behind the best price for the next passive order.
+    fn passive_distance(&mut self) -> i64 {
+        match self.placement.as_mut() {
+            None => 0,
+            Some((cumulative, rng)) => {
+                let u: f64 = rng.random();
+                // The last entry is 1 up to rounding; an index past it is D.
+                cumulative
+                    .iter()
+                    .position(|&c| u < c)
+                    .unwrap_or(cumulative.len() - 1) as i64
+            }
         }
     }
 
@@ -149,13 +207,17 @@ impl NoiseTrader {
         let is_bid = rng.random_bool(p_bid);
         let side = if is_bid { Side::Bid } else { Side::Ask };
 
-        let quantity = rng.random_range(self.min_qty..=self.max_qty);
+        let (lo, hi) = match self.passive_qty {
+            Some(range) if !crosses_spread => range,
+            _ => (self.min_qty, self.max_qty),
+        };
+        let quantity = rng.random_range(lo..=hi);
 
         let price = match (is_bid, crosses_spread) {
             (true, true) => take_ask(book, 100_000),
-            (true, false) => join_bid(book, 99_990),
+            (true, false) => (join_bid(book, 99_990) - self.passive_distance()).max(1),
             (false, true) => take_bid(book, 100_000),
-            (false, false) => join_ask(book, 100_010),
+            (false, false) => join_ask(book, 100_010) + self.passive_distance(),
         };
 
         let order = Order {
@@ -363,6 +425,137 @@ mod tests {
                 other => panic!("plain trader produced {other:?}"),
             }
         }
+    }
+
+    /// A book with a bid at 99,990 and an ask at 100,010, 100 lots each.
+    fn two_sided_book() -> OrderBook {
+        let mut book = OrderBook::new();
+        for (id, side, price) in [(1, Side::Bid, 99_990), (2, Side::Ask, 100_010)] {
+            book.add_limit_order(Order {
+                id,
+                agent_id: 9,
+                side,
+                price,
+                quantity: 100,
+                timestamp: 0,
+            })
+            .unwrap();
+        }
+        book
+    }
+
+    /// Passive orders are placed d ticks behind the best price of their
+    /// side, d = 0 … D, with frequencies P(d) ∝ (d + 1)^−(1+μ); crossing
+    /// orders are not moved. Expected for D = 20, μ = 0.6: P(0) = 0.4947,
+    /// P(1) = 0.1632, P(2) = 0.0853, P(20) = 0.0038 (computed from the
+    /// formula); 40,000 passive orders, so each share is within 0.01.
+    #[test]
+    fn passive_orders_follow_the_placement_law() {
+        let book = two_sided_book();
+        let mut agent = NoiseTrader::new(HawkesSimulator::new(1.0, 0.5, 1.5), 0.5, 0.2, 10, 50, 1)
+            .with_placement(20, 0.6, StdRng::seed_from_u64(11));
+        let mut rng = StdRng::seed_from_u64(5);
+        let mut counts = [0u64; 21];
+        let mut passive = 0;
+        while passive < 40_000 {
+            let Some(AgentAction::PlaceOrder(o)) = agent.pop_action(&mut rng, &book) else {
+                continue;
+            };
+            let d = match o.side {
+                Side::Bid if o.price <= 99_990 => 99_990 - o.price,
+                Side::Ask if o.price >= 100_010 => o.price - 100_010,
+                // A crossing order takes the other side's best price.
+                Side::Bid => {
+                    assert_eq!(o.price, 100_010);
+                    continue;
+                }
+                Side::Ask => {
+                    assert_eq!(o.price, 99_990);
+                    continue;
+                }
+            };
+            assert!((0..=20).contains(&d), "distance {d}");
+            counts[d as usize] += 1;
+            passive += 1;
+        }
+        let share = |d: usize| counts[d] as f64 / passive as f64;
+        for (d, p) in [(0, 0.4947), (1, 0.1632), (2, 0.0853), (20, 0.0038)] {
+            assert!((share(d) - p).abs() < 0.01, "d = {d}: {}", share(d));
+        }
+        assert!(counts.iter().all(|&c| c > 0));
+    }
+
+    /// The placement changes only the price of passive orders: times, sides,
+    /// sizes and crossing decisions are those of the trader without it, and
+    /// with D = 0 every order is identical.
+    #[test]
+    fn placement_leaves_the_order_stream_unchanged() {
+        let book = two_sided_book();
+        let make = |d| {
+            NoiseTrader::new(HawkesSimulator::new(1.0, 0.5, 1.5), 0.5, 0.2, 10, 50, 1)
+                .with_placement(d, 0.6, StdRng::seed_from_u64(3))
+        };
+        let (mut plain, mut placed, mut off) = (make(0), make(20), make(0));
+        let (mut r1, mut r2, mut r3) = (
+            StdRng::seed_from_u64(42),
+            StdRng::seed_from_u64(42),
+            StdRng::seed_from_u64(42),
+        );
+        let mut moved = 0;
+        for _ in 0..2_000 {
+            let a = plain.pop_action(&mut r1, &book);
+            let b = placed.pop_action(&mut r2, &book);
+            assert_eq!(off.pop_action(&mut r3, &book), a);
+            match (a, b) {
+                (Some(AgentAction::PlaceOrder(a)), Some(AgentAction::PlaceOrder(b))) => {
+                    assert_eq!(
+                        (a.id, a.side, a.quantity, a.timestamp),
+                        (b.id, b.side, b.quantity, b.timestamp)
+                    );
+                    if a.price != b.price {
+                        moved += 1;
+                        // Only passive orders move, and only away from the touch.
+                        assert!(matches!(
+                            (a.side, a.price),
+                            (Side::Bid, 99_990) | (Side::Ask, 100_010)
+                        ));
+                        assert!(
+                            (b.price - a.price).signum()
+                                == if a.side == Side::Bid { -1 } else { 1 }
+                        );
+                    }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(moved > 500, "{moved} orders moved");
+    }
+
+    /// Passive orders draw their size from their own range, crossing orders
+    /// from the trader's; one draw either way.
+    #[test]
+    fn passive_sizes_have_their_own_range() {
+        let book = two_sided_book();
+        let mut agent = NoiseTrader::new(HawkesSimulator::new(1.0, 0.5, 1.5), 0.5, 0.2, 10, 50, 1)
+            .with_passive_sizes(100, 200);
+        let mut rng = StdRng::seed_from_u64(6);
+        let (mut passive, mut crossing) = (0, 0);
+        for _ in 0..2_000 {
+            if let Some(AgentAction::PlaceOrder(o)) = agent.pop_action(&mut rng, &book) {
+                let crosses = matches!(
+                    (o.side, o.price),
+                    (Side::Bid, 100_010) | (Side::Ask, 99_990)
+                );
+                if crosses {
+                    assert!((10..=50).contains(&o.quantity));
+                    crossing += 1;
+                } else {
+                    assert!((100..=200).contains(&o.quantity));
+                    passive += 1;
+                }
+            }
+        }
+        assert!(passive > 1_000 && crossing > 200);
     }
 
     #[test]

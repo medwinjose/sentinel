@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format follows
   order-flow imbalance at the best quotes. `sentinel_agents::stylised` computes mid changes,
   pooled autocorrelations, excess kurtosis and least squares on the imbalance;
   `sentinel-sim book-shape` prints them pooled over seeds, and `sentinel-sim run` prints a
-  summary.
+  summary. `docs/stylised-facts.md` compares the standard configuration with published
+  regularities.
 - Price-time priority limit order book in Rust (`sentinel-core`).
 - Hawkes-driven agents: noise trader, directional trader, spoofer, and a tabular Q-learning
   spoofer (`sentinel-agents`).
@@ -139,6 +140,11 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The noise trader places each passive order d ticks behind the best price on its side, d = 0 to
+  20 with probability proportional to (d + 1)^−1.6, from a generator of its own drawn after the
+  order lifetimes'; it joined the best price before. Passive orders can be given a size range of
+  their own (`NoiseSetup::passive_min_qty`, `passive_max_qty`); in the standard configuration it
+  is the crossing orders' range.
 - The noise trader, which never cancelled, cancels each resting order after a lifetime drawn
   from an exponential distribution (mean 5 s in the standard configuration) from a generator of
   its own, so honest orders also cancel. The run summary keeps the lifetime of every cancelled
