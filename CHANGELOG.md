@@ -63,6 +63,10 @@ All notable changes to this project are documented here. The format follows
   agents' best prices, or an average of the other agents' trade prices.
 - The mean distance of the fundamental value from its starting value, in the run summary and
   `sentinel-sim run`.
+- The noise trader cancels each resting order after a lifetime drawn from an exponential
+  distribution (mean 5 s in the standard configuration) from a generator of its own, so honest
+  orders also cancel. The run summary keeps the lifetime of every cancelled order of each agent but
+  the market maker, and `sentinel-sim run` prints their median and maximum.
 
 ### Fixed
 - The market maker's fair value was the last trade between any two agents, its own trades

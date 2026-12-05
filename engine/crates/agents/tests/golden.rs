@@ -57,18 +57,18 @@ fn standard_run_fingerprint() {
     let got = fingerprint(&cfg, &[NOISE_ID, INFORMED_ID, SPOOFER_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 346,
-        placed: vec![191, 99, 190, 2750],
-        cancels: vec![0, 28, 108, 2655],
-        mm_bid_fills: 46,
-        mm_ask_fills: 47,
-        mm_pnl: -54.5,
-        mm_effective_spread: 74.5,
-        mm_adverse_selection: 83.5,
+        trades: 276,
+        placed: vec![187, 90, 181, 2620],
+        cancels: vec![90, 38, 102, 2505],
+        mm_bid_fills: 57,
+        mm_ask_fills: 56,
+        mm_pnl: -62.0,
+        mm_effective_spread: 91.5,
+        mm_adverse_selection: 187.0,
         mm_max_abs_inventory: 5,
-        mm_max_quote_distance: 8.0,
-        final_best_bid: Some(99992),
-        final_best_ask: Some(99993),
+        mm_max_quote_distance: 14.5,
+        final_best_bid: Some(99986),
+        final_best_ask: Some(99988),
     };
     assert_eq!(got, expected);
 }
@@ -80,18 +80,18 @@ fn adaptive_run_fingerprint() {
     let got = fingerprint(&cfg, &[ADAPTIVE_ID, MM_ID]);
     let expected = Fingerprint {
         events: 2000,
-        trades: 254,
-        placed: vec![106, 1982],
-        cancels: vec![57, 1925],
-        mm_bid_fills: 31,
-        mm_ask_fills: 24,
-        mm_pnl: -103.5,
-        mm_effective_spread: 41.5,
-        mm_adverse_selection: 57.0,
+        trades: 187,
+        placed: vec![194, 1920],
+        cancels: vec![147, 1857],
+        mm_bid_fills: 38,
+        mm_ask_fills: 23,
+        mm_pnl: -181.5,
+        mm_effective_spread: 55.5,
+        mm_adverse_selection: 278.5,
         mm_max_abs_inventory: 15,
-        mm_max_quote_distance: 8.0,
-        final_best_bid: Some(99989),
-        final_best_ask: Some(99990),
+        mm_max_quote_distance: 15.0,
+        final_best_bid: Some(99988),
+        final_best_ask: Some(99989),
     };
     assert_eq!(got, expected);
 }

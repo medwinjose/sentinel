@@ -163,7 +163,11 @@ fn no_orders_are_rejected() {
 
     let long = run(&SimConfig::standard(3, 60_000));
     assert_eq!(long.stats.total_rejected(), 0);
-    assert!(long.stats.agent(NOISE_ID).map_or(0, |a| a.orders_placed) > 1_000);
+    let noise = long.stats.agent(NOISE_ID).expect("noise trader acted");
+    assert!(noise.orders_placed > 1_000);
+    // The noise trader cancels only orders that still rest.
+    assert!(noise.cancels > 1_000);
+    assert_eq!(noise.cancels_not_found, 0);
 }
 
 /// The adaptive spoofer faces a market maker that quotes, and trades with it.
@@ -323,7 +327,8 @@ fn execution_metrics_are_consistent_in_a_run() {
 /// informed trader's gain per lot varies between about 0.3 and 1.7 from seed
 /// to seed. Asserted: positive in each run and pooled, the noise trader's
 /// pooled markout negative, and the noise trader's at most 0 in each run
-/// without the spoofer.
+/// without the spoofer. With the fair value set by other agents' trades and
+/// honest orders that cancel, the pooled margin is 1.817.
 #[test]
 fn informed_trader_gains_and_noise_trader_loses_at_the_horizon() {
     let (mut inf, mut inf_q, mut noise, mut noise_q) = (0.0, 0.0, 0.0, 0.0);
@@ -467,7 +472,8 @@ fn adverse_selection(cfg: &SimConfig) -> f64 {
 /// selection at 5 s is higher with the spoofer than in the same run without
 /// it, in each run, by at least 100 ticks x lots pooled (572.5 measured; 20
 /// of 20 held-out runs higher). With the fair value set by other agents'
-/// trades: 300.5, and 20 of 20 held-out runs higher.
+/// trades and honest orders that cancel: 806.0, and 20 of 20 held-out runs
+/// higher.
 #[test]
 fn spoofing_raises_the_market_makers_adverse_selection() {
     let mut pooled = 0.0;
@@ -486,9 +492,10 @@ fn spoofing_raises_the_market_makers_adverse_selection() {
 /// of depth: pooled over the four runs, it is larger than with the same
 /// spoofer trading without layers (572.5 against 299.5 ticks x lots) and
 /// larger than when the market maker ignores depth, ψ = 0 (against 249.0).
-/// With the fair value set by other agents' trades the four runs give 300.5
-/// against 299.5 and 216.0, a margin of one tick x lot over the control; 20
-/// held-out runs give 1,803.0 against 824.0 and 845.5.
+/// With the fair value set by other agents' trades the four runs gave 300.5
+/// against 299.5 and 216.0, a margin of one tick x lot over the control; with
+/// honest orders that cancel as well, 806.0 against 591.5 and 199.5, and 20
+/// held-out runs 4,643.0 against 1,662.0 and 1,753.0.
 #[test]
 fn spoofing_harm_runs_through_the_layer_and_the_depth_reading() {
     let harm = |f: &dyn Fn(&mut SimConfig)| {
@@ -550,4 +557,50 @@ fn own_fills_do_not_walk_the_market_makers_price() {
             old.mean_abs_gap
         );
     }
+}
+
+// A test helper: clippy's test exemption covers only `#[test]` functions here.
+#[allow(clippy::expect_used)]
+fn quantile(v: &mut [u64], p: f64) -> f64 {
+    v.sort_unstable();
+    let i = ((v.len() - 1) as f64 * p).round() as usize;
+    *v.get(i).expect("non-empty") as f64 / 1e6
+}
+
+/// Honest orders cancel too, so an order's age or cancellation alone does
+/// not mark the spoofer. Criteria written before the first run (standard
+/// configuration, seeds 42, 100, 101 and 102, 5,000 events, pooled): the
+/// spoofer's median layer lifetime lies between the 10th and the 90th
+/// percentile of the noise trader's cancelled-order lifetimes, and at least
+/// 20 % of those lived 1 s or less, the spoofer's longest layer life.
+/// Measured: 0.403 s within 0.285 to 7.701 s, and 27.6 %; on 20 held-out
+/// runs 0.404 s within 0.281 to 7.685 s, and 30.6 %. Before, the noise
+/// trader never cancelled.
+#[test]
+fn honest_order_lifetimes_overlap_the_spoofers_layers() {
+    let (mut noise, mut layers) = (Vec::new(), Vec::new());
+    for seed in [42, 100, 101, 102] {
+        let r = run(&SimConfig::standard(seed, 5000));
+        let n = r.stats.agent(NOISE_ID).expect("noise trader acted");
+        assert_eq!(n.cancels as usize, n.cancel_lifetimes_us.len());
+        assert_eq!(n.cancels_not_found, 0);
+        noise.extend_from_slice(&n.cancel_lifetimes_us);
+        let s = r.stats.agent(SPOOFER_ID).expect("spoofer acted");
+        layers.extend_from_slice(&s.cancel_lifetimes_us);
+    }
+    assert!(noise.len() > 500 && layers.len() > 500);
+    // A layer is cancelled at the spoofer's next arrival or after 1 s.
+    let layer_median = quantile(&mut layers, 0.5);
+    assert!(layer_median > 0.0 && quantile(&mut layers, 1.0) <= 1.0);
+    let (p10, p90) = (quantile(&mut noise, 0.1), quantile(&mut noise, 0.9));
+    assert!(
+        p10 <= layer_median && layer_median <= p90,
+        "{layer_median} outside {p10}..{p90}"
+    );
+    let short = noise.iter().filter(|&&l| l <= 1_000_000).count() as f64;
+    assert!(
+        short >= 0.2 * noise.len() as f64,
+        "{short} of {}",
+        noise.len()
+    );
 }

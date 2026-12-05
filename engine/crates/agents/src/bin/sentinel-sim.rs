@@ -143,6 +143,16 @@ fn cmd_run(o: &Options) -> Result<(), String> {
             a.taker_fills,
             a.filled_quantity
         );
+        if !a.cancel_lifetimes_us.is_empty() {
+            let mut life = a.cancel_lifetimes_us.clone();
+            life.sort_unstable();
+            println!(
+                "agent {}: cancelled orders lived {:.3} s at the median, {:.3} s at most",
+                a.agent_id,
+                life[(life.len() - 1) / 2] as f64 / 1e6,
+                life[life.len() - 1] as f64 / 1e6
+            );
+        }
     }
     for (id, t) in &r.trust_scores {
         println!("trust agent {id}: {t:.4}");

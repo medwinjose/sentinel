@@ -34,7 +34,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{order_id, AgentId, BookError, Order, Side};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// Owner of the two orders that seed the book; never scored.
 pub const SEED_BOOK_ID: AgentId = 0;
@@ -78,6 +78,9 @@ pub struct NoiseSetup {
     pub imbalance_reaction: f64,
     pub min_qty: u64,
     pub max_qty: u64,
+    /// Mean of the exponential lifetime after which a resting order is
+    /// cancelled, in seconds; 0 never cancels.
+    pub mean_lifetime: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,7 +194,13 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     imbalance_reaction: DEFAULT_IMBALANCE_REACTION,
     min_qty: 10,
     max_qty: 50,
+    mean_lifetime: DEFAULT_NOISE_LIFETIME,
 };
+
+/// Mean lifetime of the noise trader's orders in the standard configuration,
+/// in seconds: a working value chosen so that its cancelled orders' lifetimes
+/// overlap the spoofer's layers, not an estimate.
+pub const DEFAULT_NOISE_LIFETIME: f64 = 5.0;
 
 /// θ of the noise trader's crossing orders in the standard configuration.
 pub const DEFAULT_IMBALANCE_REACTION: f64 = 0.5;
@@ -434,6 +443,10 @@ pub struct AgentStats {
     pub cancels: u64,
     /// Cancels of orders no longer in the book (already filled or cancelled).
     pub cancels_not_found: u64,
+    /// Time from placement to cancel of each cancelled order, in
+    /// microseconds, in the order of the cancels. Not kept for the market
+    /// maker, whose quotes are all cancelled at its next refresh.
+    pub cancel_lifetimes_us: Vec<u64>,
     pub maker_fills: u64,
     pub taker_fills: u64,
     pub filled_quantity: u64,
@@ -659,6 +672,9 @@ struct Simulation {
     /// Orders placed by scored agents in the trust flow window: time and owner.
     recent_orders: VecDeque<(f64, AgentId)>,
     recent_counts: [u64; AGENT_SLOTS],
+    /// Placement time of each resting order of an agent other than the
+    /// market maker, in microseconds, for its lifetime at a cancel.
+    placed_at: HashMap<u64, u64>,
     scored: Vec<AgentId>,
     current_mid: f64,
     stats: RunStats,
@@ -684,6 +700,8 @@ impl Simulation {
         let rng_adaptive = StdRng::seed_from_u64(master.next_u64());
         // Drawn after the agents' generators, so their streams are unchanged.
         let rng_fundamental = StdRng::seed_from_u64(master.next_u64());
+        // The noise trader's order lifetimes, drawn after the fundamental's.
+        let rng_noise_lifetimes = StdRng::seed_from_u64(master.next_u64());
         let fundamental = Fundamental::new(
             cfg.fundamental.initial,
             cfg.fundamental.sigma_sq,
@@ -703,7 +721,8 @@ impl Simulation {
                 n.max_qty,
                 NOISE_ID,
             )
-            .with_imbalance_reaction(n.imbalance_reaction);
+            .with_imbalance_reaction(n.imbalance_reaction)
+            .with_cancellation(n.mean_lifetime, rng_noise_lifetimes);
             (agent, rng_noise)
         });
         let informed = cfg.informed.map(|i| {
@@ -829,6 +848,7 @@ impl Simulation {
                 .collect(),
             recent_orders: VecDeque::new(),
             recent_counts: [0; AGENT_SLOTS],
+            placed_at: HashMap::new(),
             scored,
             current_mid: INITIAL_MID,
             stats: RunStats::default(),
@@ -967,10 +987,17 @@ impl Simulation {
                             if let Some((a, _)) = self.spoofer.as_mut() {
                                 a.on_reject(order.id);
                             }
+                        } else if id == NOISE_ID {
+                            if let Some((a, _)) = self.noise.as_mut() {
+                                a.on_reject(order.id);
+                            }
                         }
                     }
                     Ok(fills) => {
                         self.per_agent[slot(id)].orders_placed += 1;
+                        if id != MM_ID && self.exchange.book().order(order.id).is_some() {
+                            self.placed_at.insert(order.id, order.timestamp);
+                        }
                         if self.is_scored(id) {
                             self.scorer.record_order(
                                 id as u64,
@@ -1000,6 +1027,11 @@ impl Simulation {
             } => match self.exchange.cancel(order_id) {
                 Ok(()) => {
                     self.per_agent[slot(id)].cancels += 1;
+                    if let Some(at) = self.placed_at.remove(&order_id) {
+                        self.per_agent[slot(id)]
+                            .cancel_lifetimes_us
+                            .push(timestamp.saturating_sub(at));
+                    }
                     if self.is_scored(id) {
                         self.scorer.record_cancel(id as u64, order_id, timestamp);
                     }
@@ -1018,6 +1050,9 @@ impl Simulation {
             st.taker_fills += 1;
         }
         st.filled_quantity += f.quantity;
+        if f.order_done {
+            self.placed_at.remove(&f.order_id);
+        }
 
         if self.is_scored(f.agent_id) {
             self.scorer.record_fill(
@@ -1066,6 +1101,10 @@ impl Simulation {
                 }
             } else if f.agent_id == SPOOFER_ID {
                 if let Some((a, _)) = self.spoofer.as_mut() {
+                    a.on_fill(f.order_id, f.order_done);
+                }
+            } else if f.agent_id == NOISE_ID {
+                if let Some((a, _)) = self.noise.as_mut() {
                     a.on_fill(f.order_id, f.order_done);
                 }
             }

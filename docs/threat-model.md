@@ -20,6 +20,17 @@ A large order resting near the best price therefore moves the market maker's quo
 noise trader's crossing orders, whether or not it ever trades. When one side of the book is
 empty the traders and spoofers price from the side that is present.
 
+**Noise trader.** At each arrival it either crosses the spread (probability 0.2) or joins the best
+price on its own side, 10 to 50 lots. Each order that rests is given a lifetime drawn from an
+exponential distribution with a mean of 5 s, from a generator of its own, and is cancelled if it
+is still resting when that lifetime ends; it is not replaced, and the next order comes at the next
+arrival. The mean is a working value, not an estimate: it was chosen, as the largest of 5, 3, 2 and
+1 s to pass criteria written before the runs, so that honest and spoofing orders have overlapping
+lifetimes. In four standard runs the spoofer's layers lived 0.40 s at the median and the noise
+trader's cancelled orders 0.29 s to 7.70 s between the 10th and the 90th percentile, 28 % of them
+1 s or less. Before this, the noise trader never cancelled, so cancelling alone separated its
+orders from the spoofer's layers.
+
 **Spoofer.** It works in cycles of two arrivals. At the first it places a layer of 500 to 1,000
 lots on a random side, 2 ticks behind the other agents' best price there, close enough to move I.
 At the next it cancels the layer and trades on the other side: after a bid layer it sells at the

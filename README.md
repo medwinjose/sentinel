@@ -75,7 +75,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 96 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 100 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -143,8 +143,8 @@ ignoring depth will be reported in the same way as a win.
 
 Planned:
 
-1. A more credible simulator: honest orders that cancel, and a deeper book checked against the
-   regularities of real order books.
+1. A more credible simulator: a deeper book checked against the regularities of real order
+   books.
 2. The matching engine: data structures chosen by profiling, a TLA+ specification and bounded
    machine-checked proofs of the book's invariants.
 3. Empirical market microstructure on licensed market data, and calibration of the simulator to it.
@@ -157,22 +157,24 @@ Planned:
 ## Limitations
 
 - The spoofer harms the market maker but does not profit. In four standard runs (seeds 42, 100,
-  101 and 102) it raised the market maker's adverse selection at 5 s by 300.5 ticks × lots in
-  total, against 299.5 without its layer and 216.0 when the market maker ignores the imbalance;
-  in 20 further runs, by 1,803.0, against 824.0 and 845.5. Its own horizon markout was −0.49
-  ticks per lot.
+  101 and 102) it raised the market maker's adverse selection at 5 s by 806.0 ticks × lots in
+  total, against 591.5 without its layer and 199.5 when the market maker ignores the imbalance;
+  in 20 further runs, by 4,643.0, against 1,662.0 and 1,753.0. Its own horizon markout was
+  −0.79 ticks per lot.
 - The reactions to the imbalance (θ = 0.5, ψ = 2 ticks) and the regime parameters (γ = 0.1;
   κ = 1.0, 1.0 and 0.05) are stated assumptions, not estimates.
 - With only the adaptive spoofer as counterparty, the spoofer's trades run one way and the market
   maker reaches its inventory limit in each of four runs, then quotes one side only. The mid-price
   was on average 5.2 to 10.6 ticks from V in those runs, and in 6 of 20 further runs it was more
   than 10 ticks further from V than V was from its start; with the noise and informed traders
-  present, 2.1 to 2.5 ticks.
+  present, 1.7 to 2.4 ticks.
 - The fundamental value V is a driftless random walk without jumps, and only the informed trader
   sees it.
-- The book is thin: the noise traders only join or take the best price and never cancel, so one
-  crossing order can empty a side. The mid-price's realised variance was 1.14 to 2.32 ticks² per
-  second, against 1 for V.
+- The book is thin: the noise trader only joins or takes the best price, and each of its resting
+  orders is cancelled after a lifetime with a mean of 5 s, a value chosen so that its cancelled
+  orders' lifetimes overlap the spoofer's layers, not an estimate. One crossing order can empty a
+  side. The mid-price's realised variance was 4.5 to 13.1 ticks² per second, against 1 for V,
+  with changes of up to 23 ticks between samples 0.1 s apart.
 - No hypothesis, test, sample size or multiple-comparison correction has been fixed; the sweep
   commands write per-seed outputs only.
 - The engine's arrival parameters are set by hand. The calibration recovers known parameters from
