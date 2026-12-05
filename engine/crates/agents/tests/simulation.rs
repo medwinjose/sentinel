@@ -2,6 +2,7 @@
 //! it guards against. They check mechanics and counts, never whether the trust
 //! modifier helps.
 
+use sentinel_agents::market_maker::FairValue;
 use sentinel_agents::sim::{
     regimes, run, Exchange, SimConfig, ADAPTIVE_ID, INFORMED_ID, MM_ID, NOISE_ID, SPOOFER_ID,
 };
@@ -465,7 +466,8 @@ fn adverse_selection(cfg: &SimConfig) -> f64 {
 /// and 102, 5,000 events, trust modifier off): the market maker's adverse
 /// selection at 5 s is higher with the spoofer than in the same run without
 /// it, in each run, by at least 100 ticks x lots pooled (572.5 measured; 20
-/// of 20 held-out runs higher).
+/// of 20 held-out runs higher). With the fair value set by other agents'
+/// trades: 300.5, and 20 of 20 held-out runs higher.
 #[test]
 fn spoofing_raises_the_market_makers_adverse_selection() {
     let mut pooled = 0.0;
@@ -484,6 +486,9 @@ fn spoofing_raises_the_market_makers_adverse_selection() {
 /// of depth: pooled over the four runs, it is larger than with the same
 /// spoofer trading without layers (572.5 against 299.5 ticks x lots) and
 /// larger than when the market maker ignores depth, ψ = 0 (against 249.0).
+/// With the fair value set by other agents' trades the four runs give 300.5
+/// against 299.5 and 216.0, a margin of one tick x lot over the control; 20
+/// held-out runs give 1,803.0 against 824.0 and 845.5.
 #[test]
 fn spoofing_harm_runs_through_the_layer_and_the_depth_reading() {
     let harm = |f: &dyn Fn(&mut SimConfig)| {
@@ -511,4 +516,38 @@ fn spoofing_harm_runs_through_the_layer_and_the_depth_reading() {
     });
     assert!(layered > no_layer, "{layered} vs {no_layer}");
     assert!(layered > blind, "{layered} vs {blind}");
+}
+
+/// The market maker's own fills do not walk its price. With only the adaptive
+/// spoofer as counterparty and the fair value set by any trade, its own
+/// trades moved the mid 316 to 469 ticks from V on average in these four runs.
+/// Criterion written before the first run of the new fair value (seeds 42,
+/// 100, 101 and 102, 5,000 events): the mean |mid − V| is at most the mean
+/// |V − V(0)| plus 10 ticks, the seed book's half-spread, since nothing in
+/// this market observes V. It held in these four runs and in 14 of 20
+/// held-out runs (18 required): the spoofer's trades run one way, so the
+/// market maker sits at its inventory limit, quoting one side 5 ticks off its
+/// fair value, and in all four runs it reached that limit.
+#[test]
+fn own_fills_do_not_walk_the_market_makers_price() {
+    for seed in [42, 100, 101, 102] {
+        let cfg = SimConfig::adaptive_vs_mm(seed, 5000);
+        let d = run(&cfg).price_discovery;
+        assert!(
+            d.mean_abs_gap <= d.mean_abs_value_change + 10.0,
+            "seed {seed}: {} vs {}",
+            d.mean_abs_gap,
+            d.mean_abs_value_change
+        );
+        let mut any_trade = cfg.clone();
+        if let Some(m) = any_trade.mm.as_mut() {
+            m.fair_value = FairValue::AnyTrade;
+        }
+        let old = run(&any_trade).price_discovery;
+        assert!(
+            old.mean_abs_gap > 100.0,
+            "seed {seed}: {}",
+            old.mean_abs_gap
+        );
+    }
 }

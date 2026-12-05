@@ -17,6 +17,26 @@ const MAX_INVENTORY_SHIFT: f64 = 10_000.0;
 const MIN_SPREAD: f64 = 1.0;
 const MAX_SPREAD: f64 = 10_000.0;
 
+/// Weight of the newest trade in the [`FairValue::OtherTradesAverage`] average.
+pub const TRADE_AVERAGE_WEIGHT: f64 = 0.25;
+
+/// Where the fair value's price level comes from, before the ψ · I shift.
+/// Every choice but `AnyTrade` leaves out what the market maker itself did,
+/// so its own fills cannot move its fair value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FairValue {
+    /// The last trade between any two agents, the market maker's own included.
+    AnyTrade,
+    /// The last trade in which the market maker is neither side.
+    OtherTrades,
+    /// The micro-price of the other agents' best bid and ask, each weighted by
+    /// the other side's quantity at it.
+    OtherMicroPrice,
+    /// An average of the prices of the trades in which the market maker is
+    /// neither side, with weight `TRADE_AVERAGE_WEIGHT` on each new trade.
+    OtherTradesAverage,
+}
+
 /// Quote distances from the mid are counted in whole ticks, rounded up, up to
 /// this many buckets; larger distances share the last bucket.
 pub const QUOTE_DISTANCE_BUCKETS: usize = 101;
@@ -35,14 +55,17 @@ pub const QUOTE_DISTANCE_BUCKETS: usize = 101;
 /// T − t, where this one uses a constant H, so the quotes do not depend on how
 /// far into the run they are placed.
 ///
-/// The fair value m is the price of the last trade between any two agents (the
-/// book mid before the first trade) plus ψ · I, where I is the order imbalance
-/// of the other agents' orders within `IMBALANCE_TICKS` of the touch and ψ
-/// (`imbalance_weight`, in ticks, 0 by default) sets how far displayed depth
-/// moves its quotes: a linear imbalance adjustment in the spirit of the
-/// micro-price. The price level itself is not read from the resting orders,
+/// The fair value m is a price level chosen by [`FairValue`] (by default the
+/// last trade in which the market maker is neither side; before the first such
+/// trade, the first mid it saw, before it quoted) plus ψ · I, where I is the
+/// order imbalance of the other agents' orders within `IMBALANCE_TICKS` of the
+/// touch and ψ (`imbalance_weight`, in ticks, 0 by default) sets how far
+/// displayed depth moves its quotes: a linear imbalance adjustment in the
+/// spirit of the micro-price. The level is not read from the book's mid,
 /// because the noise traders join whatever the best price is, the market
-/// maker's own quotes included, so the book reflects the market maker back.
+/// maker's own quotes included, so the book reflects the market maker back;
+/// and by default it is not read from the market maker's own trades either,
+/// which with no other trader present would let its fills walk its price.
 ///
 /// Quotes are post-only: a quote that would trade on arrival with another
 /// agent's resting order is moved one tick inside that order's price. With an
@@ -63,7 +86,13 @@ pub struct AvellanedaStoikovMM {
 
     inventory: i64,
     last_mid: Option<f64>,
+    fair_value_source: FairValue,
+    /// The first mid seen, before the market maker had quoted.
+    first_mid: Option<f64>,
     last_trade: Option<f64>,
+    last_other_trade: Option<f64>,
+    other_trade_average: Option<f64>,
+    last_micro_price: Option<f64>,
 
     agent_id: AgentId,
     next_seq: u64,
@@ -118,7 +147,12 @@ impl AvellanedaStoikovMM {
             end_time: session_duration,
             inventory: 0,
             last_mid: None,
+            fair_value_source: FairValue::OtherTrades,
+            first_mid: None,
             last_trade: None,
+            last_other_trade: None,
+            other_trade_average: None,
+            last_micro_price: None,
             agent_id,
             next_seq: 0,
             last_bid_id: None,
@@ -177,7 +211,15 @@ impl AvellanedaStoikovMM {
         self.inventory_limit
     }
 
-    /// ψ in ticks: the fair value is the last trade plus ψ · I.
+    pub fn set_fair_value(&mut self, source: FairValue) {
+        self.fair_value_source = source;
+    }
+
+    pub fn fair_value_source(&self) -> FairValue {
+        self.fair_value_source
+    }
+
+    /// ψ in ticks: the fair value is its price level plus ψ · I.
     pub fn set_imbalance_weight(&mut self, psi: f64) {
         self.imbalance_weight = psi;
     }
@@ -247,16 +289,51 @@ impl AvellanedaStoikovMM {
     /// The mid-price after an event.
     pub fn on_tick(&mut self, current_mid: f64) {
         self.last_mid = Some(current_mid);
+        if self.first_mid.is_none() {
+            self.first_mid = Some(current_mid);
+        }
     }
 
-    /// The price of a trade between any two agents.
-    pub fn on_trade(&mut self, price: i64) {
-        self.last_trade = Some(price as f64);
+    /// A trade at `price` between the owners of the resting and the incoming order.
+    pub fn on_trade(&mut self, price: i64, maker: AgentId, taker: AgentId) {
+        let p = price as f64;
+        self.last_trade = Some(p);
+        if maker != self.agent_id && taker != self.agent_id {
+            self.last_other_trade = Some(p);
+            let avg = self.other_trade_average.or(self.first_mid).unwrap_or(p);
+            self.other_trade_average = Some(avg + TRADE_AVERAGE_WEIGHT * (p - avg));
+        }
     }
 
-    /// The last trade price, or the book mid before the first trade.
+    /// Re-reads the other agents' touch for [`FairValue::OtherMicroPrice`];
+    /// keeps the previous value while either side has no other agent's order.
+    fn update_micro_price(&mut self, book: &OrderBook) {
+        let me = Some(self.agent_id);
+        let (Some(b), Some(a)) = (
+            book.best_bid_excluding(self.agent_id),
+            book.best_ask_excluding(self.agent_id),
+        ) else {
+            return;
+        };
+        let qb = book.depth_within(Side::Bid, 0, me) as f64;
+        let qa = book.depth_within(Side::Ask, 0, me) as f64;
+        if qb + qa > 0.0 {
+            self.last_micro_price = Some((b as f64 * qa + a as f64 * qb) / (qb + qa));
+        }
+    }
+
+    /// The fair value's price level, before the ψ · I shift: see [`FairValue`].
+    /// Until its source has a value, the first mid seen (for `AnyTrade`, the
+    /// latest mid); `None` before any.
     pub fn fair_value(&self) -> Option<f64> {
-        self.last_trade.or(self.last_mid)
+        let level = match self.fair_value_source {
+            // Before the first trade, the latest mid, as this source always did.
+            FairValue::AnyTrade => return self.last_trade.or(self.last_mid),
+            FairValue::OtherTrades => self.last_other_trade,
+            FairValue::OtherMicroPrice => self.last_micro_price,
+            FairValue::OtherTradesAverage => self.other_trade_average,
+        };
+        level.or(self.first_mid)
     }
 
     pub fn get_inventory(&self) -> i64 {
@@ -336,6 +413,9 @@ impl AvellanedaStoikovMM {
         }
         self.next_action_time += self.refresh_interval;
 
+        if self.fair_value_source == FairValue::OtherMicroPrice {
+            self.update_micro_price(book);
+        }
         let Some(fair) = self.fair_value() else {
             return Vec::new();
         };
@@ -551,18 +631,86 @@ mod tests {
         assert!(bid_at(10.0, 100.0) < bid_at(5.0, 100.0));
     }
 
-    /// The fair value is the last trade, not the book's resting prices.
+    /// The fair value is the last trade between other agents, not the book's
+    /// resting prices.
     #[test]
     fn test_fair_value_is_the_last_trade() {
         let mut mm = quoting_mm();
         assert_eq!(mm.fair_value(), Some(100_000.0));
-        mm.on_trade(100_050);
+        mm.on_trade(100_050, 1, 2);
         mm.on_tick(100_000.0);
         assert_eq!(mm.fair_value(), Some(100_050.0));
         assert_eq!(
             quotes(&mm.pop_actions(&OrderBook::new())),
             (Some(100_049), Some(100_051))
         );
+    }
+
+    /// The market maker's own trades, as maker or as taker, do not move its
+    /// fair value; with `AnyTrade`, the old rule, they set it.
+    #[test]
+    fn own_trades_do_not_move_the_fair_value() {
+        let mut mm = quoting_mm();
+        mm.on_trade(100_020, 1, 2);
+        mm.on_trade(100_300, 5, 4);
+        mm.on_trade(100_400, 4, 5);
+        assert_eq!(mm.fair_value(), Some(100_020.0));
+        mm.set_fair_value(FairValue::OtherTradesAverage);
+        // 100,000 + 0.25 · 20 = 100,005; the market maker's trades are skipped.
+        assert_eq!(mm.fair_value(), Some(100_005.0));
+        mm.set_fair_value(FairValue::AnyTrade);
+        assert_eq!(mm.fair_value(), Some(100_400.0));
+
+        let mut fresh = quoting_mm();
+        fresh.on_trade(100_300, 5, 4);
+        fresh.on_tick(100_250.0);
+        assert_eq!(fresh.fair_value(), Some(100_000.0), "the first mid");
+    }
+
+    /// The average moves a quarter of the way to each other agents' trade.
+    #[test]
+    fn trade_average_weights_each_new_trade() {
+        let mut mm = quoting_mm();
+        mm.set_fair_value(FairValue::OtherTradesAverage);
+        mm.on_trade(100_040, 1, 2);
+        assert_eq!(mm.fair_value(), Some(100_010.0));
+        mm.on_trade(100_010, 2, 1);
+        assert_eq!(mm.fair_value(), Some(100_010.0));
+        mm.on_trade(100_050, 1, 3);
+        assert_eq!(mm.fair_value(), Some(100_020.0));
+    }
+
+    /// Micro-price of the other agents' touch: bid 99,990 × 30 lots, ask
+    /// 100,010 × 10 lots gives (99,990 · 10 + 100,010 · 30) / 40 = 100,005;
+    /// the market maker's own 500-lot bid at the touch is left out.
+    #[test]
+    fn micro_price_reads_the_other_agents_touch() {
+        let mut book = OrderBook::new();
+        let mut bid = resting(1, 1, Side::Bid, 99_990);
+        bid.quantity = 30;
+        book.add_limit_order(bid).unwrap();
+        let mut ask = resting(2, 1, Side::Ask, 100_010);
+        ask.quantity = 10;
+        book.add_limit_order(ask).unwrap();
+        let mut own = resting(3, 5, Side::Bid, 99_995);
+        own.quantity = 500;
+        book.add_limit_order(own).unwrap();
+
+        let mut mm = quoting_mm();
+        mm.set_fair_value(FairValue::OtherMicroPrice);
+        assert_eq!(mm.fair_value(), Some(100_000.0), "before the first refresh");
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(100_004), Some(100_006))
+        );
+        assert_eq!(mm.fair_value(), Some(100_005.0));
+        // With no other agent's ask the last value is kept.
+        let mut one_sided = OrderBook::new();
+        one_sided
+            .add_limit_order(resting(4, 1, Side::Bid, 99_000))
+            .unwrap();
+        let _ = mm.pop_actions(&one_sided);
+        assert_eq!(mm.fair_value(), Some(100_005.0));
     }
 
     /// With ψ = 2 and the other agents' depth near the touch almost all on
@@ -588,7 +736,7 @@ mod tests {
 
         let mut mm = quoting_mm();
         mm.set_imbalance_weight(2.0);
-        mm.on_trade(100_050);
+        mm.on_trade(100_050, 1, 2);
         // fair = 100,050 + 2 · 0.9802 = 100,051.96; δ ≈ 2.0; quotes round to
         // 100,051 and 100,053.
         assert_eq!(
@@ -597,7 +745,7 @@ mod tests {
         );
 
         let mut plain = quoting_mm();
-        plain.on_trade(100_050);
+        plain.on_trade(100_050, 1, 2);
         assert_eq!(
             quotes(&plain.pop_actions(&book)),
             (Some(100_049), Some(100_051))
@@ -609,7 +757,7 @@ mod tests {
     #[test]
     fn test_quotes_are_post_only_against_other_agents() {
         let mut mm = quoting_mm();
-        mm.on_trade(100_003); // bid 100,002, ask 100,004 before the adjustment
+        mm.on_trade(100_003, 1, 2); // bid 100,002, ask 100,004 before the adjustment
         let mut book = OrderBook::new();
         book.add_limit_order(resting(1, 1, Side::Ask, 100_000))
             .unwrap();
@@ -622,7 +770,7 @@ mod tests {
         assert_eq!(mm.post_only_adjusted(), 1);
 
         let mut own = quoting_mm();
-        own.on_trade(100_003);
+        own.on_trade(100_003, 1, 2);
         let mut book = OrderBook::new();
         book.add_limit_order(resting(3, 5, Side::Ask, 100_000))
             .unwrap();

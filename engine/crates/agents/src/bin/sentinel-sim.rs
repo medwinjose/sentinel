@@ -158,8 +158,8 @@ fn cmd_run(o: &Options) -> Result<(), String> {
     }
     let d = &r.price_discovery;
     println!(
-        "fundamental: final value {}, |mid - value| mean {:.2} max {:.1} ticks over {} samples",
-        d.final_value, d.mean_abs_gap, d.max_abs_gap, d.samples
+        "fundamental: final value {}, |mid - value| mean {:.2} max {:.1} ticks over {} samples, |value - initial value| mean {:.2} ticks",
+        d.final_value, d.mean_abs_gap, d.max_abs_gap, d.samples, d.mean_abs_value_change
     );
     println!(
         "mid on the fundamental's grid: realised variance {:.3} ticks^2/s, largest change {:.1} ticks",

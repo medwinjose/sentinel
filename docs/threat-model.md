@@ -12,8 +12,9 @@ agents react to I, in a stated linear way that is not calibrated to data:
 - the noise trader's orders that cross the spread buy with probability 0.5 + θ · I / 2, θ = 0.5;
   its orders that join the best price stay evenly split, so that they do not feed the imbalance
   they would react to;
-- the market maker's fair value is the last trade price plus ψ · I ticks, ψ = 2, with I computed
-  without its own quotes: an imbalance adjustment in the spirit of the micro-price.
+- the market maker's fair value is the price of the last trade between two other agents plus
+  ψ · I ticks, ψ = 2, with I computed without its own quotes: an imbalance adjustment in the
+  spirit of the micro-price. Its own trades do not move it.
 
 A large order resting near the best price therefore moves the market maker's quotes and leans the
 noise trader's crossing orders, whether or not it ever trades. When one side of the book is

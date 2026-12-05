@@ -8,7 +8,8 @@ total spread       δ = γ · σ² · H + (2 / γ) · ln(1 + γ / κ)
 quotes             bid = r − δ / 2,  ask = r + δ / 2
 ```
 
-m is the last trade price (the mid-price before the first trade) plus ψ · I, q the inventory, σ² a fixed
+m is the price of the last trade in which the market maker was neither side (before the first such
+trade, the mid-price before it first quoted) plus ψ · I, q the inventory, σ² a fixed
 variance of the price per second (ticks² / s), H a constant risk horizon in seconds, used in place
 of the time left in the session, γ the risk aversion in 1 / (tick × lot) and κ the order-arrival
 decay in 1 / tick. The trust
@@ -18,6 +19,16 @@ would take |q| above the inventory limit Q. In the standard configuration σ² =
 variance per second of the fundamental value, and γ = 0.1, κ = 1, H = 1 s and Q = 50 lots are
 working values that keep the quotes near the best prices, not values chosen for a research
 question.
+
+The fair value does not read the market maker's own trades or the book's mid-price, which its own
+quotes often set: with no other trader present either would let its own fills move its price.
+Three other sources can be selected (`FairValue` in `market_maker.rs`): the last trade between
+any two agents, the micro-price of the other agents' best bid and ask, and an average of the other
+agents' trade prices with weight 0.25 on each new trade. The default was chosen over them by
+criteria written before the runs: in a market of the market maker and the adaptive spoofer alone,
+the mean distance of the mid-price from the fundamental value is at most 10 ticks more than the
+fundamental value's own mean distance from its start (in four fixed runs, and in 14 of 20 further
+runs), and the simulation tests still pass in the standard market.
 
 ## Execution metrics
 

@@ -58,8 +58,18 @@ All notable changes to this project are documented here. The format follows
 - The latency harness prints the size of the book at the end of its run to standard error.
 - `docs/benchmarks.md`: latency and throughput of the order book on one laptop, under Windows and
   Linux (WSL2), with the host, timer resolution, build profile and commands.
+- `FairValue`, the source of the market maker's fair value: the last trade between two other
+  agents (the default), the last trade between any two agents, the micro-price of the other
+  agents' best prices, or an average of the other agents' trade prices.
+- The mean distance of the fundamental value from its starting value, in the run summary and
+  `sentinel-sim run`.
 
 ### Fixed
+- The market maker's fair value was the last trade between any two agents, its own trades
+  included. With the adaptive spoofer as its only counterparty, its own fills moved its price, and
+  the mid-price was on average 316 to 469 ticks from the fundamental value in four runs. Its fair
+  value is now the last trade in which it is neither side; in the same runs the mid-price was 5 to
+  11 ticks from the fundamental value.
 - The order book accepted any order quantity, so a few very large orders on one side overflowed
   the side's total in `resting_quantity` and `depth_within`: a panic in a debug build, a wrong
   total and imbalance in a release build. Orders above 2^32 − 1 lots (`MAX_ORDER_QUANTITY`) are

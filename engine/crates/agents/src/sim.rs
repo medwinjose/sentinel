@@ -8,9 +8,9 @@
 //! trust scorer and the market maker see it, and the market maker receives
 //! one market-wide trust score: the scores of the agents being scored,
 //! weighted by each one's number of orders placed in the last
-//! `TRUST_FLOW_WINDOW` seconds. The price of every trade is passed to the
-//! market maker, which uses the last one, adjusted by the order imbalance, as
-//! its fair value.
+//! `TRUST_FLOW_WINDOW` seconds. The price and the two owners of every trade
+//! are passed to the market maker, whose fair value by default is the last
+//! trade between two other agents, adjusted by the order imbalance.
 //!
 //! The market maker's fills are also recorded with the event time and the mid
 //! in force before the event, for the metrics of [`crate::mm_metrics`]; every
@@ -25,7 +25,7 @@ use crate::adaptive_spoofer::{AdaptiveSpoofer, AdaptiveSpooferConfig, QTable};
 use crate::fundamental::Fundamental;
 use crate::hawkes::HawkesSimulator;
 use crate::informed_trader::InformedTrader;
-use crate::market_maker::AvellanedaStoikovMM;
+use crate::market_maker::{AvellanedaStoikovMM, FairValue};
 use crate::mm_metrics::{InventoryRisk, InventorySummary, MarkoutSummary, MarkoutTracker};
 use crate::noise_trader::NoiseTrader;
 use crate::spoofer::{Spoofer, SpooferConfig};
@@ -154,8 +154,10 @@ pub struct MmSetup {
     pub session_seconds: f64,
     /// s in γ_eff = γ · (1 + s · (1 − trust)); 0 is the baseline.
     pub trust_modifier_strength: f64,
-    /// ψ in ticks: the fair value is the last trade plus ψ · I; 0 ignores depth.
+    /// ψ in ticks: the fair value is its price level plus ψ · I; 0 ignores depth.
     pub imbalance_weight: f64,
+    /// Where the fair value's price level comes from.
+    pub fair_value: FairValue,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -235,6 +237,10 @@ pub const DEFAULT_ADAPTIVE: AdaptiveSetup = AdaptiveSetup {
     discount_factor: 0.9,
 };
 
+/// Fair value of the market maker in the standard configuration: the last
+/// trade between two other agents, which its own fills cannot set.
+pub const DEFAULT_FAIR_VALUE: FairValue = FairValue::OtherTrades;
+
 /// Session length per step in the standard configurations, in seconds. The
 /// market maker stops quoting at the session end. The standard configuration
 /// has about 16 events per second (10 of them the market maker's refreshes),
@@ -281,6 +287,7 @@ impl SimConfig {
                 session_seconds: steps as f64 * SECONDS_PER_STEP,
                 trust_modifier_strength: 0.0,
                 imbalance_weight: DEFAULT_IMBALANCE_WEIGHT,
+                fair_value: DEFAULT_FAIR_VALUE,
             }),
             trust: TrustSetup {
                 window_size: 100,
@@ -299,9 +306,11 @@ impl SimConfig {
         cfg
     }
 
-    /// The adaptive spoofer and the market maker alone, on a seeded book. With
-    /// no other traders the market maker's fair value, the last trade price,
-    /// is set by its own trades with the spoofer and has nothing to hold it.
+    /// The adaptive spoofer and the market maker alone, on a seeded book.
+    /// Nothing in this market observes V. With `FairValue::AnyTrade` the
+    /// market maker's fair value is set by its own trades with the spoofer and
+    /// has nothing to hold it; by default it stays at the last trade between
+    /// other agents, here the seed book's mid.
     pub fn adaptive_vs_mm(seed: u64, steps: usize) -> Self {
         let mut cfg = Self::adaptive(seed, steps);
         cfg.noise = None;
@@ -529,6 +538,9 @@ pub struct PriceDiscovery {
     pub mean_abs_gap: f64,
     /// Largest |mid − V| over the samples.
     pub max_abs_gap: f64,
+    /// Mean of |V − V(0)| over the same samples: the gap of a mid that never
+    /// left V's starting value.
+    pub mean_abs_value_change: f64,
     /// Σ (change of the mid between consecutive samples)² divided by the time
     /// they span: the realised variance of the mid, in ticks² per second.
     pub mid_variance_per_second: f64,
@@ -636,6 +648,9 @@ struct Simulation {
     grid_sampled: u64,
     gap_sum: f64,
     gap_max: f64,
+    /// V(0), and Σ |V − V(0)| over the samples.
+    initial_value: i64,
+    value_change_sum: f64,
     /// Mid at the previous sample, Σ of squared changes, largest change.
     prev_sample_mid: f64,
     mid_step_sq_sum: f64,
@@ -748,6 +763,7 @@ impl Simulation {
             );
             mm.set_trust_modifier(m.trust_modifier_strength);
             mm.set_imbalance_weight(m.imbalance_weight);
+            mm.set_fair_value(m.fair_value);
             mm.set_inventory_limit(m.inventory_limit);
             mm
         });
@@ -803,6 +819,8 @@ impl Simulation {
             grid_sampled: 0,
             gap_sum: 0.0,
             gap_max: 0.0,
+            initial_value: cfg.fundamental.initial.max(1),
+            value_change_sum: 0.0,
             prev_sample_mid: INITIAL_MID,
             mid_step_sq_sum: 0.0,
             mid_step_max: 0.0,
@@ -968,7 +986,7 @@ impl Simulation {
                             if fill.maker {
                                 // One maker fill per trade.
                                 if let Some(mm) = self.mm.as_mut() {
-                                    mm.on_trade(fill.price);
+                                    mm.on_trade(fill.price, fill.agent_id, fill.counterparty);
                                 }
                             }
                             self.on_fill(&fill);
@@ -1095,6 +1113,7 @@ impl Simulation {
             let gap = (self.current_mid - v as f64).abs();
             self.gap_sum += gap;
             self.gap_max = self.gap_max.max(gap);
+            self.value_change_sum += (v - self.initial_value).abs() as f64;
             let step = self.current_mid - self.prev_sample_mid;
             self.mid_step_sq_sum += step * step;
             self.mid_step_max = self.mid_step_max.max(step.abs());
@@ -1113,6 +1132,11 @@ impl Simulation {
                 0.0
             },
             max_abs_gap: self.gap_max,
+            mean_abs_value_change: if self.grid_sampled > 0 {
+                self.value_change_sum / self.grid_sampled as f64
+            } else {
+                0.0
+            },
             mid_variance_per_second: if self.grid_sampled > 0 {
                 self.mid_step_sq_sum / (self.grid_sampled as f64 * self.grid_step)
             } else {
