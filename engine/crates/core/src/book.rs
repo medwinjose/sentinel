@@ -1,15 +1,174 @@
 use crate::order::{AgentId, BookError, Order, Side, Trade, MAX_ORDER_QUANTITY};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
+
+/// End of a list: no slot.
+const NIL: usize = usize::MAX;
+
+/// One resting order in the slab, linked to its neighbours in its price
+/// level's queue (or, when free, to the next free slot through `next`).
+#[derive(Clone, Copy)]
+struct Node {
+    order: Order,
+    prev: usize,
+    next: usize,
+}
+
+/// A price level: the first and last slot of its queue, in time priority.
+#[derive(Clone, Copy)]
+struct Level {
+    head: usize,
+    tail: usize,
+}
+
+impl Level {
+    const EMPTY: Level = Level {
+        head: NIL,
+        tail: NIL,
+    };
+
+    fn is_empty(&self) -> bool {
+        self.head == NIL
+    }
+}
+
+/// Storage for every resting order: one copy each, addressed by slot, with
+/// freed slots reused before the vector grows. It never shrinks.
+struct Slab {
+    nodes: Vec<Node>,
+    free: usize,
+}
+
+impl Default for Slab {
+    fn default() -> Self {
+        Slab {
+            nodes: Vec::new(),
+            free: NIL,
+        }
+    }
+}
+
+impl Slab {
+    /// Stores `order` at the end of `level`'s queue and returns its slot.
+    fn push_back(&mut self, level: &mut Level, order: Order) -> usize {
+        let node = Node {
+            order,
+            prev: level.tail,
+            next: NIL,
+        };
+        let slot = if self.free == NIL {
+            self.nodes.push(node);
+            self.nodes.len() - 1
+        } else {
+            let slot = self.free;
+            self.free = self.nodes[slot].next;
+            self.nodes[slot] = node;
+            slot
+        };
+        match level.tail {
+            NIL => level.head = slot,
+            tail => self.nodes[tail].next = slot,
+        }
+        level.tail = slot;
+        slot
+    }
+
+    /// Takes the order at `slot` out of `level`'s queue and frees the slot.
+    fn remove(&mut self, level: &mut Level, slot: usize) {
+        let Node { prev, next, .. } = self.nodes[slot];
+        match prev {
+            NIL => level.head = next,
+            p => self.nodes[p].next = next,
+        }
+        match next {
+            NIL => level.tail = prev,
+            n => self.nodes[n].prev = prev,
+        }
+        self.nodes[slot].next = self.free;
+        self.free = slot;
+    }
+
+    /// The orders of `level` in time priority.
+    fn iter<'a>(&'a self, level: &Level) -> impl Iterator<Item = &'a Order> + 'a {
+        let mut slot = level.head;
+        std::iter::from_fn(move || {
+            let node = self.nodes.get(slot)?;
+            slot = node.next;
+            Some(&node.order)
+        })
+    }
+}
+
+/// Fills `order` against `level`'s queue from its head, at `price`, until
+/// either is used up; appends one trade per fill and removes filled orders.
+fn fill_level(
+    slab: &mut Slab,
+    ids: &mut HashMap<u64, usize>,
+    level: &mut Level,
+    price: i64,
+    order: &mut Order,
+    trades: &mut Vec<Trade>,
+) {
+    while order.quantity > 0 && !level.is_empty() {
+        let slot = level.head;
+        let resting = &mut slab.nodes[slot].order;
+        let fill_qty = std::cmp::min(order.quantity, resting.quantity);
+        trades.push(Trade {
+            maker_order_id: resting.id,
+            taker_order_id: order.id,
+            maker_agent_id: resting.agent_id,
+            taker_agent_id: order.agent_id,
+            taker_side: order.side,
+            price,
+            quantity: fill_qty,
+            timestamp: order.timestamp,
+        });
+        order.quantity -= fill_qty;
+        resting.quantity -= fill_qty;
+        if resting.quantity == 0 {
+            let id = resting.id;
+            slab.remove(level, slot);
+            ids.remove(&id);
+        }
+    }
+}
+
+/// Matches `order` against `levels` (the opposite side, best price first)
+/// while their price is within `crosses`; records the prices of the levels
+/// it empties in `emptied`.
+fn match_levels<'a>(
+    levels: impl Iterator<Item = (&'a i64, &'a mut Level)>,
+    crosses: impl Fn(i64) -> bool,
+    slab: &mut Slab,
+    ids: &mut HashMap<u64, usize>,
+    order: &mut Order,
+    trades: &mut Vec<Trade>,
+    emptied: &mut Vec<i64>,
+) {
+    for (&price, level) in levels {
+        if order.quantity == 0 || !crosses(price) {
+            break;
+        }
+        fill_level(slab, ids, level, price, order, trades);
+        if level.is_empty() {
+            emptied.push(price);
+        }
+    }
+}
 
 /// A single-threaded limit order book with price-time priority.
+///
+/// Each resting order is stored once, in a slab, and linked into the queue
+/// of its price level; the id index maps an order id to its slot, so a
+/// cancel takes constant time apart from removing an emptied level.
 #[derive(Default)]
 pub struct OrderBook {
-    /// Bids ordered by price ascending (best bid is max price, accessed via iter().rev())
-    bids: BTreeMap<i64, VecDeque<Order>>,
-    /// Asks ordered by price ascending (best ask is min price, accessed via iter())
-    asks: BTreeMap<i64, VecDeque<Order>>,
-    /// Fast lookup to support cancellation
-    orders: HashMap<u64, Order>,
+    /// Bid levels by price ascending (the best bid is the last key).
+    bids: BTreeMap<i64, Level>,
+    /// Ask levels by price ascending (the best ask is the first key).
+    asks: BTreeMap<i64, Level>,
+    /// Slot of every resting order, by order id.
+    orders: HashMap<u64, usize>,
+    slab: Slab,
 }
 
 impl OrderBook {
@@ -39,7 +198,7 @@ impl OrderBook {
         self.bids
             .iter()
             .rev()
-            .find(|(_, queue)| queue.iter().any(|o| o.agent_id != agent))
+            .find(|(_, level)| self.slab.iter(level).any(|o| o.agent_id != agent))
             .map(|(&price, _)| price)
     }
 
@@ -47,7 +206,7 @@ impl OrderBook {
     pub fn best_ask_excluding(&self, agent: AgentId) -> Option<i64> {
         self.asks
             .iter()
-            .find(|(_, queue)| queue.iter().any(|o| o.agent_id != agent))
+            .find(|(_, level)| self.slab.iter(level).any(|o| o.agent_id != agent))
             .map(|(&price, _)| price)
     }
 
@@ -69,7 +228,7 @@ impl OrderBook {
                 best.map_or(0, |b| {
                     self.bids
                         .range(b.saturating_sub(ticks)..=b)
-                        .flat_map(|(_, q)| q.iter())
+                        .flat_map(|(_, level)| self.slab.iter(level))
                         .filter(counts)
                         .map(|o| o.quantity)
                         .sum()
@@ -83,7 +242,7 @@ impl OrderBook {
                 best.map_or(0, |a| {
                     self.asks
                         .range(a..=a.saturating_add(ticks))
-                        .flat_map(|(_, q)| q.iter())
+                        .flat_map(|(_, level)| self.slab.iter(level))
                         .filter(counts)
                         .map(|o| o.quantity)
                         .sum()
@@ -108,7 +267,8 @@ impl OrderBook {
 
     /// The resting order with this id, with its remaining quantity.
     pub fn order(&self, order_id: u64) -> Option<&Order> {
-        self.orders.get(&order_id)
+        let slot = *self.orders.get(&order_id)?;
+        self.slab.nodes.get(slot).map(|node| &node.order)
     }
 
     /// Total quantity resting on one side, summed over the price-level
@@ -121,7 +281,7 @@ impl OrderBook {
         };
         levels
             .values()
-            .flat_map(|queue| queue.iter())
+            .flat_map(|level| self.slab.iter(level))
             .map(|o| o.quantity)
             .sum()
     }
@@ -130,8 +290,11 @@ impl OrderBook {
     /// each level in time priority, with their remaining quantities. A copy
     /// for inspection and tests: it allocates and is not used when matching.
     pub fn levels(&self, side: Side) -> Vec<(i64, Vec<Order>)> {
-        let copy = |(&price, queue): (&i64, &VecDeque<Order>)| {
-            (price, queue.iter().copied().collect::<Vec<Order>>())
+        let copy = |(&price, level): (&i64, &Level)| {
+            (
+                price,
+                self.slab.iter(level).copied().collect::<Vec<Order>>(),
+            )
         };
         match side {
             Side::Bid => self.bids.iter().rev().map(copy).collect(),
@@ -151,151 +314,66 @@ impl OrderBook {
         }
 
         let mut trades = Vec::new();
+        let mut prices_to_remove = Vec::new();
 
-        // Attempt to match against resting opposite side orders
+        // Match against the opposite side from its best price, then rest
+        // what remains on the order's own side.
+        let limit = order.price;
+        let (opposite, own) = match order.side {
+            Side::Bid => (&mut self.asks, &mut self.bids),
+            Side::Ask => (&mut self.bids, &mut self.asks),
+        };
+        let (slab, ids) = (&mut self.slab, &mut self.orders);
         match order.side {
-            Side::Bid => {
-                let mut prices_to_remove = Vec::new();
-                for (&ask_price, queue) in self.asks.iter_mut() {
-                    if order.price < ask_price || order.quantity == 0 {
-                        break;
-                    }
+            Side::Bid => match_levels(
+                opposite.iter_mut(),
+                |p| limit >= p,
+                slab,
+                ids,
+                &mut order,
+                &mut trades,
+                &mut prices_to_remove,
+            ),
+            Side::Ask => match_levels(
+                opposite.iter_mut().rev(),
+                |p| limit <= p,
+                slab,
+                ids,
+                &mut order,
+                &mut trades,
+                &mut prices_to_remove,
+            ),
+        }
+        for price in prices_to_remove {
+            opposite.remove(&price);
+        }
 
-                    while let Some(mut resting_ask) = queue.pop_front() {
-                        let fill_qty = std::cmp::min(order.quantity, resting_ask.quantity);
-
-                        trades.push(Trade {
-                            maker_order_id: resting_ask.id,
-                            taker_order_id: order.id,
-                            maker_agent_id: resting_ask.agent_id,
-                            taker_agent_id: order.agent_id,
-                            taker_side: order.side,
-                            price: ask_price,
-                            quantity: fill_qty,
-                            timestamp: order.timestamp,
-                        });
-
-                        order.quantity -= fill_qty;
-                        resting_ask.quantity -= fill_qty;
-
-                        // If resting order is partially filled, put it back
-                        if resting_ask.quantity > 0 {
-                            queue.push_front(resting_ask);
-                            // Also update the order in the hashmap to reflect new quantity
-                            self.orders.insert(resting_ask.id, resting_ask);
-                        } else {
-                            // Order is fully filled, remove from hashmap
-                            self.orders.remove(&resting_ask.id);
-                        }
-
-                        if order.quantity == 0 {
-                            break;
-                        }
-                    }
-
-                    if queue.is_empty() {
-                        prices_to_remove.push(ask_price);
-                    }
-
-                    if order.quantity == 0 {
-                        break;
-                    }
-                }
-
-                // Cleanup empty price levels
-                for price in prices_to_remove {
-                    self.asks.remove(&price);
-                }
-
-                // Rest remaining quantity
-                if order.quantity > 0 {
-                    self.orders.insert(order.id, order);
-                    self.bids.entry(order.price).or_default().push_back(order);
-                }
-            }
-            Side::Ask => {
-                let mut prices_to_remove = Vec::new();
-                for (&bid_price, queue) in self.bids.iter_mut().rev() {
-                    if order.price > bid_price || order.quantity == 0 {
-                        break;
-                    }
-
-                    while let Some(mut resting_bid) = queue.pop_front() {
-                        let fill_qty = std::cmp::min(order.quantity, resting_bid.quantity);
-
-                        trades.push(Trade {
-                            maker_order_id: resting_bid.id,
-                            taker_order_id: order.id,
-                            maker_agent_id: resting_bid.agent_id,
-                            taker_agent_id: order.agent_id,
-                            taker_side: order.side,
-                            price: bid_price,
-                            quantity: fill_qty,
-                            timestamp: order.timestamp,
-                        });
-
-                        order.quantity -= fill_qty;
-                        resting_bid.quantity -= fill_qty;
-
-                        if resting_bid.quantity > 0 {
-                            queue.push_front(resting_bid);
-                            self.orders.insert(resting_bid.id, resting_bid);
-                        } else {
-                            self.orders.remove(&resting_bid.id);
-                        }
-
-                        if order.quantity == 0 {
-                            break;
-                        }
-                    }
-
-                    if queue.is_empty() {
-                        prices_to_remove.push(bid_price);
-                    }
-
-                    if order.quantity == 0 {
-                        break;
-                    }
-                }
-
-                for price in prices_to_remove {
-                    self.bids.remove(&price);
-                }
-
-                if order.quantity > 0 {
-                    self.orders.insert(order.id, order);
-                    self.asks.entry(order.price).or_default().push_back(order);
-                }
-            }
+        if order.quantity > 0 {
+            let level = own.entry(order.price).or_insert(Level::EMPTY);
+            let slot = slab.push_back(level, order);
+            ids.insert(order.id, slot);
         }
 
         Ok(trades)
     }
 
     pub fn cancel_order(&mut self, order_id: u64) -> Result<(), BookError> {
-        if let Some(order) = self.orders.remove(&order_id) {
-            match order.side {
-                Side::Bid => {
-                    if let Some(queue) = self.bids.get_mut(&order.price) {
-                        queue.retain(|o| o.id != order_id);
-                        if queue.is_empty() {
-                            self.bids.remove(&order.price);
-                        }
-                    }
-                }
-                Side::Ask => {
-                    if let Some(queue) = self.asks.get_mut(&order.price) {
-                        queue.retain(|o| o.id != order_id);
-                        if queue.is_empty() {
-                            self.asks.remove(&order.price);
-                        }
-                    }
-                }
+        let slot = self
+            .orders
+            .remove(&order_id)
+            .ok_or(BookError::OrderNotFound)?;
+        let Order { side, price, .. } = self.slab.nodes[slot].order;
+        let levels = match side {
+            Side::Bid => &mut self.bids,
+            Side::Ask => &mut self.asks,
+        };
+        if let Some(level) = levels.get_mut(&price) {
+            self.slab.remove(level, slot);
+            if level.is_empty() {
+                levels.remove(&price);
             }
-            Ok(())
-        } else {
-            Err(BookError::OrderNotFound)
         }
+        Ok(())
     }
 }
 
@@ -423,7 +501,7 @@ mod tests {
         assert_eq!(book.best_ask(), None);
 
         // Verify resting order details
-        let resting = book.orders.get(&2).unwrap();
+        let resting = book.order(2).unwrap();
         assert_eq!(resting.quantity, 10);
     }
 
@@ -441,7 +519,7 @@ mod tests {
 
         book.cancel_order(1).unwrap();
         assert_eq!(book.best_bid(), None);
-        assert!(!book.orders.contains_key(&1));
+        assert!(book.order(1).is_none());
 
         // Verify it doesn't match after cancellation
         let trades = book
@@ -449,6 +527,31 @@ mod tests {
             .unwrap();
         assert!(trades.is_empty());
     }
+    /// Slots of cancelled and filled orders are reused before the slab grows,
+    /// and a level's queue stays in time priority across reuse.
+    #[test]
+    fn test_freed_slots_are_reused() {
+        let mut book = OrderBook::new();
+        for id in 1..=3 {
+            book.add_limit_order(create_order(id, Side::Bid, 100, 10))
+                .unwrap();
+        }
+        book.cancel_order(2).unwrap();
+        book.add_limit_order(create_order(4, Side::Ask, 100, 10))
+            .unwrap();
+        assert_eq!(book.slab.nodes.len(), 3);
+        book.add_limit_order(create_order(5, Side::Bid, 100, 10))
+            .unwrap();
+        book.add_limit_order(create_order(6, Side::Bid, 100, 10))
+            .unwrap();
+        assert_eq!(book.slab.nodes.len(), 3);
+        let ids: Vec<u64> = book.levels(Side::Bid)[0].1.iter().map(|o| o.id).collect();
+        assert_eq!(ids, vec![3, 5, 6]);
+        book.add_limit_order(create_order(7, Side::Bid, 100, 10))
+            .unwrap();
+        assert_eq!(book.slab.nodes.len(), 4);
+    }
+
     #[test]
     fn test_full_fill_exact_match() {
         let mut book = OrderBook::new();
@@ -463,8 +566,8 @@ mod tests {
         assert_eq!(trades[0].quantity, 10);
         assert_eq!(book.best_bid(), None);
         assert_eq!(book.best_ask(), None);
-        assert!(!book.orders.contains_key(&1));
-        assert!(!book.orders.contains_key(&2));
+        assert!(book.order(1).is_none());
+        assert!(book.order(2).is_none());
     }
 
     #[test]
@@ -507,7 +610,7 @@ mod tests {
 
         // Remainder of order 2 should still rest
         assert_eq!(book.best_ask(), Some(101));
-        let resting = book.orders.get(&2).unwrap();
+        let resting = book.order(2).unwrap();
         assert_eq!(resting.quantity, 5);
     }
 
