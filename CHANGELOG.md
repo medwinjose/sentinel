@@ -121,6 +121,9 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- README shortened to its essentials in the same section order. The adversary model, the market
+  maker's quoting model and execution metrics, and the component table moved unchanged to
+  `docs/threat-model.md`, `docs/market-maker.md` and `docs/architecture.md`.
 - The spoofer places a large order 2 ticks behind the best price, then cancels it and trades on
   the other side, at most the quantity at the best price; a control setting omits the layer. It
   no longer sends orders that cross the spread by accident.
