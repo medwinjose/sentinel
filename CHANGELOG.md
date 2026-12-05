@@ -67,6 +67,8 @@ All notable changes to this project are documented here. The format follows
   distribution (mean 5 s in the standard configuration) from a generator of its own, so honest
   orders also cancel. The run summary keeps the lifetime of every cancelled order of each agent but
   the market maker, and `sentinel-sim run` prints their median and maximum.
+- The adversary model states the spoofer's objective: to move the market maker's quotes and the
+  price; its own profit is outside the threat model.
 
 ### Fixed
 - The market maker's fair value was the last trade between any two agents, its own trades

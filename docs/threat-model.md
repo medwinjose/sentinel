@@ -20,6 +20,10 @@ A large order resting near the best price therefore moves the market maker's quo
 noise trader's crossing orders, whether or not it ever trades. When one side of the book is
 empty the traders and spoofers price from the side that is present.
 
+**Attacker objective.** The spoofer's objective is to move the market maker's quotes and the price
+through the depth they read. Whether it profits from its own trading is outside the threat model;
+in the standard runs it does not (its horizon markout is negative).
+
 **Noise trader.** At each arrival it either crosses the spread (probability 0.2) or joins the best
 price on its own side, 10 to 50 lots. Each order that rests is given a lifetime drawn from an
 exponential distribution with a mean of 5 s, from a generator of its own, and is cancelled if it

@@ -21,7 +21,9 @@ trading agents (noise, informed, spoofer, adaptive spoofer) and an Avellaneda-St
 maker.
 
 - The market maker and the noise trader read the order imbalance near the best prices, so a
-  spoofer's large orders behind the best price change their behaviour.
+  spoofer's large orders behind the best price change their behaviour. The spoofer is an attacker
+  whose objective is to move the market maker's quotes and the price; whether it profits is
+  outside the threat model ([adversary model](docs/threat-model.md)).
 - A trust scorer turns each agent's recent behaviour into a score in [0, 1]. Today the market
   maker uses one market-wide score to scale its risk aversion, `γ_eff = γ · (1 + s · (1 − trust))`;
   `s = 0` is the baseline. Weighting each resting order by an anonymous trust score is planned.
