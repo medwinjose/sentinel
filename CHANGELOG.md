@@ -63,10 +63,6 @@ All notable changes to this project are documented here. The format follows
   agents' best prices, or an average of the other agents' trade prices.
 - The mean distance of the fundamental value from its starting value, in the run summary and
   `sentinel-sim run`.
-- The noise trader cancels each resting order after a lifetime drawn from an exponential
-  distribution (mean 5 s in the standard configuration) from a generator of its own, so honest
-  orders also cancel. The run summary keeps the lifetime of every cancelled order of each agent but
-  the market maker, and `sentinel-sim run` prints their median and maximum.
 - The adversary model states the spoofer's objective: to move the market maker's quotes and the
   price; its own profit is outside the threat model.
 
@@ -137,6 +133,11 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The noise trader, which never cancelled, cancels each resting order after a lifetime drawn
+  from an exponential distribution (mean 5 s in the standard configuration) from a generator of
+  its own, so honest orders also cancel. The run summary keeps the lifetime of every cancelled
+  order of each agent but the market maker, and `sentinel-sim run` prints their median and
+  maximum.
 - README shortened to its essentials in the same section order. The adversary model, the market
   maker's quoting model and execution metrics, and the component table moved unchanged to
   `docs/threat-model.md`, `docs/market-maker.md` and `docs/architecture.md`.
@@ -151,9 +152,9 @@ All notable changes to this project are documented here. The format follows
 - The calibration command takes the event file with `--data` (required), chooses how ties are
   treated with `--ties spread|distinct`, prints its results and writes them only to a file given
   with `--out`; it no longer picks the latest local file or writes into `data/processed/`.
-- The market maker prices around the last trade price instead of the book mid, which contained
-  its own quotes; it uses a fixed σ² (1 tick² per second in the standard configuration) and a
-  constant risk horizon H (1 s) in place of the time left in the session.
+- The market maker prices around the last trade between two other agents instead of the book
+  mid, which contained its own quotes; it uses a fixed σ² (1 tick² per second in the standard
+  configuration) and a constant risk horizon H (1 s) in place of the time left in the session.
 - The `sweep` and `phase-boundary` outputs have new columns: P&L, effective spread, realised
   spread and adverse selection in ticks × lots, fills, time-weighted inventory variance and
   maximum inventory, and differences written as the trust-modified run minus the baseline.
