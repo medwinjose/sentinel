@@ -169,7 +169,8 @@ Planned:
   maker reaches its inventory limit in each of four runs, then quotes one side only. The mid-price
   was on average 5.2 to 10.6 ticks from V in those runs, and in 6 of 20 further runs it was more
   than 10 ticks further from V than V was from its start; with the noise and informed traders
-  present, 1.7 to 2.4 ticks.
+  present, 1.7 to 2.4 ticks. A higher risk aversion (γ = 0.5, 1 or 2) did not keep the market
+  maker off its limit in any of 24 runs and moved the mid-price further from V.
 - The fundamental value V is a driftless random walk without jumps, and only the informed trader
   sees it.
 - The book is thin: the noise trader only joins or takes the best price, and each of its resting
