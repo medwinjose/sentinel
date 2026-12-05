@@ -8,4 +8,5 @@ pub mod mm_metrics;
 pub mod noise_trader;
 pub mod sim;
 pub mod spoofer;
+pub mod stylised;
 pub mod trust_scorer;

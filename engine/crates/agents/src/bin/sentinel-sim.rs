@@ -5,7 +5,13 @@
 //!     (--adaptive: the adaptive spoofer in place of the spoofer)
 //! sentinel-sim sweep --out FILE [--seeds N] [--first-seed N] [--steps N] [--strength S] [--threads N]
 //! sentinel-sim phase-boundary --out FILE [--seeds N] [--first-seed N] [--steps N] [--strength S] [--threads N]
+//! sentinel-sim book-shape [--seed-list A,B,...] [--seeds N] [--first-seed N] [--steps N] [--strength S] [--threads N]
 //! ```
+//!
+//! `book-shape` runs the standard configuration for each seed (the seeds of
+//! `--seed-list`, or `--seeds` seeds from `--first-seed`) and prints the
+//! book's depth profile and the statistics of 1 s mid changes, pooled over
+//! the runs, with and without the spoofer for the depth profile.
 //!
 //! `sweep` runs every regime and `phase-boundary` every grid cell, each seed
 //! twice: with the trust modifier off (s = 0, the baseline) and with
@@ -19,7 +25,10 @@
 //! time-weighted. `Diff_*` columns are the modified run minus the baseline.
 
 use sentinel_agents::sim::{
-    phase_grid, phase_grid_cell, regimes, run, MmSummary, SimConfig, SimResult,
+    phase_grid, phase_grid_cell, regimes, run, MmSummary, SimConfig, SimResult, SHAPE_TICKS,
+};
+use sentinel_agents::stylised::{
+    changes, excess_kurtosis, interval_sums, ols, pooled_autocorrelation, r_squared_with_square,
 };
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -34,6 +43,7 @@ struct Options {
     threads: usize,
     out: Option<String>,
     adaptive: bool,
+    seed_list: Option<Vec<u64>>,
 }
 
 fn parse(args: &[String], default_seeds: u64) -> Result<Options, String> {
@@ -48,6 +58,7 @@ fn parse(args: &[String], default_seeds: u64) -> Result<Options, String> {
             .unwrap_or(1),
         out: None,
         adaptive: false,
+        seed_list: None,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -67,6 +78,10 @@ fn parse(args: &[String], default_seeds: u64) -> Result<Options, String> {
             "--strength" => o.strength = value.parse().map_err(|e| bad(&e))?,
             "--threads" => o.threads = value.parse().map_err(|e| bad(&e))?,
             "--out" => o.out = Some(value.clone()),
+            "--seed-list" => {
+                let list: Result<Vec<u64>, _> = value.split(',').map(str::parse).collect();
+                o.seed_list = Some(list.map_err(|e| bad(&e))?);
+            }
             _ => return Err(format!("unknown option {flag}")),
         }
     }
@@ -175,6 +190,7 @@ fn cmd_run(o: &Options) -> Result<(), String> {
         "mid on the fundamental's grid: realised variance {:.3} ticks^2/s, largest change {:.1} ticks",
         d.mid_variance_per_second, d.max_mid_step
     );
+    print_book_shape(&r);
     if let Some(mm) = &r.mm {
         let m = &mm.markout;
         println!(
@@ -319,10 +335,169 @@ fn cmd_phase(o: &Options) -> Result<(), String> {
     w.flush().map_err(io)
 }
 
-const USAGE: &str = "usage: sentinel-sim <run|sweep|phase-boundary> [options]
+const USAGE: &str = "usage: sentinel-sim <run|sweep|phase-boundary|book-shape> [options]
   run             one seed, printed summary: --seed N --steps N --strength S --adaptive
   sweep           three regimes, two runs per seed: --out FILE --seeds N --first-seed N --steps N --strength S --threads N
-  phase-boundary  30-cell grid, two runs per seed: same options as sweep";
+  phase-boundary  30-cell grid, two runs per seed: same options as sweep
+  book-shape      depth profile and 1 s mid statistics pooled over seeds: --seed-list A,B,... --seeds N --first-seed N --steps N --strength S --threads N";
+
+/// Book shape and 1 s statistics of the mid (10 samples of V's 0.1 s grid).
+fn print_book_shape(r: &SimResult) {
+    let b = &r.book_shape;
+    let depth: Vec<String> = b
+        .bid_depth
+        .iter()
+        .zip(&b.ask_depth)
+        .take(11)
+        .map(|(x, y)| format!("{:.1}", (x + y) / 2.0))
+        .collect();
+    println!(
+        "book: mean depth at 0..10 ticks from the best price, both sides averaged: {} lots",
+        depth.join(" ")
+    );
+    let total: u64 = b.spread_counts.iter().sum();
+    let mut seen = 0;
+    let median = b
+        .spread_counts
+        .iter()
+        .position(|&n| {
+            seen += n;
+            2 * seen >= total
+        })
+        .unwrap_or(0);
+    println!(
+        "book: next price level within 20 ticks in {} of {} side-samples, {:.2} ticks from the best on average; median spread {} ticks; {} one-sided samples",
+        b.next_level_found, b.side_samples, b.mean_next_level_gap, median, b.one_sided_samples
+    );
+    let ret = changes(&b.mids, 10);
+    let abs: Vec<f64> = ret.iter().map(|v| v.abs()).collect();
+    let ofi = interval_sums(&b.ofi, 10);
+    let r2 = ols(&ofi, &ret).map_or(f64::NAN, |(_, _, r2)| r2);
+    println!(
+        "mid 1 s changes: {} changes, excess kurtosis {:.2}, autocorrelation lag 1 {:.3}, of |change| lag 1 {:.3}; R^2 on order-flow imbalance {:.3}",
+        ret.len(),
+        excess_kurtosis(&ret),
+        pooled_autocorrelation(std::slice::from_ref(&ret), 1),
+        pooled_autocorrelation(std::slice::from_ref(&abs), 1),
+        r2
+    );
+}
+
+fn rounded(v: &[f64], scale: f64) -> String {
+    v.iter()
+        .map(|x| format!("{}", (x * scale).round() / scale))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn cmd_book_shape(o: &Options) -> Result<(), String> {
+    let seeds: Vec<u64> = match &o.seed_list {
+        Some(list) => list.clone(),
+        None => (o.first_seed..o.first_seed + o.seeds).collect(),
+    };
+    if seeds.is_empty() {
+        return Err("no seeds".to_string());
+    }
+    let cfg = |seed: u64| SimConfig::standard(seed, o.steps).with_trust_modifier(o.strength);
+    let with = par_map(&seeds, o.threads, |s| run(&cfg(s)))?;
+    let without = par_map(&seeds, o.threads, |s| {
+        let mut c = cfg(s);
+        c.spoofer = None;
+        run(&c).book_shape
+    })?;
+    let n = seeds.len() as f64;
+    let profile = |shapes: &mut dyn Iterator<Item = &sentinel_agents::sim::BookShape>| {
+        let mut depth = vec![0.0; SHAPE_TICKS + 1];
+        for b in shapes {
+            for (k, d) in depth.iter_mut().enumerate() {
+                *d += (b.bid_depth[k] + b.ask_depth[k]) / 2.0 / n;
+            }
+        }
+        depth
+    };
+    let all = profile(&mut with.iter().map(|r| &r.book_shape));
+    let honest = profile(&mut without.iter());
+    let peak = |d: &[f64]| {
+        (0..d.len())
+            .max_by(|&a, &b| d[a].total_cmp(&d[b]))
+            .unwrap_or(0)
+    };
+    println!(
+        "seeds {:?} steps {} strength {} (simulation)",
+        seeds, o.steps, o.strength
+    );
+    println!(
+        "depth by ticks from the best price, both sides averaged, lots: {} (largest at {} ticks)",
+        rounded(&all, 10.0),
+        peak(&all)
+    );
+    println!(
+        "same seeds without the spoofer: {} (largest at {} ticks)",
+        rounded(&honest, 10.0),
+        peak(&honest)
+    );
+    let (mut side, mut found, mut gap) = (0, 0, 0.0);
+    let (mut rets, mut abs, mut pooled) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut positive, mut r2, mut r2_sq, mut fitted) = (0, 0.0, 0.0, 0);
+    let (mut variance, mut step) = (0.0, 0.0f64);
+    for r in &with {
+        let b = &r.book_shape;
+        side += b.side_samples;
+        found += b.next_level_found;
+        gap += b.mean_next_level_gap * b.next_level_found as f64;
+        let ret = changes(&b.mids, 10);
+        let ofi = interval_sums(&b.ofi, 10);
+        if let Some((slope, _, fit)) = ols(&ofi, &ret) {
+            fitted += 1;
+            positive += usize::from(slope > 0.0);
+            r2 += fit;
+            r2_sq += r_squared_with_square(&ofi, &ret).unwrap_or(fit);
+        }
+        pooled.extend_from_slice(&ret);
+        abs.push(ret.iter().map(|v| v.abs()).collect::<Vec<f64>>());
+        rets.push(ret);
+        variance += r.price_discovery.mid_variance_per_second / n;
+        step = step.max(r.price_discovery.max_mid_step);
+    }
+    println!(
+        "next price level within {} ticks of the best: in {} of {} side-samples, {:.3} ticks away on average",
+        SHAPE_TICKS,
+        found,
+        side,
+        gap / (found.max(1)) as f64
+    );
+    let acf = |x: &[Vec<f64>]| {
+        (1..=10)
+            .map(|k| pooled_autocorrelation(x, k))
+            .collect::<Vec<f64>>()
+    };
+    println!(
+        "1 s mid changes: {} pooled, excess kurtosis {:.2}",
+        pooled.len(),
+        excess_kurtosis(&pooled)
+    );
+    println!(
+        "autocorrelation at lags 1..10 s: {}",
+        rounded(&acf(&rets), 1000.0)
+    );
+    println!(
+        "of |change| at lags 1..10 s: {}",
+        rounded(&acf(&abs), 1000.0)
+    );
+    let fits = fitted.max(1) as f64;
+    println!(
+        "1 s mid change on 1 s order-flow imbalance: slope > 0 in {} of {} runs, mean R^2 {:.3}, with the squared imbalance {:.3}",
+        positive,
+        fitted,
+        r2 / fits,
+        r2_sq / fits
+    );
+    println!(
+        "mid on the 0.1 s grid: mean realised variance {:.3} ticks^2/s, largest change {:.1} ticks",
+        variance, step
+    );
+    Ok(())
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -330,6 +505,7 @@ fn main() -> ExitCode {
         Some("run") => parse(&args[1..], 1).and_then(|o| cmd_run(&o)),
         Some("sweep") => parse(&args[1..], 500).and_then(|o| cmd_sweep(&o)),
         Some("phase-boundary") => parse(&args[1..], 1000).and_then(|o| cmd_phase(&o)),
+        Some("book-shape") => parse(&args[1..], 20).and_then(|o| cmd_book_shape(&o)),
         _ => Err(USAGE.to_string()),
     };
     match result {

@@ -77,7 +77,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 100 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 106 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and

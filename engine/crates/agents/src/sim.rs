@@ -529,6 +529,7 @@ pub struct SimResult {
     /// fill, at the market maker's horizon; the market maker's is in `mm`.
     pub agent_markouts: Vec<(AgentId, MarkoutSummary)>,
     pub price_discovery: PriceDiscovery,
+    pub book_shape: BookShape,
 }
 
 impl SimResult {
@@ -561,6 +562,157 @@ pub struct PriceDiscovery {
     pub max_mid_step: f64,
     /// V at the run's last event.
     pub final_value: i64,
+}
+
+/// Ticks from the best price over which [`BookShape`] measures depth.
+pub const SHAPE_TICKS: usize = 20;
+
+/// The shape of the book and the mid's path, sampled at every grid time of
+/// V, like [`PriceDiscovery`], from the book in force at that time; every
+/// owner's orders count.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BookShape {
+    pub samples: u64,
+    /// Mean resting quantity at k = 0 … `SHAPE_TICKS` ticks behind the best
+    /// price of each side (k = 0 is the best price), over all samples (an
+    /// empty side counts as 0), in lots.
+    pub bid_depth: Vec<f64>,
+    pub ask_depth: Vec<f64>,
+    /// Side-samples with a non-empty side, those of them with a second price
+    /// level within `SHAPE_TICKS` ticks of the best, and the mean distance
+    /// to that level in ticks.
+    pub side_samples: u64,
+    pub next_level_found: u64,
+    pub mean_next_level_gap: f64,
+    /// Samples with only one side, or none, in the book.
+    pub one_sided_samples: u64,
+    /// Number of two-sided samples with a spread of k ticks, k = 0 … 50; the
+    /// last entry counts spreads of 50 ticks or more.
+    pub spread_counts: Vec<u64>,
+    /// The mid at each sample (the last two-sided mid when a side is empty).
+    pub mids: Vec<f64>,
+    /// Order-flow imbalance at the best quotes (Cont, Kukanov and Stoikov
+    /// 2014) summed over the events since the previous sample, in lots: a
+    /// rise of the best bid's queue or price and a fall of the best ask's
+    /// count positive.
+    pub ofi: Vec<f64>,
+}
+
+/// Best bid price and quantity, best ask price and quantity, after an event.
+type Touch = (Option<(i64, u64)>, Option<(i64, u64)>);
+
+fn touch(book: &OrderBook) -> Touch {
+    (
+        book.best_bid()
+            .map(|p| (p, book.depth_within(Side::Bid, 0, None))),
+        book.best_ask()
+            .map(|p| (p, book.depth_within(Side::Ask, 0, None))),
+    )
+}
+
+/// The order-flow imbalance contribution of one event (Cont, Kukanov and
+/// Stoikov 2014, section 2.1), from the touch before and after it. A side
+/// empty before or after contributes nothing.
+pub fn ofi_contribution(before: Touch, after: Touch) -> f64 {
+    let mut e = 0.0;
+    if let (Some((p0, q0)), Some((p1, q1))) = (before.0, after.0) {
+        if p1 >= p0 {
+            e += q1 as f64;
+        }
+        if p1 <= p0 {
+            e -= q0 as f64;
+        }
+    }
+    if let (Some((p0, q0)), Some((p1, q1))) = (before.1, after.1) {
+        if p1 <= p0 {
+            e -= q1 as f64;
+        }
+        if p1 >= p0 {
+            e += q0 as f64;
+        }
+    }
+    e
+}
+
+/// Accumulates [`BookShape`].
+#[derive(Clone, Debug)]
+struct ShapeTracker {
+    shape: BookShape,
+    gap_sum: f64,
+    ofi_since_sample: f64,
+    last_touch: Touch,
+}
+
+impl ShapeTracker {
+    fn new() -> Self {
+        Self {
+            shape: BookShape {
+                bid_depth: vec![0.0; SHAPE_TICKS + 1],
+                ask_depth: vec![0.0; SHAPE_TICKS + 1],
+                spread_counts: vec![0; 51],
+                ..BookShape::default()
+            },
+            gap_sum: 0.0,
+            ofi_since_sample: 0.0,
+            last_touch: (None, None),
+        }
+    }
+
+    fn after_event(&mut self, book: &OrderBook) {
+        let now = touch(book);
+        self.ofi_since_sample += ofi_contribution(self.last_touch, now);
+        self.last_touch = now;
+    }
+
+    fn sample(&mut self, book: &OrderBook, mid: f64) {
+        let s = &mut self.shape;
+        s.samples += 1;
+        for (side, depth) in [(Side::Bid, &mut s.bid_depth), (Side::Ask, &mut s.ask_depth)] {
+            let mut below = 0;
+            let mut gap = None;
+            for (k, d) in depth.iter_mut().enumerate() {
+                let within = book.depth_within(side, k as i64, None);
+                *d += (within - below) as f64;
+                if k > 0 && gap.is_none() && within > below {
+                    gap = Some(k);
+                }
+                below = within;
+            }
+            if below > 0 {
+                s.side_samples += 1;
+                if let Some(k) = gap {
+                    s.next_level_found += 1;
+                    self.gap_sum += k as f64;
+                }
+            }
+        }
+        match book.spread() {
+            Some(sp) if book.best_bid().is_some() && book.best_ask().is_some() => {
+                let i = (sp.max(0) as usize).min(s.spread_counts.len() - 1);
+                s.spread_counts[i] += 1;
+            }
+            _ => s.one_sided_samples += 1,
+        }
+        s.mids.push(mid);
+        s.ofi.push(self.ofi_since_sample);
+        self.ofi_since_sample = 0.0;
+    }
+
+    fn finish(mut self) -> BookShape {
+        let n = self.shape.samples.max(1) as f64;
+        for d in self
+            .shape
+            .bid_depth
+            .iter_mut()
+            .chain(self.shape.ask_depth.iter_mut())
+        {
+            *d /= n;
+        }
+        if self.shape.next_level_found > 0 {
+            self.shape.mean_next_level_gap = self.gap_sum / self.shape.next_level_found as f64;
+        }
+        self.shape
+    }
 }
 
 /// One side of one trade, as seen by the owner of that order.
@@ -669,6 +821,7 @@ struct Simulation {
     mid_step_sq_sum: f64,
     mid_step_max: f64,
     agent_markout: Vec<MarkoutTracker>,
+    shape: ShapeTracker,
     /// Orders placed by scored agents in the trust flow window: time and owner.
     recent_orders: VecDeque<(f64, AgentId)>,
     recent_counts: [u64; AGENT_SLOTS],
@@ -846,6 +999,7 @@ impl Simulation {
             agent_markout: (0..AGENT_SLOTS)
                 .map(|_| MarkoutTracker::new(horizon))
                 .collect(),
+            shape: ShapeTracker::new(),
             recent_orders: VecDeque::new(),
             recent_counts: [0; AGENT_SLOTS],
             placed_at: HashMap::new(),
@@ -950,6 +1104,7 @@ impl Simulation {
         if let (Some(b), Some(a)) = (book.best_bid(), book.best_ask()) {
             self.current_mid = (b as f64 + a as f64) / 2.0;
         }
+        self.shape.after_event(book);
         self.scorer.on_tick(self.current_mid);
 
         let trust = self.market_trust();
@@ -1157,6 +1312,7 @@ impl Simulation {
             self.mid_step_sq_sum += step * step;
             self.mid_step_max = self.mid_step_max.max(step.abs());
             self.prev_sample_mid = self.current_mid;
+            self.shape.sample(self.exchange.book(), self.current_mid);
             self.grid_sampled = k;
         }
     }
@@ -1258,6 +1414,7 @@ impl Simulation {
             adaptive_q_updates,
             agent_markouts,
             price_discovery,
+            book_shape: self.shape.finish(),
         }
     }
 }
@@ -1289,6 +1446,114 @@ fn slot(id: AgentId) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Order-flow imbalance by hand (Cont, Kukanov and Stoikov 2014, 2.1):
+    /// a bid queue that grows at the same price adds the new queue minus the
+    /// old; a higher bid adds its whole queue; a lower bid subtracts the old
+    /// queue; the ask side mirrors it; an empty side adds nothing.
+    #[test]
+    fn order_flow_imbalance_by_hand() {
+        let t = |b: Option<(i64, u64)>, a: Option<(i64, u64)>| (b, a);
+        let same = t(Some((99, 10)), Some((101, 20)));
+        assert_eq!(ofi_contribution(same, same), 0.0);
+        assert_eq!(
+            ofi_contribution(same, t(Some((99, 15)), Some((101, 20)))),
+            5.0
+        );
+        assert_eq!(
+            ofi_contribution(same, t(Some((100, 7)), Some((101, 20)))),
+            7.0
+        );
+        assert_eq!(
+            ofi_contribution(same, t(Some((98, 30)), Some((101, 20)))),
+            -10.0
+        );
+        assert_eq!(
+            ofi_contribution(same, t(Some((99, 10)), Some((101, 26)))),
+            -6.0
+        );
+        assert_eq!(
+            ofi_contribution(same, t(Some((99, 10)), Some((100, 4)))),
+            -4.0
+        );
+        assert_eq!(
+            ofi_contribution(same, t(Some((99, 10)), Some((102, 9)))),
+            20.0
+        );
+        assert_eq!(ofi_contribution(same, t(None, Some((101, 20)))), 0.0);
+        assert_eq!(ofi_contribution(t(None, None), same), 0.0);
+    }
+
+    /// The shape of a hand-built book: bids of 10 at 99 and 5 at 96, asks of
+    /// 7 at 101; depth by distance from each best price, the gap to the next
+    /// level, the spread, the mid and the OFI since the previous sample.
+    #[test]
+    fn book_shape_by_hand() {
+        let mut book = OrderBook::new();
+        for (id, side, price, quantity) in [
+            (1, Side::Bid, 99, 10),
+            (2, Side::Bid, 96, 5),
+            (3, Side::Ask, 101, 7),
+        ] {
+            book.add_limit_order(Order {
+                id,
+                agent_id: 1,
+                side,
+                price,
+                quantity,
+                timestamp: 0,
+            })
+            .unwrap_or_default();
+        }
+        // Before: the same asks, and only 4 lots bid at 99.
+        let mut before = OrderBook::new();
+        for (id, side, price, quantity) in [(5, Side::Bid, 99, 4), (6, Side::Ask, 101, 7)] {
+            before
+                .add_limit_order(Order {
+                    id,
+                    agent_id: 1,
+                    side,
+                    price,
+                    quantity,
+                    timestamp: 0,
+                })
+                .unwrap_or_default();
+        }
+        let mut tracker = ShapeTracker::new();
+        tracker.after_event(&before);
+        tracker.after_event(&book);
+        tracker.sample(&book, 100.0);
+        let mut one_sided = OrderBook::new();
+        one_sided
+            .add_limit_order(Order {
+                id: 4,
+                agent_id: 1,
+                side: Side::Ask,
+                price: 101,
+                quantity: 3,
+                timestamp: 0,
+            })
+            .unwrap_or_default();
+        tracker.after_event(&one_sided);
+        tracker.sample(&one_sided, 100.0);
+        let s = tracker.finish();
+        assert_eq!(s.samples, 2);
+        // Means over two samples: the bid side was empty in the second.
+        assert_eq!(s.bid_depth[0], 5.0);
+        assert_eq!(s.bid_depth[3], 2.5);
+        assert_eq!(s.bid_depth.iter().sum::<f64>(), 7.5);
+        assert_eq!((s.ask_depth[0], s.ask_depth[1]), (5.0, 0.0));
+        // Three non-empty sides; only the first sample's bid side has a second level, 3 ticks away.
+        assert_eq!((s.side_samples, s.next_level_found), (3, 1));
+        assert_eq!(s.mean_next_level_gap, 3.0);
+        assert_eq!(s.spread_counts[2], 1);
+        assert_eq!(s.one_sided_samples, 1);
+        assert_eq!(s.mids, vec![100.0, 100.0]);
+        // First sample: the bid queue at 99 grew from 4 to 10, +6. Second:
+        // the bid side emptied (nothing), the ask queue fell from 7 to 3 at
+        // 101: −3 + 7 = 4; each sample holds only the flow since the last.
+        assert_eq!(s.ofi, vec![6.0, 4.0]);
+    }
 
     /// The market maker's trust score weights each agent's score by its orders
     /// placed in the last `TRUST_FLOW_WINDOW` seconds; orders older than that

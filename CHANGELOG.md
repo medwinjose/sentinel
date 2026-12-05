@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Book shape in the run result (`SimResult::book_shape`), sampled every 0.1 s: depth by distance
+  from each best price, the gap to the next price level, the spread, the mid-price and the
+  order-flow imbalance at the best quotes. `sentinel_agents::stylised` computes mid changes,
+  pooled autocorrelations, excess kurtosis and least squares on the imbalance;
+  `sentinel-sim book-shape` prints them pooled over seeds, and `sentinel-sim run` prints a
+  summary.
 - Price-time priority limit order book in Rust (`sentinel-core`).
 - Hawkes-driven agents: noise trader, directional trader, spoofer, and a tabular Q-learning
   spoofer (`sentinel-agents`).
