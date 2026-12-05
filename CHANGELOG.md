@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `alloc_count`, a binary that counts heap allocations and bytes per order book operation on a
+  warm book with a counting global allocator; listed with its results in `docs/benchmarks.md`.
 - Book shape in the run result (`SimResult::book_shape`), sampled every 0.1 s: depth by distance
   from each best price, the gap to the next price level, the spread, the mid-price and the
   order-flow imbalance at the best quotes. `sentinel_agents::stylised` computes mid changes,
@@ -140,6 +142,10 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The order book stores each resting order once, in a slab with a linked queue per price level,
+  and maps order ids to slots: a cancel no longer scans the orders at its price, a partial fill
+  updates the one copy, and a new price level no longer allocates. Matching results are
+  unchanged (the differential test and the fingerprint tests pass unmodified).
 - The noise trader places each passive order d ticks behind the best price on its side, d = 0 to
   20 with probability proportional to (d + 1)^−1.6, from a generator of its own drawn after the
   order lifetimes'; it joined the best price before. Passive orders can be given a size range of

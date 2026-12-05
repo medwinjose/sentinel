@@ -77,7 +77,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 109 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 110 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -90,8 +90,9 @@ Results: planned.
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
-  69 to 99 ns and the 99th percentile 250 ns to 1.7 µs; a seeded mix of 100,000 orders and
-  cancels ran at 7.5 million operations per second ([details](docs/benchmarks.md)).
+  56 to 72 ns and the 99th percentile 94 to 243 ns; a seeded mix of 100,000 orders and cancels ran
+  at 16.2 to 16.5 million operations per second. Inserting and cancelling resting orders made no
+  heap allocation in a counted run ([details](docs/benchmarks.md)).
 - **CI.** On each push and pull request: `rustfmt`, `clippy` with warnings as errors (denying
   `unwrap`, `expect` and `panic!` outside tests), the Rust and Python tests, one pass of each
   benchmark, and `scripts/check-docs.sh`, which rejects unsupported performance or result wording.
@@ -190,9 +191,10 @@ Planned:
   millisecond): the sample cannot identify excitation faster than its 1 ms resolution, and a
   constant baseline rate does not describe it. Exchange data is not included in the
   repository.
-- Latency and throughput were measured on one laptop only, in-process. No claim is made about
-  memory allocation. Cancelling takes time proportional to the orders at that price: with about
-  1,000 orders per level, the 99th percentile of a cancel was 1.1 to 1.7 µs on Linux.
+- Latency and throughput were measured on one laptop only, in-process. An order that trades
+  allocates the vector of trades the book returns. On Windows an insert into a freshly built
+  book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's
+  previous design, while inserts on a warm book are faster; the cause has not been found.
 
 ## License
 
