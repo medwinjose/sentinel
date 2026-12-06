@@ -5,6 +5,10 @@ members = ["crates/agents",
 ]
 
 # Library and program code handles errors; engine/clippy.toml exempts tests.
+[workspace.lints.rust]
+# `cfg(kani)` marks the Kani proof harnesses (crates/core/src/book/proofs.rs).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
 [workspace.lints.clippy]
 expect_used = "deny"
 panic = "deny"
