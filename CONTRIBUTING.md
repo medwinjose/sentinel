@@ -28,6 +28,9 @@ cargo test --workspace
 cargo bench -p sentinel-core --bench lob_benchmark -- --test
 ```
 
+The Kani proofs of the order book (Linux or macOS, with Kani installed) run with
+`cargo kani -p sentinel-core`; CI runs them on every push.
+
 From `analysis/`, in a virtual environment with the package installed
 (`python -m pip install -e ".[dev]"`):
 

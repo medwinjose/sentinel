@@ -1,9 +1,11 @@
-# Formal specification of the order book (TLA+)
+# Formal verification of the order book
 
 The order book's behaviour, as its callers see it, is specified in TLA+ and model-checked with
 TLC on a bounded model. Behaviours generated from the specification are replayed through the
 Rust order book in its tests, so the specification and the implementation are checked against
-each other.
+each other. Separately, the Rust code of the book's queues and of matching within a price level
+is checked by bounded proofs with the Kani model checker
+([below](#bounded-proofs-on-the-rust-code-kani)).
 
 ## Files
 
@@ -121,3 +123,40 @@ cd engine && cargo test -p sentinel-core --test spec_conformance       # the rep
   by hand.
 - The replay covers the behaviours exported, not every behaviour of the book. The differential and
   property tests cover longer and larger runs.
+
+## Bounded proofs on the Rust code (Kani)
+
+[`engine/crates/core/src/book/proofs.rs`](../engine/crates/core/src/book/proofs.rs) holds proof
+harnesses for the [Kani](https://github.com/model-checking/kani) model checker, compiled only by
+`cargo kani`. Kani checks each harness for every value of its symbolic inputs within the stated
+bounds, and its unwinding checks fail if a loop could run longer than the bound.
+
+| Harness | What it proves | Bounds |
+|---|---|---|
+| `slab_queue_stays_well_formed` | Under any sequence of three insertions and removals, a price level's queue is a well-formed doubly linked list holding exactly the orders inserted and not removed, in arrival order, and the slab never holds more than three slots. | 3 operations; prices and quantities 1 to 3 |
+| `slab_reuses_the_freed_slot` | A slot freed by a removal is the next one an insertion uses, so the slab does not grow. | 3 insertions, 1 removal |
+| `level_fills_in_priority_and_conserves_quantity` | An incoming order of any quantity against a queue of three resting orders of any quantities and owners fills them in arrival order at the level's price, each fill as large as both orders allow, trades exactly the smaller of the incoming and the resting quantity, attributes every trade to both owners, removes exactly the orders it fills completely and reports their ids, and leaves a partly filled order first in the queue with the rest of its quantity. | incoming quantity 1 to 9; 3 resting orders, quantities 1 to 3 |
+
+All three verify with Kani 0.68.0 (CBMC 6.11.0) on Linux (WSL2) on one laptop, in about 1, 32
+and 23 seconds (61 s for all three with `cargo kani -p sentinel-core`). Each of four bugs planted
+in `book.rs` makes the harness named for it fail:
+
+| Planted bug | Harness | Failed check |
+|---|---|---|
+| A removal does not update the next order's backward link. | `slab_queue_stays_well_formed` | `slab.nodes[slot].prev == prev` |
+| A freed slot is never reused. | `slab_reuses_the_freed_slot` | `c == freed` |
+| A level is filled from its latest order. | `level_fills_in_priority_and_conserves_quantity` | `t.maker_order_id == k as u64 + 1` |
+| A filled order's id is not reported, so it would stay in the id index. | `level_fills_in_priority_and_conserves_quantity` | `n_filled == k` |
+
+Not proved: the choice of price levels (best price first, stopping at the incoming order's limit)
+and the id index. They are a `BTreeMap` and a `HashMap` from the standard library, which Kani
+cannot explore at these bounds: a harness that only inserted three ids into the `HashMap` and
+removed one ran out of 7 GB of memory. The book as a whole is covered by the differential test and
+by the replay of the TLA+ specification's behaviours above.
+
+```bash
+cd engine && cargo kani -p sentinel-core        # every harness (Linux or macOS)
+```
+
+The proofs run in CI with the same Kani version.
+

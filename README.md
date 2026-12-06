@@ -71,7 +71,7 @@ order carries its owner's id, which the book copies onto its trades. One runner,
 - [docs/market-maker.md](docs/market-maker.md): the quoting model and the execution metrics.
 - [docs/benchmarks.md](docs/benchmarks.md): latency and throughput of the order book.
 - [docs/formal-verification.md](docs/formal-verification.md): the TLA+ specification of the order
-  book and how it is checked against the code.
+  book, how it is checked against the code, and the Kani proofs on the Rust code.
 
 ## Results
 
@@ -95,6 +95,11 @@ Results: planned.
   Each of 8 bugs planted in the specification is caught by its property, and 400 behaviours
   generated from it replay through the Rust book with the same results
   ([details](docs/formal-verification.md)).
+- **Bounded proofs.** The Kani model checker proves, for all inputs within stated bounds, that a
+  price level's queue stays a well-formed list in arrival order, that freed slots are reused, and
+  that matching within a level fills in time priority, conserves quantity and attributes every
+  trade to both owners. Each of 4 bugs planted in the code is caught. Level selection and the id
+  index, standard library maps, are covered by the tests above instead.
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
@@ -156,12 +161,11 @@ Planned:
 
 1. A more credible simulator: a deeper book checked against the regularities of real order
    books.
-2. The matching engine: bounded machine-checked proofs of the book's invariants on the Rust code.
-3. Empirical market microstructure on licensed market data, and calibration of the simulator to it.
-4. The exchange as a fault-tolerant service: gateway, market-data feed, write-ahead log,
+2. Empirical market microstructure on licensed market data, and calibration of the simulator to it.
+3. The exchange as a fault-tolerant service: gateway, market-data feed, write-ahead log,
    replicated matching, Byzantine-fault-tolerant ordering and deterministic simulation testing.
-5. Market-making and execution research on a backtester with queue position.
-6. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
+4. Market-making and execution research on a backtester with queue position.
+5. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
    an adaptive spoofer.
 
 ## Limitations

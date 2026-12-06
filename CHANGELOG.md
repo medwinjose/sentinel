@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Kani proof harnesses for the order book's queues and for matching within a price level
+  (`engine/crates/core/src/book/proofs.rs`), run in CI by a new job; matching within a level now
+  reports filled order ids through a closure, so it can be proved without the id index.
 - A TLA+ specification of the order book (`spec/OrderBook.tla`) with invariants and step
   properties, a checker that runs TLC on a bounded model and on eight planted bugs
   (`spec/check.py`), 400 behaviours exported from it (`spec/traces.jsonl`), and a Rust test that
