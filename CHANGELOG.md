@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A market-data pipeline (`sentinel_analysis.data.l2_pipeline`) that replays Deribit level-2
+  incremental data into the best bid and ask, groups trades into aggressive-order events, checks
+  the replay against the exchange's snapshots, for crossed books and for gaps, and writes Parquet
+  files, one manifest per dataset and a quality report per day; an independent pandas check of
+  the snapshot comparison (`crosscheck.py`); described in `docs/data-pipeline.md`.
 - Kani proof harnesses for the order book's queues and for matching within a price level
   (`engine/crates/core/src/book/proofs.rs`), run in CI by a new job; matching within a level now
   reports filled order ids through a closure, so it can be proved without the id index.

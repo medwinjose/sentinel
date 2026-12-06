@@ -70,6 +70,8 @@ order carries its owner's id, which the book copies onto its trades. One runner,
   defender can see.
 - [docs/market-maker.md](docs/market-maker.md): the quoting model and the execution metrics.
 - [docs/benchmarks.md](docs/benchmarks.md): latency and throughput of the order book.
+- [docs/data-pipeline.md](docs/data-pipeline.md): rebuilding the book and the aggressive-order
+  events from level-2 data, and its checks.
 - [docs/formal-verification.md](docs/formal-verification.md): the TLA+ specification of the order
   book, how it is checked against the code, and the Kani proofs on the Rust code.
 
@@ -79,7 +81,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 111 Rust tests and 27 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 111 Rust tests and 39 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -161,7 +163,8 @@ Planned:
 
 1. A more credible simulator: a deeper book checked against the regularities of real order
    books.
-2. Empirical market microstructure on licensed market data, and calibration of the simulator to it.
+2. Empirical market microstructure on licensed market data (the pipeline that rebuilds the book
+   and the events is in place), and calibration of the simulator to it.
 3. The exchange as a fault-tolerant service: gateway, market-data feed, write-ahead log,
    replicated matching, Byzantine-fault-tolerant ordering and deterministic simulation testing.
 4. Market-making and execution research on a backtester with queue position.
@@ -202,6 +205,11 @@ Planned:
   millisecond): the sample cannot identify excitation faster than its 1 ms resolution, and a
   constant baseline rate does not describe it. Exchange data is not included in the
   repository.
+- The level-2 replay disagrees with every one of the 147 mid-day snapshots in the 12 days of
+  Deribit data: each follows a receive gap of at least 0.39 s in which nothing was received, so the
+  book is trusted only between snapshots, and no sequence numbers exist to detect a lost
+  message otherwise ([docs/data-pipeline.md](docs/data-pipeline.md)). Only the best bid and ask
+  are stored.
 - Latency and throughput were measured on one laptop only, in-process. An order that trades
   allocates the vector of trades the book returns. On Windows an insert into a freshly built
   book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's
