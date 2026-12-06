@@ -99,10 +99,13 @@ impl Slab {
 }
 
 /// Fills `order` against `level`'s queue from its head, at `price`, until
-/// either is used up; appends one trade per fill and removes filled orders.
+/// either is used up; appends one trade per fill, removes filled orders from
+/// the slab and passes each one's id to `filled` (the book drops it from its
+/// id index there; the proofs record it instead).
+#[inline]
 fn fill_level(
     slab: &mut Slab,
-    ids: &mut HashMap<u64, usize>,
+    mut filled: impl FnMut(u64),
     level: &mut Level,
     price: i64,
     order: &mut Order,
@@ -127,7 +130,7 @@ fn fill_level(
         if resting.quantity == 0 {
             let id = resting.id;
             slab.remove(level, slot);
-            ids.remove(&id);
+            filled(id);
         }
     }
 }
@@ -148,7 +151,16 @@ fn match_levels<'a>(
         if order.quantity == 0 || !crosses(price) {
             break;
         }
-        fill_level(slab, ids, level, price, order, trades);
+        fill_level(
+            slab,
+            |id| {
+                ids.remove(&id);
+            },
+            level,
+            price,
+            order,
+            trades,
+        );
         if level.is_empty() {
             emptied.push(price);
         }
