@@ -1,4 +1,4 @@
-# Empirical microstructure: order-flow imbalance, price impact, fill intensity and the micro-price
+# Empirical microstructure: order-flow imbalance, price impact, fill intensity, the micro-price and volatility
 
 Estimates on twelve days of Deribit BTC-PERPETUAL level-2 data (the first day of each month,
 2025-12-01 to 2026-11-01), rebuilt by the [market-data pipeline](data-pipeline.md). Real market
@@ -165,6 +165,89 @@ book; the dropped multi-tick moves are a likely reason, not tested.
 On simulated data in the tests, the micro-price overshoots at horizons shorter than the time the
 next few moves take, since it forecasts the mid after six moves; on these data about half a mid
 move occurs per second.
+
+## Volatility under microstructure noise
+
+```bash
+python -m sentinel_analysis.empirical.volatility \
+    --processed data/processed/tardis/deribit --out docs/evidence/volatility.json
+python -m sentinel_analysis.empirical.plot_volatility \
+    --json docs/evidence/volatility.json --out docs/figures/volatility-signature.svg
+python -m sentinel_analysis.empirical.volatility --recovery docs/evidence/volatility-recovery.json
+```
+
+Both JSON files are byte-identical across runs (6 s and 18 s on one laptop).
+
+**Method.** Each 30-minute clock block is cut at the segment boundaries of the rebuilt book;
+the 664 pieces that are at least 300 s long with at least 20 mid changes cover 11.7 of the 12
+days. Observations are the mid at each change (1,089,012 changes); calendar returns use the last
+mid before each whole second. Every estimate below is a quadratic variation (jumps included),
+pooled over pieces as a rate in ticks² per second, with block-bootstrap intervals (30-minute
+blocks, 1,000 resamples). Estimators:
+
+- realised variance at sampling intervals of 1 s to 600 s, averaged over all start offsets
+  (the signature plot);
+- the two-scales estimator with its small-sample adjustment (Zhang, Mykland and Aït-Sahalia,
+  2005);
+- a flat-top realised kernel with the Tukey-Hanning₂ kernel and the bandwidth rule
+  H = 5.74 ζ √n, as implemented by Hautsch and Podolskij (2010) after Barndorff-Nielsen, Hansen,
+  Lunde and Shephard; this is the primary estimate, fixed before the estimation;
+- pre-averaging with g(x) = min(x, 1 − x) in its finite-sample form (Hautsch and Podolskij,
+  2010), θ = 0.6;
+- the noise variance from the first-order autocovariance of tick returns, which is −ω² under
+  independent noise.
+
+**Checks on simulated prices with a known integrated variance** (1,600 pieces of 30 minutes per
+case, criteria written before the runs; results in
+[`docs/evidence/volatility-recovery.json`](evidence/volatility-recovery.json), and
+`analysis/tests/test_volatility.py` repeats the checks on fewer pieces). Mean relative error of
+each estimator:
+
+| Simulated case | Realised kernel | Pre-averaging | Two-scales | All changes | 1 s |
+|---|---|---|---|---|---|
+| No noise, 0.5 observations per second | −0.4 % | −0.4 % | −0.5 % | −0.1 % | −0.2 % |
+| Independent noise (ω² = 4 ticks²), half-tick rounding | +0.3 % | +0.3 % | −0.1 % | +20.3 % | +8.8 % |
+| Stale quotes (each quote moves 30 % of the way to the price), rounding | −2.1 % | −5.1 % | −57.6 % | −82.2 % | −61.9 % |
+| Variance rising from 20 to 200 ticks²/s, independent noise | +0.4 % | +0.4 % | −0.1 % | +14.8 % | +6.4 % |
+
+Pre-averaging missed its pre-set ±5 % criterion with stale quotes by 0.08 points; the two-scales
+estimator assumes independent noise and is not valid with stale quotes. The autocovariance
+estimate of the noise variance was within 5 % with independent noise and negative with stale
+quotes.
+
+**Results** ([figure](figures/volatility-signature.svg)):
+
+| Estimate | ticks² per second |
+|---|---|
+| Realised kernel (primary) | 131.4 [115.2, 150.4] |
+| Realised kernel, bandwidth × 2 and × 4 | 142.8 [125.5, 163.2], 149.9 [131.6, 171.9] |
+| Pre-averaging, θ = 0.6 (0.4, 0.8) | 119.5 [104.1, 138.2] (109.2, 126.4) |
+| Two-scales | 63.1 [55.1, 73.0] |
+| Realised variance at 1 s, 60 s, 300 s | 108.3 [94.5, 125.8], 145.6 [127.2, 168.0], 157.0 [131.7, 189.9] |
+| Realised variance over every mid change | 50.4 [43.1, 59.1] |
+
+- **The signature plot rises:** realised variance at 1 s is 0.69 [0.64, 0.74] of that at 300 s.
+  Mid returns are positively autocorrelated (first-order autocorrelation of tick returns
+  +0.125 [0.091, 0.158]), the opposite of what independent noise produces, and the
+  autocovariance estimate of the noise variance is negative (−5.9 ticks²). The mid behaves like
+  the stale-quote case, not like an efficient price plus independent noise, so no noise
+  variance is reported.
+- **The primary estimate is 131 ticks² per second**, an annualised volatility of 43 %
+  [40, 46] at the mean mid of 74,922 USD. It rises with the kernel's bandwidth toward the
+  sparse-sampling level (146 to 157 ticks²/s at 60 to 300 s): the dependence in the mid lasts
+  longer than the bandwidth rule allows (median 39 changes, about 36 s). Read 131 as a lower value;
+  these data put the rate between about 130 and 157 ticks² per second. The two-scales estimate
+  is far lower, as with stale quotes in simulation.
+- **By day** the rate ranges from 11.7 (2026-08-01) to 364 ticks² per second (2025-12-01), 15 % to
+  66 % annualised. On the first eight days the ratio of 1 s to 300 s realised variance is 0.42 to
+  0.73; on the last four it is 0.84 to 1.06. Exploratory and not explained.
+- **By UTC hour** (mean over days; descriptive, as the pattern was already seen above): lowest at
+  11:00 (48.7 [30.6, 67.6]), highest from 13:00 to 16:00 (196 to 249), when US markets open.
+- The market maker's σ² of 1 tick² per second is 0.8 % of the primary estimate. The simulator's
+  tick is not this market's tick, so this says only that the simulated fundamental is far calmer
+  per tick than this market.
+- Removing the one piece whose median spread exceeds ten ticks (the sparse hour of 2026-10-01)
+  leaves the estimates unchanged (131.6).
 
 ## Data properties found here
 

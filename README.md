@@ -90,7 +90,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 158 Rust tests and 76 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 158 Rust tests and 88 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -189,8 +189,8 @@ Planned:
    books.
 2. Empirical market microstructure on licensed market data, and calibration of the simulator to
    it. The pipeline that rebuilds the book is in place, and so are the first estimates
-   (order-flow imbalance, price impact, fill intensity, intraday pattern, and the micro-price
-   against other short-horizon forecasts of the mid):
+   (order-flow imbalance, price impact, fill intensity, intraday pattern, the micro-price
+   against other short-horizon forecasts of the mid, and volatility under microstructure noise):
    [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
 3. The exchange as a fault-tolerant service: write-ahead log, replicated matching,
    Byzantine-fault-tolerant ordering and deterministic simulation testing. The order-entry
@@ -226,8 +226,10 @@ Planned:
   1 s mid changes. Details and sources: [docs/stylised-facts.md](docs/stylised-facts.md).
 - On Deribit BTC-PERPETUAL data, the fill-intensity model λ(δ) = A·e^(−κδ) behind the market
   maker's quotes is rejected (most market orders stop at the touch, the rest have a heavy tail),
-  and the realised variance of 1 s mid changes is 41 to 206 ticks² per second by hour against the
-  market maker's σ² = 1 ([details](docs/empirical-microstructure.md)).
+  and the mid's variance rate is about 131 ticks² per second (realised kernel, 95 % interval 115
+  to 150; 49 to 249 by UTC hour) against the market maker's σ² = 1. Its high-frequency returns are
+  positively autocorrelated, so the usual model of an efficient price plus independent noise does
+  not describe it ([details](docs/empirical-microstructure.md)).
 - No hypothesis, test, sample size or multiple-comparison correction has been fixed; the sweep
   commands write per-seed outputs only.
 - The engine's arrival parameters are set by hand. The calibration recovers known parameters from
