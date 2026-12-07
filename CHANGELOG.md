@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The micro-price of the Deribit touch (`sentinel_analysis.empirical.microprice`), estimated by
+  Stoikov's Markov-chain method, and an out-of-sample comparison of the mid, the weighted mid,
+  the micro-price and an order-flow forecast of the mid change at 1, 10 and 60 s with
+  block-bootstrap intervals; results in `docs/evidence/microprice.json`, a figure drawn from
+  them (`plot_microprice`, `docs/figures/microprice.svg`) and a section of
+  `docs/empirical-microstructure.md`.
 - An order-entry gateway (`engine/crates/gateway`, crate `sentinel-gateway`, binary
   `sentinel-gateway`): a versioned binary protocol over TCP, sessions with sequence numbers,
   heartbeats, replay and resend after a reconnect, a client library, and an end-to-end test of
