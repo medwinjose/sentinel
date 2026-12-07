@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Microstructure estimates on the rebuilt Deribit data
+  (`sentinel_analysis.empirical.microstructure`): order-flow imbalance against mid changes,
+  book imbalance against the next mid move, fill intensity against distance, the intraday
+  pattern and a test of constant-rate arrivals, with a time-ordered train/test split and
+  block-bootstrap intervals; results in `docs/evidence/microstructure.json` and
+  `docs/empirical-microstructure.md`.
 - A C interface to the order book and the simulation runner (`engine/crates/ffi`, crate
   `sentinel-ffi`, built as a shared library) and a Python module that loads it with `ctypes`
   (`sentinel_analysis.engine`); runs from Python reproduce the fixed-seed fingerprints; described
