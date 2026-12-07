@@ -171,3 +171,12 @@ Run with `cargo test -p sentinel-gateway`.
   separately in the test. Reconnecting replays missed fills and resends a lost request once; a
   sequence gap ends the session; non-loopback addresses are refused; connections above the limit
   are closed.
+- `tests/feed.rs`: feed messages round-trip and keep their byte layouts; recovery cases written
+  out by hand (duplicates, a gap closed by retransmission, a tail gap found by a heartbeat,
+  repeated requests then a snapshot, snapshots out of order, stale or incomplete); and 20 seeded
+  runs in which eight subscribers read through channels that drop, duplicate and delay messages
+  in both directions, each ending with every subscriber's book equal to the engine's.
+- `tests/feed_tcp.rs`: eight subscribers over 127.0.0.1 with queues small enough to overflow end
+  with the engine's book; a subscriber that never reads holds up neither the order clients nor
+  the others; the server's heartbeats carry the last sequence number; non-loopback feed addresses
+  are refused; a malformed request closes the subscriber.
