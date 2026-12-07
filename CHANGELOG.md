@@ -183,6 +183,10 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The documentation check (`scripts/check-docs.sh`) also rejects labels of internal acceptance
+  criteria (such as M1 or V2) in comments, test names, keys and prose, and checks its own rules
+  against sample lines on every run. Test names, report keys and comments in the analysis
+  package no longer carry such labels.
 - The order book stores each resting order once, in a slab with a linked queue per price level,
   and maps order ids to slots: a cancel no longer scans the orders at its price, a partial fill
   updates the one copy, and a new price level no longer allocates. Matching results are

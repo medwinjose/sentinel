@@ -132,7 +132,8 @@ Results: planned.
   heap allocation in a counted run ([details](docs/benchmarks.md)).
 - **CI.** On each push and pull request: `rustfmt`, `clippy` with warnings as errors (denying
   `unwrap`, `expect` and `panic!` outside tests), the Rust and Python tests, one pass of each
-  benchmark, and `scripts/check-docs.sh`, which rejects unsupported performance or result wording.
+  benchmark, and `scripts/check-docs.sh`, which rejects unsupported performance or result wording
+  and internal labels.
 
 ## Quick start
 
