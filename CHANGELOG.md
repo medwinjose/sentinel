@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Volatility estimates of the Deribit mid (`sentinel_analysis.empirical.volatility`): realised
+  variance at sampling intervals from 1 s to 600 s (signature plot), the two-scales estimator,
+  a realised kernel, pre-averaging and the first-order autocovariance of tick returns, each
+  checked on simulated prices with a known integrated variance, with block-bootstrap intervals;
+  results in `docs/evidence/volatility.json` and the simulation check in
+  `docs/evidence/volatility-recovery.json` (option `--recovery`), a figure drawn from them
+  (`plot_volatility`, `docs/figures/volatility-signature.svg`) and a section of
+  `docs/empirical-microstructure.md`.
 - A market-data feed in the gateway (`sentinel_gateway::feed`, option `--feed`): sequenced
   trade and price-level messages, heartbeats, retransmission and snapshots, gap detection and
   book rebuild in the subscriber (`client::FeedSubscriber`), and one bounded queue per
