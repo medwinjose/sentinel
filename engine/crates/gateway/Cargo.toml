@@ -1,0 +1,15 @@
+[package]
+name = "sentinel-gateway"
+version = "0.1.0"
+edition = "2021"
+description = "Order-entry gateway over TCP with a binary protocol, in front of the SENTINEL order book"
+
+[lints]
+workspace = true
+
+[dependencies]
+sentinel-core = { path = "../core" }
+
+[dev-dependencies]
+proptest = "1.5.0"
+rand = "0.10.2"

@@ -645,6 +645,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sentinel-gateway"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "rand 0.10.2",
+ "sentinel-core",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
