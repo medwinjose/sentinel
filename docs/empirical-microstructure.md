@@ -233,7 +233,8 @@ quotes.
   the stale-quote case, not like an efficient price plus independent noise, so no noise
   variance is reported.
 - **The primary estimate is 131 ticks² per second**, an annualised volatility of 43 %
-  [40, 46] at the mean mid of 74,922 USD. It rises with the kernel's bandwidth toward the
+  [40, 46] at the mean mid of 74,922 USD (the market trades every day:
+  √(rate × 86,400 × 365) × 0.5 USD / mid). It rises with the kernel's bandwidth toward the
   sparse-sampling level (146 to 157 ticks²/s at 60 to 300 s): the dependence in the mid lasts
   longer than the bandwidth rule allows (median 39 changes, about 36 s). Read 131 as a lower value;
   these data put the rate between about 130 and 157 ticks² per second. The two-scales estimate
