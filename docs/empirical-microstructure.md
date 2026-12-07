@@ -1,9 +1,10 @@
-# Empirical microstructure: order-flow imbalance, price impact and fill intensity
+# Empirical microstructure: order-flow imbalance, price impact, fill intensity and the micro-price
 
 Estimates on twelve days of Deribit BTC-PERPETUAL level-2 data (the first day of each month,
 2025-12-01 to 2026-11-01), rebuilt by the [market-data pipeline](data-pipeline.md). Real market
 data, not simulation. Every estimate, model and split below was written down before the
-estimation, and each is reported whatever it showed. Only derived statistics are published; the
+estimation, except where a paragraph is marked exploratory, and each is reported whatever it
+showed. Only derived statistics are published; the
 raw data stay local under the provider's licence.
 
 ```
@@ -104,6 +105,67 @@ rebuilt book, the variance of the aggressive-order count is 46 to 378 times its 
 on all 12 days after Holm's correction at 5 %. The test does not separate clustering (Hawkes
 excitation) from a baseline that varies over the day; both are present in the hourly profile.
 
+## Micro-price and short-horizon prediction
+
+```bash
+python -m sentinel_analysis.empirical.microprice     --processed data/processed/tardis/deribit --out docs/evidence/microprice.json
+python -m sentinel_analysis.empirical.plot_microprice     --json docs/evidence/microprice.json --out docs/figures/microprice.svg
+```
+
+**Method.** The micro-price follows Stoikov's method as given in his public notebook
+(`sstoikov/microprice`): the state is the imbalance I = bid size / (bid size + ask size) in ten
+buckets and the spread (1 or 2 ticks); each touch row is one step of a Markov chain; the
+expected mid change over the next six mid moves, G*, is computed from the transitions without a
+move, the moves of −1, −½, +½ and +1 tick, and the states the moves lead to, with the data
+mirrored (bid and ask swapped). Moves larger than one tick are dropped, as in the method. The
+bucket edges are deciles of the pooled values I and 1 − I, so the mirror of a bucket is exact.
+Estimated on the six training days; a spread above two ticks gets no adjustment.
+
+Four point forecasts of the mid change over h seconds are compared on the six test days, on a
+1 s grid of start times whose window [s − h, s + h] lies inside one segment: the mid (no
+change), the weighted mid ((I − ½) × spread), the micro-price (G* of the state) and a linear
+forecast from the order-flow imbalance of the preceding h seconds (fitted on the training
+days). Score: mean squared error; skill = 1 − MSE / MSE of the mid. Intervals: block bootstrap
+with 30-minute blocks, 1,000 resamples. The comparison of the micro-price with each other
+forecast at each horizon (9 tests) was fixed before the estimation, with Holm's correction at
+5 %.
+
+**The micro-price is smaller than the weighted mid.** At a one-tick spread its adjustment runs
+from −0.20 to +0.20 ticks across the buckets, where the weighted mid's runs from −0.50 to +0.49;
+at two ticks, −0.50 to +0.50 against −0.99 to +0.99 ([figure](figures/microprice.svg)). Of the
+mid moves from states inside the state space on the training days, 71 % (168,072 of 236,332)
+were larger than one tick and were dropped by the method: on this instrument the touch moves
+mostly by several ticks at once.
+
+| h | test intervals | variance of the change (ticks²) | skill, micro-price | skill, weighted mid | skill, OFI |
+|---|---|---|---|---|---|
+| 1 s | 507,844 | 64.7 | 0.47 % [0.43, 0.52] | −41 % [−120, 0.8] | 0.34 % [−0.29, 0.91] |
+| 10 s | 505,846 | 767 | 0.14 % [0.12, 0.16] | −3.2 % [−9.8, 0.4] | 0.19 % [−0.34, 0.67] |
+| 60 s | 495,033 | 4,787 | 0.03 % [0.03, 0.04] | −0.43 % [−1.5, 0.14] | −0.36 % [−0.80, 0.05] |
+
+- **Micro-price against the mid: better at every horizon** (MSE lower by 0.31 ticks² [0.27,
+  0.34] at 1 s, 1.03 [0.94, 1.13] at 10 s, 1.54 [1.34, 1.75] at 60 s; Holm rejects at each).
+  The gain is a small share of the variance of the change, which large jumps dominate. The
+  forecast's sign was right for 71 % of the 1 s intervals in which both it and the mid change
+  were non-zero.
+- **Micro-price against the weighted mid: no supported difference.** The weighted mid's mean
+  error is larger (by 22 to 27 ticks² across horizons), but its errors come from the 2.2 % of
+  intervals that start with a wide spread, where (I − ½) × spread is large; the intervals
+  include zero (p = 0.20, 0.23, 0.29).
+- **Micro-price against the OFI forecast: no supported difference** at any horizon (p = 0.67,
+  0.85, 0.06).
+
+**Exploratory, chosen after the comparison above was seen:** on the intervals that start with
+a spread of one or two ticks (97.8 % of them), the weighted mid beats the micro-price at every
+horizon: skill 1.26 % [1.15, 1.37] against 0.53 % at 1 s, 0.37 % against 0.14 % at 10 s,
+0.09 % against 0.03 % at 60 s (differences in MSE 0.44 [0.39, 0.49], 1.64 [1.48, 1.79] and
+2.47 [2.13, 2.81] ticks²). The micro-price as estimated here is too small an adjustment for this
+book; the dropped multi-tick moves are a likely reason, not tested.
+
+On simulated data in the tests, the micro-price overshoots at horizons shorter than the time the
+next few moves take, since it forecasts the mid after six moves; on these data about half a mid
+move occurs per second.
+
 ## Data properties found here
 
 - **Trades inside the recorded spread.** 9.3 % of aggressive orders (66,878 of 722,697) print
@@ -118,7 +180,7 @@ excitation) from a baseline that varies over the day; both are present in the ho
 
 ## What these estimates are not
 
-One instrument on one exchange, twelve non-consecutive days. The OFI and imbalance results
-describe the best quotes only (the pipeline stores no deeper levels). The fill-intensity
+One instrument on one exchange, twelve non-consecutive days. The OFI, imbalance and micro-price
+results describe the best quotes only (the pipeline stores no deeper levels). The fill-intensity
 estimate ignores queue position: a quote at a level that an order reaches may still be behind
 other orders.
