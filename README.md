@@ -84,7 +84,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 118 Rust tests and 52 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 118 Rust tests and 66 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -167,8 +167,10 @@ Planned:
 
 1. A more credible simulator: a deeper book checked against the regularities of real order
    books.
-2. Empirical market microstructure on licensed market data (the pipeline that rebuilds the book
-   and the events is in place), and calibration of the simulator to it.
+2. Empirical market microstructure on licensed market data, and calibration of the simulator to
+   it. The pipeline that rebuilds the book is in place, and so are the first estimates
+   (order-flow imbalance, price impact, fill intensity, intraday pattern):
+   [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
 3. The exchange as a fault-tolerant service: gateway, market-data feed, write-ahead log,
    replicated matching, Byzantine-fault-tolerant ordering and deterministic simulation testing.
 4. Market-making and execution research on a backtester with queue position.
@@ -200,6 +202,10 @@ Planned:
   variance was 6.2 to 11.3 ticks² per second, against 1 for V, with changes of up to 21.5 ticks
   between samples 0.1 s apart, and order-flow imbalance explains 12 to 15 % of the variance of
   1 s mid changes. Details and sources: [docs/stylised-facts.md](docs/stylised-facts.md).
+- On Deribit BTC-PERPETUAL data, the fill-intensity model λ(δ) = A·e^(−κδ) behind the market
+  maker's quotes is rejected (most market orders stop at the touch, the rest have a heavy tail),
+  and the realised variance of 1 s mid changes is 41 to 206 ticks² per second by hour against the
+  market maker's σ² = 1 ([details](docs/empirical-microstructure.md)).
 - No hypothesis, test, sample size or multiple-comparison correction has been fixed; the sweep
   commands write per-seed outputs only.
 - The engine's arrival parameters are set by hand. The calibration recovers known parameters from
