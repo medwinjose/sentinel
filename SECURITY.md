@@ -13,7 +13,11 @@ handle credentials.
   port and refuses to bind any address that is not a loopback address (127.0.0.1 by default), so
   only processes on the same machine can connect. It has no authentication: any local process can
   log on as any client id. Its per-client records and inbound queue are held in memory without a
-  bound, so a local client can exhaust memory. With `--feed` it opens a second port, under the same
+  bound, so a local client can exhaust memory. With `--wal DIR` it writes a log of every applied
+  request and snapshots of its state to DIR, without a bound on their size; the files are
+  checksummed against accidental corruption but neither encrypted nor authenticated, so anyone
+  who can write to DIR can change the state the gateway recovers
+  ([docs/durability.md](docs/durability.md)). With `--feed` it opens a second port, under the same
   loopback-only rule, for a market-data feed without authentication; each subscriber's queue is
   bounded. Its tests open ports on 127.0.0.1 only. The protocol is described in
   [docs/protocol.md](docs/protocol.md).

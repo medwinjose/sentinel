@@ -67,8 +67,10 @@ order carries its owner's id, which the book copies onto its trades. One runner,
 (`sentinel-ffi`) gives Python research code the same book and runner. An order-entry gateway
 (`sentinel-gateway`) serves the book over TCP on a loopback address, with a binary protocol,
 sessions, sequence numbers and replay after a reconnect, and can publish a sequenced
-market-data feed from which subscribers rebuild the book and recover lost messages; the
-simulation does not use it yet.
+market-data feed from which subscribers rebuild the book and recover lost messages. With a log
+directory it appends every applied request to a checksummed write-ahead log before sending any
+report of it, and rebuilds its state after a restart from a snapshot and the log. The
+simulation does not use the gateway yet.
 
 - [docs/architecture.md](docs/architecture.md): what each component does today.
 - [docs/threat-model.md](docs/threat-model.md): what each agent observes and does, and what the
@@ -83,6 +85,8 @@ simulation does not use it yet.
   runner from Python.
 - [docs/protocol.md](docs/protocol.md): the order-entry gateway and the market-data feed, their
   message formats, session rules and recovery.
+- [docs/durability.md](docs/durability.md): the write-ahead log, its sync policies and what
+  survives a crash, snapshots, recovery, and the log's throughput.
 
 ## Results
 
@@ -90,7 +94,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 158 Rust tests and 89 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 174 Rust tests and 89 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -124,6 +128,12 @@ Results: planned.
   same way, and one that never reads holds up neither the order clients nor the other
   subscribers. Each of 14 bugs planted in the sequence checks, the snapshot assembly, the
   retransmission, the level updates and the server's heartbeats made a test fail.
+- **Write-ahead log.** A 300-record log cut at each of its 17,084 byte offsets recovers exactly
+  the records before the cut, and every one of 8,508 single-bit flips in a log is reported as an
+  error naming the file. In 60 seeded crash images per sync policy, the recovered state equals
+  that of a gateway fed the recovered requests; under the policy that syncs every batch, no
+  acknowledged request was lost. Each of 9 bugs planted in the checks, the sync, the snapshots
+  and the order of logging and sending made a test fail ([details](docs/durability.md)).
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
@@ -192,9 +202,10 @@ Planned:
    (order-flow imbalance, price impact, fill intensity, intraday pattern, the micro-price
    against other short-horizon forecasts of the mid, and volatility under microstructure noise):
    [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
-3. The exchange as a fault-tolerant service: write-ahead log, replicated matching,
-   Byzantine-fault-tolerant ordering and deterministic simulation testing. The order-entry
-   gateway and the market-data feed are in place ([docs/protocol.md](docs/protocol.md)).
+3. The exchange as a fault-tolerant service: replicated matching, Byzantine-fault-tolerant
+   ordering and deterministic simulation testing. The order-entry gateway, the market-data feed
+   and the write-ahead log are in place ([docs/protocol.md](docs/protocol.md),
+   [docs/durability.md](docs/durability.md)).
 4. Market-making and execution research on a backtester with queue position.
 5. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
    an adaptive spoofer.
@@ -248,8 +259,10 @@ Planned:
   allocates the vector of trades the book returns. On Windows an insert into a freshly built
   book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's
   previous design, while inserts on a warm book are faster; the cause has not been found.
-- The gateway keeps the book, its sessions and their reports in memory only, without a bound and
-  without authentication; a restart loses them. Its latency has not been measured.
+- The gateway has no authentication, and its sessions, their reports and the used client order
+  ids grow without a bound, in memory and in its snapshots. Without a log directory a restart
+  loses them; with one, the log grows without bound (no compaction yet), and an append synced
+  on every batch took a median of 1 to 2.4 ms on one laptop. Its latency has not been measured.
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber whose queue stays full under sustained load stays in recovery until the load drops.

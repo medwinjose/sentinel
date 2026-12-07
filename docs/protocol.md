@@ -149,8 +149,9 @@ cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0
   when it is full; a subscriber whose queue stays full under sustained load stays in recovery
   until the load drops. There is no authentication on the feed either.
 - The record of reports per client, the set of used client order ids and the inbound queue are
-  held in memory and are not bounded. Nothing is written to disk: a restart loses every session
-  and the book. Planned: a write-ahead log of sequenced requests, and per-client rate and
+  held in memory and are not bounded. Without a log directory a restart loses every session and
+  the book; with one (`--wal`), every applied request is logged before its reports are sent and
+  the state is recovered at start ([durability.md](durability.md)). Planned: per-client rate and
   position limits before the book.
 - There is no authentication: any local process can log on as any client id.
 - Latency through the gateway has not been measured.
