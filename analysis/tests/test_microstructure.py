@@ -1,5 +1,5 @@
 """Tests of the microstructure estimators on hand-made and synthetic data with
-known answers (criteria D1 and S1–S4, written before the real-data run)."""
+known answers (each criterion written before the real-data run)."""
 
 import math
 

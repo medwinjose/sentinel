@@ -20,7 +20,7 @@ from sentinel_analysis.empirical.microstructure import US, Touch, state_index
 
 
 def test_hand_computed_single_state():
-    # M1: P(stay) = 0.5, P(+1) = 0.3, P(−1) = 0.2, always back to state 0.
+    # P(stay) = 0.5, P(+1) = 0.3, P(−1) = 0.2, always back to state 0.
     dm = np.array([0.0] * 5 + [1.0] * 3 + [-1.0] * 2)
     x = np.zeros(10, dtype=int)
     mp = estimate(x, x.copy(), dm, n_imb=1, n_spread=1, symmetrise=False)
@@ -31,7 +31,6 @@ def test_hand_computed_single_state():
 
 
 def test_symmetrised_estimate_is_antisymmetric():
-    # M2
     rng = np.random.default_rng(1)
     n_imb, n_spread, n = 4, 2, 5000
     x = rng.integers(0, n_imb * n_spread, n)
@@ -145,7 +144,6 @@ def _two_segments():
 
 
 def test_eval_starts_respect_segments():
-    # M4
     t = _two_segments()
     for h in (1, 10):
         s = eval_starts(t, h)
@@ -182,7 +180,6 @@ def _imbalance_stream(n, rng, seg0=0):
 
 
 def test_micro_price_beats_the_mid_when_imbalance_predicts():
-    # M5
     rng = np.random.default_rng(5)
     tr_t, te_t = _imbalance_stream(60_000, rng, 0), _imbalance_stream(60_000, rng, 1)
     sp = np.rint(tr_t.ap - tr_t.bp)

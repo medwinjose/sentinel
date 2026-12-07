@@ -163,7 +163,7 @@ def process_day(day: str, raw_dir: str, out_dir: str, verify_raw: bool = True) -
 
     snaps = rec.snapshots
     mid_day = [s for s in snaps if not s.initial]
-    # V1: every mid-day snapshot agrees, or has a silence of at least GAP_US right before it.
+    # Every mid-day snapshot agrees, or has a silence of at least GAP_US right before it.
     v1_failures = [
         s.local_timestamp
         for s in mid_day
