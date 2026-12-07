@@ -91,6 +91,11 @@ impl Gateway {
         &self.exchange
     }
 
+    /// For taking the market data after requests are applied.
+    pub fn exchange_mut(&mut self) -> &mut Exchange {
+        &mut self.exchange
+    }
+
     pub fn into_exchange(self) -> Exchange {
         self.exchange
     }

@@ -10,6 +10,16 @@ use sentinel_core::order::{Order, Side, MAX_ORDER_QUANTITY};
 
 use crate::protocol::{RejectReason, Report, Request, SIDE_ASK, SIDE_BID};
 
+/// A trade as the market-data feed reports it: price and quantity, the
+/// incoming order's side and the match id the fills carry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MdTrade {
+    pub price: i64,
+    pub quantity: u64,
+    pub aggressor: u8,
+    pub match_id: u64,
+}
+
 /// A client's resting order.
 #[derive(Clone, Copy, Debug)]
 struct Live {
@@ -34,6 +44,10 @@ pub struct Exchange {
     used: HashSet<(u32, u64)>,
     /// Requests in the order they were applied, when recording is on.
     log: Option<Vec<(u32, Request)>>,
+    /// Trades and touched price levels (side code, price) since the last
+    /// call of `take_market_data`.
+    md_trades: Vec<MdTrade>,
+    md_levels: Vec<(u8, i64)>,
 }
 
 fn side_of(code: u8) -> Option<Side> {
@@ -41,6 +55,13 @@ fn side_of(code: u8) -> Option<Side> {
         SIDE_BID => Some(Side::Bid),
         SIDE_ASK => Some(Side::Ask),
         _ => None,
+    }
+}
+
+fn side_code(side: Side) -> u8 {
+    match side {
+        Side::Bid => SIDE_BID,
+        Side::Ask => SIDE_ASK,
     }
 }
 
@@ -61,6 +82,15 @@ impl Exchange {
 
     pub fn book(&self) -> &OrderBook {
         &self.book
+    }
+
+    /// The trades and the price levels touched since the last call, for the
+    /// market-data feed; the levels' totals are to be read from the book.
+    pub fn take_market_data(&mut self) -> (Vec<MdTrade>, Vec<(u8, i64)>) {
+        (
+            std::mem::take(&mut self.md_trades),
+            std::mem::take(&mut self.md_levels),
+        )
     }
 
     /// Applies one request of `client`; returns the reports, each addressed
@@ -170,6 +200,9 @@ impl Exchange {
     /// quantity it still had.
     fn remove_resting(&mut self, order_id: u64) -> u64 {
         let left = self.book.order(order_id).map_or(0, |o| o.quantity);
+        if let Some(o) = self.book.order(order_id) {
+            self.md_levels.push((side_code(o.side), o.price));
+        }
         // The maps only hold resting orders, so the cancel finds it.
         let _ = self.book.cancel_order(order_id);
         if let Some(live) = self.by_order.remove(&order_id) {
@@ -215,9 +248,18 @@ impl Exchange {
             Err(_) => return,
         };
         let mut remaining = quantity;
+        self.md_levels.push((side, price));
         for t in &trades {
             self.next_match_id += 1;
             remaining -= t.quantity;
+            self.md_levels
+                .push((side_code(book_side.opposite()), t.price));
+            self.md_trades.push(MdTrade {
+                price: t.price,
+                quantity: t.quantity,
+                aggressor: side,
+                match_id: self.next_match_id,
+            });
             if let Some(maker) = self.by_order.get(&t.maker_order_id).copied() {
                 let maker_left = self.book.order(t.maker_order_id).map_or(0, |o| o.quantity);
                 out.push((

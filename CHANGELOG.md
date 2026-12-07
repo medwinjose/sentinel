@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A market-data feed in the gateway (`sentinel_gateway::feed`, option `--feed`): sequenced
+  trade and price-level messages, heartbeats, retransmission and snapshots, gap detection and
+  book rebuild in the subscriber (`client::FeedSubscriber`), and one bounded queue per
+  subscriber; described in `docs/protocol.md`. The order book reports the total quantity at one
+  price (`OrderBook::level_quantity`).
 - The micro-price of the Deribit touch (`sentinel_analysis.empirical.microprice`), estimated by
   Stoikov's Markov-chain method, and an out-of-sample comparison of the mid, the weighted mid,
   the micro-price and an order-flow forecast of the mid change at 1, 10 and 60 s with

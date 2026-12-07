@@ -6,6 +6,7 @@
 
 pub mod client;
 pub mod exchange;
+pub mod feed;
 pub mod gateway;
 pub mod protocol;
 pub mod server;

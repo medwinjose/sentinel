@@ -101,10 +101,53 @@ logon.
 - The server sends a Heartbeat when it has sent nothing for one interval and ends a session with
   `Timeout` when it has received nothing for two.
 
+## Market-data feed
+
+With `--feed ADDR` (also a loopback address only) the server publishes the book's changes to any
+number of subscribers on a second port, in the same framing. The feed carries no client ids or
+order ids: only trades and the total quantity at each price level.
+
+```bash
+cd engine
+cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0.1:7001 --feed 127.0.0.1:7002
+```
+
+| Type | Name | Body (bytes) | Fields |
+|---|---|---|---|
+| 0xA1 | Trade | 33 | sequence u64, price i64, quantity u64, aggressor side u8, match id u64 |
+| 0xA2 | Level | 25 | sequence u64, side u8, price i64, total quantity at the price u64 (0: the level is empty) |
+| 0xA3 | Heartbeat | 8 | last sequence number published u64 |
+| 0xA4 | SnapshotStart | 12 | as of sequence u64, number of levels u32 |
+| 0xA5 | SnapshotLevel | 29 | as of sequence u64, index u32, side u8, price i64, quantity u64 |
+| 0x21 | RequestSnapshot | 0 | (subscriber to server) |
+| 0x22 | RequestRetransmit | 16 | from u64, to u64 (subscriber to server) |
+
+- **Publishing.** After each request the core applies, it sends one Trade per trade and one Level
+  for each price level whose total changed, numbered 1, 2, 3, … across the feed. A level's total
+  is read from the book after the request, so several changes to one level within a request give
+  one message. The server sends a Heartbeat every 50 ms by default.
+- **Recovery.** The server keeps the last 4,096 messages. A subscriber that sees a sequence number
+  above the next one it expects, or a heartbeat that says more was published, has a gap: it keeps
+  the later messages and asks for the missing range. The server answers with those messages if it
+  still holds them, otherwise with a snapshot of every level, numbered as of the last message
+  published. A subscriber asks again after 50 ms without an answer, and asks for a snapshot after
+  three unanswered requests or when it holds more than 10,000 messages ahead of a gap. Duplicates
+  are ignored; snapshot levels carry their index, so a snapshot is complete when all its levels
+  have arrived in any order, and one older than the subscriber's book is ignored.
+- **Fan-out.** Each subscriber has its own writer thread and a bounded queue (4,096 batches by
+  default). When a subscriber's queue is full, the batch is dropped for that subscriber only, and
+  it recovers as above; the core never waits for a subscriber.
+- `sentinel_gateway::feed` holds the publisher and the subscriber's book rebuild as state machines
+  without input or output; `client::FeedSubscriber` connects one to a socket.
+- Trades missed in a gap that is closed by a snapshot are not sent again; the levels are.
+
 ## Limits
 
 - The server refuses to bind an address that is not a loopback address, and accepts at most 64
-  connections by default; further connections are closed at once.
+  connections by default, and at most 64 feed subscribers; further connections are closed at once.
+- Answers to feed requests go through the same bounded queue as live messages and are dropped
+  when it is full; a subscriber whose queue stays full under sustained load stays in recovery
+  until the load drops. There is no authentication on the feed either.
 - The record of reports per client, the set of used client order ids and the inbound queue are
   held in memory and are not bounded. Nothing is written to disk: a restart loses every session
   and the book. Planned: a write-ahead log of sequenced requests, and per-client rate and

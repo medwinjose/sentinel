@@ -9,6 +9,7 @@ use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::feed::{FeedClient, FeedConfig, FeedMsg, FeedRequest};
 use crate::protocol::{ClientMsg, FrameBuffer, Request, ServerMsg};
 
 pub struct Client {
@@ -251,5 +252,67 @@ impl Client {
             ErrorKind::TimedOut,
             "no logout acknowledgement",
         ))
+    }
+}
+
+/// A blocking subscriber of the market-data feed: reads the feed, rebuilds
+/// the book with a [`FeedClient`], and sends its requests for missing
+/// messages and snapshots.
+pub struct FeedSubscriber {
+    stream: TcpStream,
+    frames: FrameBuffer,
+    client: FeedClient,
+    started: Instant,
+}
+
+impl FeedSubscriber {
+    pub fn connect(addr: SocketAddr, cfg: FeedConfig) -> io::Result<Self> {
+        let stream = open(addr)?;
+        let mut s = Self {
+            stream,
+            frames: FrameBuffer::default(),
+            client: FeedClient::new(cfg),
+            started: Instant::now(),
+        };
+        let first = s.client.start(0);
+        s.send(&first)?;
+        Ok(s)
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn send(&mut self, reqs: &[FeedRequest]) -> io::Result<()> {
+        for r in reqs {
+            write_all(&mut self.stream, &r.encode())?;
+        }
+        Ok(())
+    }
+
+    /// Handles what arrives within `timeout`, then the
+    /// client's timers. An error means the connection is unusable.
+    pub fn poll(&mut self, timeout: Duration) -> io::Result<()> {
+        let mut buf = [0u8; 8192];
+        if let Some(n) = read_within(&mut self.stream, &mut buf, timeout)? {
+            self.frames.push(&buf[..n]);
+        }
+        while let Some(frame) = self
+            .frames
+            .next_frame()
+            .map_err(|e| protocol_error(e.to_string()))?
+        {
+            let msg = FeedMsg::decode(&frame).map_err(|e| protocol_error(e.to_string()))?;
+            let now = self.now_ms();
+            let reqs = self.client.on_msg(msg, now);
+            self.send(&reqs)?;
+        }
+        let now = self.now_ms();
+        let reqs = self.client.on_tick(now);
+        self.send(&reqs)
+    }
+
+    pub fn client(&self) -> &FeedClient {
+        &self.client
     }
 }

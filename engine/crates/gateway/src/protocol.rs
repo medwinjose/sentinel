@@ -198,33 +198,33 @@ const T_S_HEARTBEAT: u8 = 0x86;
 const T_S_LOGOUT: u8 = 0x87;
 
 /// Little-endian writer for one frame.
-struct Writer(Vec<u8>);
+pub(crate) struct Writer(Vec<u8>);
 
 impl Writer {
-    fn new(msg_type: u8) -> Self {
+    pub(crate) fn new(msg_type: u8) -> Self {
         Self(vec![0, 0, VERSION, msg_type])
     }
-    fn u8(mut self, v: u8) -> Self {
+    pub(crate) fn u8(mut self, v: u8) -> Self {
         self.0.push(v);
         self
     }
-    fn u16(mut self, v: u16) -> Self {
+    pub(crate) fn u16(mut self, v: u16) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    fn u32(mut self, v: u32) -> Self {
+    pub(crate) fn u32(mut self, v: u32) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    fn u64(mut self, v: u64) -> Self {
+    pub(crate) fn u64(mut self, v: u64) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    fn i64(mut self, v: i64) -> Self {
+    pub(crate) fn i64(mut self, v: i64) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    fn finish(mut self) -> Vec<u8> {
+    pub(crate) fn finish(mut self) -> Vec<u8> {
         // Every body is fixed and far below MAX_FRAME, so the length fits.
         let len = (self.0.len() - 2) as u16;
         self.0[..2].copy_from_slice(&len.to_le_bytes());
@@ -233,7 +233,7 @@ impl Writer {
 }
 
 /// Little-endian reader over a body whose size was checked first.
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl Reader<'_> {
     fn take<const N: usize>(&mut self) -> [u8; N] {
@@ -243,19 +243,19 @@ impl Reader<'_> {
         self.0 = &self.0[n..];
         out
     }
-    fn u8(&mut self) -> u8 {
+    pub(crate) fn u8(&mut self) -> u8 {
         self.take::<1>()[0]
     }
-    fn u16(&mut self) -> u16 {
+    pub(crate) fn u16(&mut self) -> u16 {
         u16::from_le_bytes(self.take())
     }
-    fn u32(&mut self) -> u32 {
+    pub(crate) fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.take())
     }
-    fn u64(&mut self) -> u64 {
+    pub(crate) fn u64(&mut self) -> u64 {
         u64::from_le_bytes(self.take())
     }
-    fn i64(&mut self) -> i64 {
+    pub(crate) fn i64(&mut self) -> i64 {
         i64::from_le_bytes(self.take())
     }
 }
@@ -479,7 +479,7 @@ impl ServerMsg {
     }
 }
 
-fn header(content: &[u8]) -> Result<(u8, &[u8]), DecodeError> {
+pub(crate) fn header(content: &[u8]) -> Result<(u8, &[u8]), DecodeError> {
     if content.len() < 2 || content.len() > MAX_FRAME {
         return Err(DecodeError::BadLength(content.len()));
     }
