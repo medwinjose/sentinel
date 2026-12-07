@@ -6,10 +6,18 @@ No version has been released. Only the current `master` branch is maintained.
 
 ## Scope
 
-SENTINEL is an offline simulator and analysis pipeline. It does not trade, place orders on any
-exchange or handle credentials. The Rust code opens no network connection and no listening port.
-The only network activity is `analysis/sentinel_analysis/data/fetch_binance_l2.py`, which reads
-Binance's public market-data REST endpoints (one Python test calls it).
+SENTINEL is a simulator and analysis pipeline. It does not trade, place orders on any exchange or
+handle credentials.
+
+- The order-entry gateway (`engine/crates/gateway`, binary `sentinel-gateway`) listens on a TCP
+  port and refuses to bind any address that is not a loopback address (127.0.0.1 by default), so
+  only processes on the same machine can connect. It has no authentication: any local process can
+  log on as any client id. Its per-client records and inbound queue are held in memory without a
+  bound, so a local client can exhaust memory. Its tests open ports on 127.0.0.1 only. The
+  protocol is described in [docs/protocol.md](docs/protocol.md).
+- No other Rust code opens a network connection or a port.
+- `analysis/sentinel_analysis/data/fetch_binance_l2.py` reads Binance's public market-data REST
+  endpoints (one Python test calls it).
 
 ## Reporting a vulnerability
 

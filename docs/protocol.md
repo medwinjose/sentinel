@@ -1,0 +1,130 @@
+# Order-entry gateway and protocol
+
+The crate `sentinel-gateway` (`engine/crates/gateway`) puts the order book behind a TCP service.
+Clients log on, send new orders, cancels and replaces, and receive acknowledgements, rejects and
+fills. The book stays single-threaded: one core thread takes every request from a single inbound
+queue and applies it in order. The server binds loopback addresses only.
+
+```bash
+cd engine
+cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0.1:7001
+```
+
+The binary prints the address it listens on and runs until stopped. A Rust client is in
+`sentinel_gateway::client`.
+
+## Components
+
+| Module | Role |
+|---|---|
+| `protocol` | Message types, the binary encoding and decoding, and a buffer that cuts a byte stream into frames. |
+| `exchange` | The order book with the gateway's bookkeeping: exchange order ids, each client's order ids, match ids, and the reports each request produces. |
+| `gateway` | The session layer as a state machine without input or output: it takes bytes and the time from a connection and returns frames to send and connections to close. Logon, sequence numbers, duplicates, heartbeats, timeouts and replay live here. |
+| `server` | Threads and sockets: an acceptor, one reader thread per connection, and one core thread that owns the gateway and writes every response. |
+| `client` | A blocking client that logs on, numbers its requests, keeps those not yet confirmed, and resends them after a reconnect. |
+
+Because the gateway does no input or output itself, its tests drive it with byte strings and
+chosen times, and a simulated network can later replace the server without changing it.
+
+## Framing
+
+Every message is one frame: a 2-byte length, then the content. All integers are little-endian.
+
+| Field | Size | Value |
+|---|---|---|
+| length | 2 | bytes of content that follow (version, type and body) |
+| version | 1 | 1 |
+| type | 1 | message type, below |
+| body | fixed per type | fields below, in order |
+
+A length of 0 or 1 or above 128, an unknown version or type, or a body of the wrong size ends the
+connection with a logout giving the reason `Malformed`. Prices are signed integer ticks;
+quantities are lots. Side is 0 for a bid and 1 for an ask.
+
+## Client to server
+
+| Type | Name | Body (bytes) | Fields |
+|---|---|---|---|
+| 0x01 | Logon | 24 | client id u32, next sequence number u64, last report received u64, heartbeat interval ms u32 |
+| 0x02 | NewOrder | 33 | sequence u64, client order id u64, side u8, price i64, quantity u64 |
+| 0x03 | Cancel | 16 | sequence u64, client order id u64 |
+| 0x04 | Replace | 40 | sequence u64, client order id u64, new client order id u64, price i64, quantity u64 |
+| 0x05 | Heartbeat | 0 | |
+| 0x06 | Logout | 0 | |
+
+## Server to client
+
+| Type | Name | Body (bytes) | Fields |
+|---|---|---|---|
+| 0x81 | LogonAck | 16 | next sequence number expected from the client u64, the server's next report number u64 |
+| 0x82 | Ack | 24 | report number u64, client order id u64, exchange order id u64 |
+| 0x83 | Reject | 18 | report number u64, client order id u64, reason u16 |
+| 0x84 | Fill | 58 | report number u64, client order id u64, exchange order id u64, side u8, price i64, quantity u64, leaves u64, liquidity u8, match id u64 |
+| 0x85 | CancelAck | 24 | report number u64, client order id u64, quantity cancelled u64 |
+| 0x86 | Heartbeat | 0 | |
+| 0x87 | Logout | 2 | reason u16 |
+
+Reject reasons: 1 invalid price (below one tick), 2 invalid quantity (zero or above 2^32 − 1),
+3 invalid side, 4 duplicate client order id, 5 unknown client order id. Logout reasons: 1 client
+request, 2 sequence gap, 3 timeout, 4 malformed, 5 logon required, 6 already logged on, 7 bad
+logon.
+
+## Requests and reports
+
+- **New order.** An Ack with the exchange order id, then one pair of Fill reports per trade: the
+  resting order's owner receives a Fill with liquidity 0, then the incoming order's owner one with
+  liquidity 1, both with the same match id. `leaves` is what remains of that order. A remainder
+  rests in the book.
+- **Cancel.** A CancelAck with the quantity removed, or a Reject (unknown client order id) if the
+  order is not resting.
+- **Replace.** A cancel of the resting order followed by a new order with a new client order id,
+  at the new price and quantity, on the same side; the new order loses time priority. If the new
+  order would be rejected, the reject carries the new client order id and the old order stays in
+  the book.
+- A client order id is never reused within a client's session, even after its order is gone.
+
+## Sessions
+
+- The first message on a connection must be a Logon; anything else ends the connection with
+  `LogonRequired`. The heartbeat interval must lie between 100 ms and 60 s.
+- Each client numbers its requests 1, 2, 3, …; the server numbers its reports to each client in
+  the same way, across connections. A request numbered below the next expected one is a
+  duplicate and is ignored; one above it is a gap and ends the session with `SequenceGap`.
+- The server keeps every report it has sent to a client. On logon, a client gives the number of
+  the last report it received, and the server sends again every report after it before anything
+  new. The LogonAck tells the client which request number the server expects next, so the client
+  sends again every request it had not seen confirmed; requests already applied are not applied
+  twice.
+- A logon is refused with `BadLogon` if the client's next number is below what the server has
+  already applied, or if it claims a report the server never sent; a second logon for a client
+  that is still connected is refused with `AlreadyLoggedOn`.
+- The server sends a Heartbeat when it has sent nothing for one interval and ends a session with
+  `Timeout` when it has received nothing for two.
+
+## Limits
+
+- The server refuses to bind an address that is not a loopback address, and accepts at most 64
+  connections by default; further connections are closed at once.
+- The record of reports per client, the set of used client order ids and the inbound queue are
+  held in memory and are not bounded. Nothing is written to disk: a restart loses every session
+  and the book. Planned: a write-ahead log of sequenced requests, and per-client rate and
+  position limits before the book.
+- There is no authentication: any local process can log on as any client id.
+- Latency through the gateway has not been measured.
+
+## Tests
+
+Run with `cargo test -p sentinel-gateway`.
+
+- `tests/protocol.rs`: every message encodes and decodes to itself (2,000 random cases per
+  direction), random bytes never make the decoder panic, a stream cut into random pieces gives the
+  same messages, each malformed case gives its error, and the byte layout of one frame of each
+  kind is fixed.
+- `tests/sessions.rs`: the session rules above, driven with byte strings and chosen times, and the
+  reports each request produces, written out by hand.
+- `tests/tcp.rs`: four clients send 400 seeded random orders, cancels and replaces each,
+  concurrently, over 127.0.0.1; every report each client receives equals what an order book fed
+  the same requests in the order the server applied them produces, using id bookkeeping written
+  separately in the test. Reconnecting replays missed fills and resends a lost request once; a
+  sequence gap ends the session; non-loopback addresses are refused; connections above the limit
+  are closed.

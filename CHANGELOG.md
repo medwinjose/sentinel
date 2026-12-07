@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- An order-entry gateway (`engine/crates/gateway`, crate `sentinel-gateway`, binary
+  `sentinel-gateway`): a versioned binary protocol over TCP, sessions with sequence numbers,
+  heartbeats, replay and resend after a reconnect, a client library, and an end-to-end test of
+  concurrent clients against the order book; it binds loopback addresses only. Described in
+  `docs/protocol.md`; SECURITY.md updated.
 - Microstructure estimates on the rebuilt Deribit data
   (`sentinel_analysis.empirical.microstructure`): order-flow imbalance against mid changes,
   book imbalance against the next mid move, fill intensity against distance, the intraday
