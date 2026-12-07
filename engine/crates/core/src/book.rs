@@ -298,6 +298,18 @@ impl OrderBook {
             .sum()
     }
 
+    /// Total quantity resting at one price on one side; 0 when no order rests
+    /// there. Reads the book only; linear in the orders at that price.
+    pub fn level_quantity(&self, side: Side, price: i64) -> u64 {
+        let levels = match side {
+            Side::Bid => &self.bids,
+            Side::Ask => &self.asks,
+        };
+        levels
+            .get(&price)
+            .map_or(0, |level| self.slab.iter(level).map(|o| o.quantity).sum())
+    }
+
     /// The resting orders of one side, level by level from the best price,
     /// each level in time priority, with their remaining quantities. A copy
     /// for inspection and tests: it allocates and is not used when matching.
@@ -405,6 +417,27 @@ mod tests {
             quantity,
             timestamp: 1000 + id, // Mock timestamp
         }
+    }
+
+    #[test]
+    fn test_level_quantity() {
+        let mut book = OrderBook::new();
+        book.add_limit_order(create_order(1, Side::Bid, 100, 10))
+            .unwrap();
+        book.add_limit_order(create_order(2, Side::Bid, 100, 5))
+            .unwrap();
+        book.add_limit_order(create_order(3, Side::Ask, 102, 7))
+            .unwrap();
+        assert_eq!(book.level_quantity(Side::Bid, 100), 15);
+        assert_eq!(book.level_quantity(Side::Ask, 100), 0);
+        assert_eq!(book.level_quantity(Side::Ask, 102), 7);
+        // A sell of 12 at 100 fills order 1 and 2 of order 2.
+        book.add_limit_order(create_order(4, Side::Ask, 100, 12))
+            .unwrap();
+        assert_eq!(book.level_quantity(Side::Bid, 100), 3);
+        book.cancel_order(2).unwrap();
+        assert_eq!(book.level_quantity(Side::Bid, 100), 0);
+        assert_eq!(book.level_quantity(Side::Bid, 99), 0);
     }
 
     #[test]
