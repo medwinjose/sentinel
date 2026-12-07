@@ -63,7 +63,8 @@ graph TD
 
 The order book is single-threaded and is called in-process, one order or cancel at a time. Each
 order carries its owner's id, which the book copies onto its trades. One runner,
-`sentinel_agents::sim::run`, drives every test and the `sentinel-sim` command.
+`sentinel_agents::sim::run`, drives every test and the `sentinel-sim` command. A C interface
+(`sentinel-ffi`) gives Python research code the same book and runner.
 
 - [docs/architecture.md](docs/architecture.md): what each component does today.
 - [docs/threat-model.md](docs/threat-model.md): what each agent observes and does, and what the
@@ -74,6 +75,8 @@ order carries its owner's id, which the book copies onto its trades. One runner,
   events from level-2 data, and its checks.
 - [docs/formal-verification.md](docs/formal-verification.md): the TLA+ specification of the order
   book, how it is checked against the code, and the Kani proofs on the Rust code.
+- [docs/python-interface.md](docs/python-interface.md): calling the order book and the simulation
+  runner from Python.
 
 ## Results
 
@@ -81,11 +84,11 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 111 Rust tests and 39 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 118 Rust tests and 52 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
-  seeing it fail.
+  seeing it fail. Runs started from Python give the same fixed-seed fingerprints as the Rust tests.
 - **Matching engine.** A differential test runs the order book beside a reference implementation
   that finds every match by a linear scan, on 1,000 random sequences of up to 200 orders and
   cancels and on a seeded run of 20,000 actions. After each action both must return the same
@@ -143,7 +146,8 @@ bash scripts/check-docs.sh
 ```
 
 On Windows (PowerShell), create the environment with `python -m venv .venv` and run
-`.venv\Scripts\python.exe` in place of `python`. One Python test requests public market data
+`.venv\Scripts\python.exe` in place of `python`. The Python tests of the engine interface load
+the library that `cargo build --workspace` builds, and are skipped if it is missing. One Python test requests public market data
 from Binance and falls back to synthetic data if the request fails.
 
 ## Research status and roadmap
