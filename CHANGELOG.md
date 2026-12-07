@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A C interface to the order book and the simulation runner (`engine/crates/ffi`, crate
+  `sentinel-ffi`, built as a shared library) and a Python module that loads it with `ctypes`
+  (`sentinel_analysis.engine`); runs from Python reproduce the fixed-seed fingerprints; described
+  in `docs/python-interface.md`. CI builds the library and runs the Python tests against it.
 - A market-data pipeline (`sentinel_analysis.data.l2_pipeline`) that replays Deribit level-2
   incremental data into the best bid and ask, groups trades into aggressive-order events, checks
   the replay against the exchange's snapshots, for crossed books and for gaps, and writes Parquet

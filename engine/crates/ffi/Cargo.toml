@@ -1,0 +1,16 @@
+[package]
+name = "sentinel-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "C interface to the SENTINEL order book and simulation, loaded from Python with ctypes"
+
+[lints]
+workspace = true
+
+[lib]
+# cdylib: the shared library Python loads; rlib: the Rust tests link it.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sentinel-core = { path = "../core" }
+sentinel-agents = { path = "../agents" }
