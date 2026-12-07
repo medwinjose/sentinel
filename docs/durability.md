@@ -152,9 +152,10 @@ machine. Medians over the 5 runs, with the range in brackets:
 | `never` | 1 | 163,552 [135,075–165,864] | 1,215,148 [1,071,576–1,225,170] |
 | `never` | 16 | 552,125 [474,708–630,477] | 2,135,212 [1,802,054–2,249,044] |
 
-One sync took a median of 0.93 to 1.02 ms on Windows and 2.07 to 2.43 ms under WSL2. The 99th
-percentile of a commit under `always` ranged from 1.6 to 60 ms on Windows and from 3.5 to 97 ms
-under WSL2, with stalls of up to 0.6 s in some runs. Batching is what makes `always` usable: at
+A commit under `always`, nearly all of it the sync (the same commit under `never` took a median
+of 5 to 15 µs on Windows), took a median of 0.93 to 1.12 ms on Windows and 2.07 to 2.43 ms under
+WSL2. Its 99th percentile ranged from 1.6 to 60 ms on Windows and from 3.5 to 97 ms under WSL2,
+with stalls of up to 0.6 s in some runs. Batching is what makes `always` usable: at
 16 records per sync it was about 30 to 40 times faster than at one. The figures measure the log
 alone, not the gateway.
 

@@ -261,8 +261,8 @@ Planned:
   previous design, while inserts on a warm book are faster; the cause has not been found.
 - The gateway has no authentication, and its sessions, their reports and the used client order
   ids grow without a bound, in memory and in its snapshots. Without a log directory a restart
-  loses them; with one, the log grows without bound (no compaction yet), and an append synced
-  on every batch took a median of 1 to 2.4 ms on one laptop. Its latency has not been measured.
+  loses them; with one, the log grows without bound (no compaction yet), and a commit synced
+  on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency has not been measured.
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber whose queue stays full under sustained load stays in recovery until the load drops.
