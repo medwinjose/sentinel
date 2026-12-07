@@ -9,6 +9,7 @@ use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side, MAX_ORDER_QUANTITY};
 
 use crate::protocol::{RejectReason, Report, Request, SIDE_ASK, SIDE_BID};
+use crate::snapshot::{Dec, DecResult, Enc};
 
 /// A trade as the market-data feed reports it: price and quantity, the
 /// incoming order's side and the match id the fills carry.
@@ -72,8 +73,111 @@ impl Exchange {
 
     /// Keeps every applied request, in order (for tests and audits).
     pub fn with_log(mut self) -> Self {
-        self.log = Some(Vec::new());
+        self.enable_log();
         self
+    }
+
+    /// Starts keeping every request applied from now on.
+    pub fn enable_log(&mut self) {
+        if self.log.is_none() {
+            self.log = Some(Vec::new());
+        }
+    }
+
+    /// The canonical encoding of the matching state: counters and clock,
+    /// every resting order in priority order (bids from the best price, then
+    /// asks) with its client order id, and the used client order ids in
+    /// ascending order. The request log and undelivered market data are not
+    /// part of it.
+    pub(crate) fn encode_state(&self, e: &mut Enc) {
+        e.u64(self.next_order_id);
+        e.u64(self.next_match_id);
+        e.u64(self.clock);
+        let resting: Vec<Order> = [Side::Bid, Side::Ask]
+            .into_iter()
+            .flat_map(|side| self.book.levels(side))
+            .flat_map(|(_, orders)| orders)
+            .collect();
+        e.u64(resting.len() as u64);
+        for o in &resting {
+            let cl_ord_id = self.by_order.get(&o.id).map_or(0, |l| l.cl_ord_id);
+            e.u64(o.id);
+            e.u32(o.agent_id);
+            e.u64(cl_ord_id);
+            e.u8(side_code(o.side));
+            e.i64(o.price);
+            e.u64(o.quantity);
+            e.u64(o.timestamp);
+        }
+        let mut used: Vec<(u32, u64)> = self.used.iter().copied().collect();
+        used.sort_unstable();
+        e.u64(used.len() as u64);
+        for (client, id) in used {
+            e.u32(client);
+            e.u64(id);
+        }
+    }
+
+    /// Rebuilds the matching state from [`encode_state`](Self::encode_state).
+    /// The resting orders are entered again in priority order; since they
+    /// rested together they cannot cross, and a trade means corrupt input.
+    pub(crate) fn decode_state(d: &mut Dec) -> DecResult<Exchange> {
+        let mut x = Exchange {
+            next_order_id: d.u64()?,
+            next_match_id: d.u64()?,
+            clock: d.u64()?,
+            ..Exchange::default()
+        };
+        let n = d.count(45)?;
+        for _ in 0..n {
+            let id = d.u64()?;
+            let client = d.u32()?;
+            let cl_ord_id = d.u64()?;
+            let side = d.u8()?;
+            let price = d.i64()?;
+            let quantity = d.u64()?;
+            let timestamp = d.u64()?;
+            let book_side = side_of(side).ok_or("bad side in state")?;
+            let trades = x
+                .book
+                .add_limit_order(Order {
+                    id,
+                    agent_id: client,
+                    side: book_side,
+                    price,
+                    quantity,
+                    timestamp,
+                })
+                .map_err(|_| "resting order rejected by the book")?;
+            if !trades.is_empty() {
+                return Err("resting orders cross");
+            }
+            if x.by_client.insert((client, cl_ord_id), id).is_some() {
+                return Err("client order id rests twice");
+            }
+            x.by_order.insert(
+                id,
+                Live {
+                    client,
+                    cl_ord_id,
+                    side,
+                },
+            );
+        }
+        let n = d.count(12)?;
+        let mut prev = None;
+        for _ in 0..n {
+            let key = (d.u32()?, d.u64()?);
+            if prev.is_some_and(|p| p >= key) {
+                return Err("used ids not in ascending order");
+            }
+            prev = Some(key);
+            x.used.insert(key);
+        }
+        if x.by_client.keys().any(|k| !x.used.contains(k)) {
+            return Err("resting order with an unused client order id");
+        }
+        Ok(x)
     }
 
     pub fn log(&self) -> &[(u32, Request)] {

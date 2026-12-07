@@ -13,7 +13,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::exchange::Exchange;
-use crate::protocol::{ClientMsg, FrameBuffer, LogoutReason, Report, ServerMsg};
+use crate::protocol::{content, ClientMsg, FrameBuffer, LogoutReason, Report, Request, ServerMsg};
+use crate::snapshot::{Dec, DecResult, Enc};
 
 pub type ConnId = u64;
 
@@ -74,6 +75,9 @@ pub struct Gateway {
     sessions: HashMap<u32, Session>,
     conns: BTreeMap<ConnId, Conn>,
     stats: GatewayStats,
+    /// Requests applied since the last `take_applied` (client, the client's
+    /// sequence number, request), when recording for the log is on.
+    applied: Option<Vec<(u32, u64, Request)>>,
 }
 
 impl Gateway {
@@ -84,7 +88,140 @@ impl Gateway {
             sessions: HashMap::new(),
             conns: BTreeMap::new(),
             stats: GatewayStats::default(),
+            applied: None,
         }
+    }
+
+    /// Records every applied request for the write-ahead log.
+    pub fn record_applied(&mut self) {
+        if self.applied.is_none() {
+            self.applied = Some(Vec::new());
+        }
+    }
+
+    /// The requests applied since the last call, in order.
+    pub fn take_applied(&mut self) -> Vec<(u32, u64, Request)> {
+        self.applied
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Applies a request read back from the log, as if it had arrived from a
+    /// connected client: the session's request number advances and its
+    /// reports are journaled. Fails if `client_seq` is not the session's next
+    /// request number.
+    pub fn apply_logged(
+        &mut self,
+        client: u32,
+        client_seq: u64,
+        request: Request,
+    ) -> Result<(), &'static str> {
+        let s = self.sessions.entry(client).or_insert(Session {
+            next_expected: 1,
+            journal: Vec::new(),
+            conn: None,
+        });
+        if client_seq != s.next_expected {
+            return Err("request number out of order for its session");
+        }
+        let mut out = Vec::new();
+        self.apply_request(client, request, 0, &mut out);
+        Ok(())
+    }
+
+    fn apply_request(&mut self, client: u32, request: Request, now_ms: u64, out: &mut Vec<Output>) {
+        let Some(s) = self.sessions.get_mut(&client) else {
+            return;
+        };
+        let client_seq = s.next_expected;
+        s.next_expected += 1;
+        self.stats.requests += 1;
+        if let Some(applied) = self.applied.as_mut() {
+            applied.push((client, client_seq, request));
+        }
+        for (to, report) in self.exchange.apply(client, request) {
+            self.report(to, report, now_ms, out);
+        }
+    }
+
+    /// The canonical encoding of the state a restart must keep: the
+    /// matching core's (see `Exchange`) and, per client in ascending order,
+    /// the next expected request number and the report journal. Connections
+    /// and counters are not part of it.
+    pub fn encode_state(&self) -> Vec<u8> {
+        let mut e = Enc::default();
+        self.exchange.encode_state(&mut e);
+        // A session with no request and no report is what a logon alone
+        // leaves; it is equivalent to no session and is left out.
+        let mut clients: Vec<&u32> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.next_expected > 1 || !s.journal.is_empty())
+            .map(|(id, _)| id)
+            .collect();
+        clients.sort_unstable();
+        e.u64(clients.len() as u64);
+        for id in clients {
+            let Some(s) = self.sessions.get(id) else {
+                continue;
+            };
+            e.u32(*id);
+            e.u64(s.next_expected);
+            e.u64(s.journal.len() as u64);
+            for (i, &report) in s.journal.iter().enumerate() {
+                let frame = ServerMsg::App {
+                    seq: i as u64 + 1,
+                    report,
+                }
+                .encode();
+                let c = content(&frame);
+                e.u8(c.len() as u8);
+                e.bytes(c);
+            }
+        }
+        e.0
+    }
+
+    /// A gateway with no connections in the state [`encode_state`]
+    /// (Self::encode_state) wrote.
+    pub fn decode_state(cfg: GatewayConfig, bytes: &[u8]) -> DecResult<Gateway> {
+        let mut d = Dec(bytes);
+        let exchange = Exchange::decode_state(&mut d)?;
+        let mut gw = Gateway::new(cfg, exchange);
+        let n = d.count(20)?;
+        let mut prev = None;
+        for _ in 0..n {
+            let id = d.u32()?;
+            if prev.is_some_and(|p| p >= id) {
+                return Err("sessions not in ascending order");
+            }
+            prev = Some(id);
+            let next_expected = d.u64()?;
+            if next_expected == 0 {
+                return Err("request number 0");
+            }
+            let len = d.count(3)?;
+            let mut journal = Vec::with_capacity(len);
+            for i in 0..len {
+                let size = usize::from(d.u8()?);
+                let report = match ServerMsg::decode(d.take(size)?) {
+                    Ok(ServerMsg::App { seq, report }) if seq == i as u64 + 1 => report,
+                    _ => return Err("bad report in a journal"),
+                };
+                journal.push(report);
+            }
+            gw.sessions.insert(
+                id,
+                Session {
+                    next_expected,
+                    journal,
+                    conn: None,
+                },
+            );
+        }
+        d.done()?;
+        Ok(gw)
     }
 
     pub fn exchange(&self) -> &Exchange {
@@ -102,6 +239,14 @@ impl Gateway {
 
     pub fn stats(&self) -> GatewayStats {
         self.stats
+    }
+
+    /// A client's session: the next request number it expects and the
+    /// number of reports in its journal.
+    pub fn session(&self, client: u32) -> Option<(u64, u64)> {
+        self.sessions
+            .get(&client)
+            .map(|s| (s.next_expected, s.journal.len() as u64))
     }
 
     /// Number of open connections.
@@ -236,11 +381,7 @@ impl Gateway {
                     self.logout(conn, LogoutReason::SequenceGap, now_ms, out);
                     return;
                 }
-                s.next_expected += 1;
-                self.stats.requests += 1;
-                for (to, report) in self.exchange.apply(id, request) {
-                    self.report(to, report, now_ms, out);
-                }
+                self.apply_request(id, request, now_ms, out);
             }
         }
     }

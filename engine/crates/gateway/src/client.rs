@@ -239,6 +239,13 @@ impl Client {
         self.logon()
     }
 
+    /// As [`reconnect`](Self::reconnect), to another address (a restarted
+    /// server).
+    pub fn reconnect_to(&mut self, addr: SocketAddr) -> io::Result<()> {
+        self.addr = addr;
+        self.reconnect()
+    }
+
     /// Logs out and waits for the server's logout.
     pub fn logout(mut self) -> io::Result<()> {
         self.write(&ClientMsg::Logout)?;

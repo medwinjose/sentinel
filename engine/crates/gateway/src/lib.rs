@@ -1,8 +1,11 @@
 //! An order-entry gateway in front of the order book: a versioned binary
 //! protocol over TCP (`protocol`), sessions with sequence numbers, replay
 //! and heartbeats (`gateway`, without I/O), the matching core (`exchange`),
-//! a TCP server bound to loopback addresses (`server`) and a blocking client
-//! (`client`). The protocol is described in `docs/protocol.md`.
+//! a TCP server bound to loopback addresses (`server`), a blocking client
+//! (`client`), and durability: a write-ahead log of applied requests
+//! (`wal`), snapshots and recovery (`snapshot`) over a storage interface
+//! (`storage`). The protocol and the log are described in `docs/protocol.md`
+//! and `docs/durability.md`.
 
 pub mod client;
 pub mod exchange;
@@ -10,3 +13,6 @@ pub mod feed;
 pub mod gateway;
 pub mod protocol;
 pub mod server;
+pub mod snapshot;
+pub mod storage;
+pub mod wal;

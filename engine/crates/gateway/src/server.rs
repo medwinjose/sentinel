@@ -10,10 +10,16 @@
 //! a bounded queue. A full queue drops the message for that subscriber only,
 //! which then finds the gap and recovers; a slow subscriber never blocks the
 //! core or the others.
+//!
+//! With a log directory, the server first recovers the gateway's state from
+//! the snapshot and write-ahead log there, then appends every request the
+//! core applies to the log before it sends any output of that request
+//! (reports, fills, feed messages), syncing as the policy says.
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
@@ -24,8 +30,17 @@ use crate::exchange::Exchange;
 use crate::feed::{FeedRequest, Publisher, DEFAULT_RING};
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
 use crate::protocol::FrameBuffer;
+use crate::snapshot::{recover, DurableConfig, RecoveryReport};
+use crate::storage::DirStorage;
 
-#[derive(Clone, Copy, Debug)]
+/// Where and how the server keeps its write-ahead log and snapshots.
+#[derive(Clone, Debug)]
+pub struct Durability {
+    pub dir: PathBuf,
+    pub cfg: DurableConfig,
+}
+
+#[derive(Clone, Debug)]
 pub struct ServerConfig {
     /// Must be a loopback address; port 0 picks a free port.
     pub bind: SocketAddr,
@@ -42,6 +57,8 @@ pub struct ServerConfig {
     pub feed_ring: usize,
     /// Interval of the feed's heartbeat (ms).
     pub feed_heartbeat_ms: u64,
+    /// Write-ahead log and snapshots; none: state is in memory only.
+    pub durability: Option<Durability>,
 }
 
 impl Default for ServerConfig {
@@ -55,6 +72,7 @@ impl Default for ServerConfig {
             feed_queue: 4096,
             feed_ring: DEFAULT_RING,
             feed_heartbeat_ms: 50,
+            durability: None,
         }
     }
 }
@@ -90,7 +108,8 @@ pub struct Server {
     feed_addr: Option<SocketAddr>,
     acceptor: Option<JoinHandle<()>>,
     feed_acceptor: Option<JoinHandle<()>>,
-    core: Option<JoinHandle<Exchange>>,
+    core: Option<JoinHandle<io::Result<Exchange>>>,
+    recovery: Option<RecoveryReport>,
 }
 
 /// How long the core waits for an event before it runs the timers.
@@ -102,6 +121,25 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
             ErrorKind::InvalidInput,
             "the gateway binds loopback addresses only",
         ));
+    }
+    // Recover before opening any port, so a log that does not check out
+    // stops the start.
+    let mut recovery = None;
+    let (mut gw, mut durable) = match &cfg.durability {
+        Some(d) => {
+            let storage = DirStorage::open(&d.dir)?;
+            let (mut gw, durable, report) = recover(storage, d.cfg, cfg.gateway)
+                .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
+            gw.record_applied();
+            // Market data of the replay is not published.
+            let _ = gw.exchange_mut().take_market_data();
+            recovery = Some(report);
+            (gw, Some(durable))
+        }
+        None => (Gateway::new(cfg.gateway, Exchange::new()), None),
+    };
+    if cfg.record_requests {
+        gw.exchange_mut().enable_log();
     }
     let listener = TcpListener::bind(cfg.bind)?;
     let addr = listener.local_addr()?;
@@ -145,15 +183,10 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
 
     let core = {
         let stop = Arc::clone(&stop);
-        let exchange = if cfg.record_requests {
-            Exchange::new().with_log()
-        } else {
-            Exchange::new()
-        };
         thread::Builder::new()
             .name("gateway-core".into())
             .spawn(move || {
-                let mut gw = Gateway::new(cfg.gateway, exchange);
+                let mut failure: Option<io::Error> = None;
                 let mut streams: HashMap<ConnId, TcpStream> = HashMap::new();
                 let mut publisher = Publisher::new(cfg.feed_ring);
                 let mut subs: HashMap<ConnId, Subscriber> = HashMap::new();
@@ -214,6 +247,14 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                         Err(RecvTimeoutError::Timeout) => Vec::new(),
                         Err(RecvTimeoutError::Disconnected) => break,
                     };
+                    // Write-ahead: what this event applied is logged (and
+                    // synced, as the policy says) before any output of it.
+                    if let Some(d) = durable.as_mut() {
+                        if let Err(e) = d.log_applied(&mut gw) {
+                            failure = Some(e);
+                            break;
+                        }
+                    }
                     // Market data of whatever the event applied.
                     let (trades, levels) = gw.exchange_mut().take_market_data();
                     if !trades.is_empty() || !levels.is_empty() {
@@ -256,7 +297,15 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                 for s in subs.values() {
                     let _ = s.stream.shutdown(Shutdown::Both);
                 }
-                gw.into_exchange()
+                if let Some(d) = durable.as_mut() {
+                    if let Err(e) = d.wal_mut().sync() {
+                        failure.get_or_insert(e);
+                    }
+                }
+                match failure {
+                    Some(e) => Err(io::Error::other(format!("write-ahead log failed: {e}"))),
+                    None => Ok(gw.into_exchange()),
+                }
             })?
     };
 
@@ -267,6 +316,7 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
         acceptor: Some(acceptor),
         feed_acceptor,
         core: Some(core),
+        recovery,
     })
 }
 
@@ -419,13 +469,20 @@ impl Server {
         self.addr
     }
 
+    /// What recovery found at start, if the server keeps a log.
+    pub fn recovery(&self) -> Option<&RecoveryReport> {
+        self.recovery.as_ref()
+    }
+
     /// The feed's address, if the server publishes one.
     pub fn feed_addr(&self) -> Option<SocketAddr> {
         self.feed_addr
     }
 
-    /// Stops the threads, closes every connection, and returns the matching
-    /// core with its book (and its request log, if recording was on).
+    /// Stops the threads, closes every connection, syncs the write-ahead log
+    /// if there is one, and returns the matching core with its book (and its
+    /// request log, if recording was on). An error if the log failed; the
+    /// core then stopped before sending the failed batch's outputs.
     pub fn shutdown(mut self) -> io::Result<Exchange> {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(a) = self.acceptor.take() {
@@ -439,7 +496,7 @@ impl Server {
         match self.core.take() {
             Some(c) => c
                 .join()
-                .map_err(|_| io::Error::other("core thread panicked")),
+                .map_err(|_| io::Error::other("core thread panicked"))?,
             None => Err(io::Error::other("server already stopped")),
         }
     }

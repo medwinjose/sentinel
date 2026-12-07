@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A write-ahead log for the gateway (`sentinel_gateway::wal`, `snapshot`, `storage`; options
+  `--wal`, `--fsync`, `--snapshot-every`): every applied request is appended to segmented,
+  checksummed log files and synced as the chosen policy says before any output of it is sent;
+  snapshots of the gateway's state; recovery from the newest valid snapshot and the log, which
+  cuts a torn tail and refuses anything else that does not check out; a storage interface with
+  an in-memory implementation that simulates crashes; a client can log on to a restarted server
+  (`Client::reconnect_to`); the throughput tool `wal_throughput`. Described in
+  `docs/durability.md`; SECURITY.md updated.
 - Volatility estimates of the Deribit mid (`sentinel_analysis.empirical.volatility`): realised
   variance at sampling intervals from 1 s to 600 s (signature plot), the two-scales estimator,
   a realised kernel, pre-averaging and the first-order autocovariance of tick returns, each
