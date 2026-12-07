@@ -287,7 +287,7 @@ def test_process_day_is_deterministic_and_checks_the_raw_hash(tmp_path):
     r1 = process_day("2026-01-01", str(raw), str(tmp_path / "o1"))
     r2 = process_day("2026-01-01", str(raw), str(tmp_path / "o2"))
     assert r1["outputs"] == r2["outputs"]
-    assert r1["criteria"]["V1_snapshot_agreement"] and r1["criteria"]["V2_no_unflagged_crossed_group"]
+    assert r1["criteria"]["snapshot_agreement"] and r1["criteria"]["no_unflagged_crossed_group"]
     assert r1["snapshots"]["mid_day"] == 1 and r1["snapshots"]["mid_day_agreeing"] == 1
     assert r1["trades"]["trades"] == 3 and r1["trades"]["events"] == 2
     # A corrupted raw file is refused.

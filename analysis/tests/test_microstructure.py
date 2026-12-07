@@ -29,12 +29,12 @@ def _touch():
     return ms.Touch.from_frame(df)
 
 
-def test_d1_ofi_increments_follow_the_formula():
+def test_ofi_increments_follow_the_formula():
     e = ms.ofi_increments(_touch())
     assert e.tolist() == [0.0, 3.0, 9.0, -5.0, 0.0, -2.0, 2.0]
 
 
-def test_d1_valid_intervals_stay_inside_a_segment():
+def test_valid_intervals_stay_inside_a_segment():
     t = _touch()
     assert (ms.valid_starts(t, 1) // US).tolist() == [1, 6, 7, 8]
     assert (ms.valid_starts(t, 10) // US).tolist() == []
@@ -45,7 +45,7 @@ def test_d1_valid_intervals_stay_inside_a_segment():
     assert math.isclose(tab["imbalance"].tolist()[0], (5 - 7) / 12)
 
 
-def test_d1_next_mid_direction():
+def test_next_mid_direction():
     t = _touch()
     starts = np.array([1, 6, 7, 8], dtype=np.int64) * US
     got = ms.next_mid_direction(t, starts, 60)
@@ -56,7 +56,7 @@ def test_d1_next_mid_direction():
     assert short[0] == 1.0 and np.isnan(short[1:]).all()
 
 
-def test_s1_ofi_regression_recovers_the_slope():
+def test_ofi_regression_recovers_the_slope():
     rng = np.random.default_rng(1)
 
     def draw(n):
@@ -75,7 +75,7 @@ def test_s1_ofi_regression_recovers_the_slope():
     assert abs(ms.r2(y2, a + b * x2, y.mean()) - true_r2) < 0.02
 
 
-def test_s2_logistic_recovers_the_slope():
+def test_logistic_recovers_the_slope():
     rng = np.random.default_rng(2)
 
     def draw(n):
@@ -100,7 +100,7 @@ def test_weighted_auc_matches_hand_computed_values():
     assert ms.weighted_auc(score, y, w) == (2 + 0.5 + 2 + 1) / 6
 
 
-def test_s3_geometric_reach():
+def test_geometric_reach():
     rng = np.random.default_rng(3)
     k = rng.geometric(0.6, 20_000) - 1
     p = ms.geometric_fit(k)
@@ -108,7 +108,7 @@ def test_s3_geometric_reach():
     assert ms.geometric_chi2(k, p)["p_value"] > 0.01
 
 
-def test_s4_dispersion_test_size_and_power():
+def test_dispersion_test_size_and_power():
     rng = np.random.default_rng(4)
     poisson = [
         ms.dispersion_test(rng.poisson(30, 200).astype(float))["p_value"] < 0.05
@@ -143,7 +143,7 @@ def test_reach_ticks():
     assert got["k"].tolist() == [0, 2, -1]
 
 
-def test_d1_a_row_at_a_boundary_belongs_to_the_interval_it_starts():
+def test_a_row_at_a_boundary_belongs_to_the_interval_it_starts():
     df = pd.DataFrame(
         {
             "local_ts_us": np.array([0.5, 1.0, 2.0, 3.5]) * US,
@@ -162,7 +162,7 @@ def test_d1_a_row_at_a_boundary_belongs_to_the_interval_it_starts():
     assert tab["dp"].tolist() == [1.0, 1.0]
 
 
-def test_d1_next_move_is_not_taken_from_another_segment():
+def test_next_move_is_not_taken_from_another_segment():
     t = _touch()
     got = ms.next_mid_direction(t, np.array([2_600_000], dtype=np.int64), 60)
     # After 2.5 s segment 0 has no further mid change; the change at 9.2 s
@@ -170,7 +170,7 @@ def test_d1_next_move_is_not_taken_from_another_segment():
     assert np.isnan(got[0])
 
 
-def test_s1_bootstrap_slope_with_a_shifted_regressor():
+def test_bootstrap_slope_with_a_shifted_regressor():
     rng = np.random.default_rng(5)
     x = 1_000.0 + rng.laplace(0, 10, 20_000)
     y = 3.0 - 0.2 * x + rng.normal(0, 1, 20_000)

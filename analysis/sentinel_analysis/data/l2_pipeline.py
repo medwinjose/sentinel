@@ -164,7 +164,7 @@ def process_day(day: str, raw_dir: str, out_dir: str, verify_raw: bool = True) -
     snaps = rec.snapshots
     mid_day = [s for s in snaps if not s.initial]
     # Every mid-day snapshot agrees, or has a silence of at least GAP_US right before it.
-    v1_failures = [
+    snapshot_failures = [
         s.local_timestamp
         for s in mid_day
         if not s.agrees and s.silence_before_us < GAP_US
@@ -198,10 +198,10 @@ def process_day(day: str, raw_dir: str, out_dir: str, verify_raw: bool = True) -
         "trades": trade_checks(trades, events),
         "events_with_stale_touch": int(events["touch_stale"].sum()),
         "criteria": {
-            "V1_snapshot_agreement": not v1_failures,
-            "V1_failing_snapshots": v1_failures,
-            "V2_no_unflagged_crossed_group": c.crossed_groups_unflagged == 0,
-            "Q1_trade_ids_strictly_increasing": bool(
+            "snapshot_agreement": not snapshot_failures,
+            "failing_snapshots": snapshot_failures,
+            "no_unflagged_crossed_group": c.crossed_groups_unflagged == 0,
+            "trade_ids_strictly_increasing": bool(
                 np.all(np.diff(trades["id"].to_numpy(dtype=np.int64)) > 0)
             ),
         },
@@ -216,7 +216,7 @@ def process_day(day: str, raw_dir: str, out_dir: str, verify_raw: bool = True) -
 
 
 def write_manifests(out: Path, days: list[str], reports: dict[str, dict]) -> list[Path]:
-    """One manifest per derived dataset (book_top, trade_events, quality)."""
+    """One manifest per derived dataset (book_top, trade_events)."""
     written = []
     for name, key in (("book_top", "book_top"), ("trade_events", "trade_events")):
         files = {}
@@ -273,8 +273,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"{d} rows {r['counters']['rows']} touch {r['touch_rows']} events "
             f"{r['trades']['events']} snapshots mid-day {s['mid_day']} agreeing "
-            f"{s['mid_day_agreeing']} V1 {r['criteria']['V1_snapshot_agreement']} "
-            f"V2 {r['criteria']['V2_no_unflagged_crossed_group']}"
+            f"{s['mid_day_agreeing']} snapshots-agree {r['criteria']['snapshot_agreement']} "
+            f"no-crossed {r['criteria']['no_unflagged_crossed_group']}"
         )
     return 0
 
