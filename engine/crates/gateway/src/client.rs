@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::protocol::{ClientMsg, FrameBuffer, Request, ServerMsg};
@@ -29,11 +30,67 @@ fn protocol_error(what: String) -> io::Error {
     io::Error::new(ErrorKind::InvalidData, what)
 }
 
+/// Opens a connection whose reads and writes do not block. The clients wait
+/// by polling instead of with a read timeout: on Windows a receive that
+/// times out leaves the socket in an undefined state (it was seen to fail
+/// with "overlapped I/O operation is in progress").
+fn open(addr: SocketAddr) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect(addr)?;
+    stream.set_nodelay(true)?;
+    stream.set_nonblocking(true)?;
+    Ok(stream)
+}
+
+/// How long a client sleeps between two reads that found nothing.
+const POLL: Duration = Duration::from_micros(200);
+
+/// Reads what has arrived, waiting up to `wait`; `None` if nothing came.
+fn read_within(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    wait: Duration,
+) -> io::Result<Option<usize>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match stream.read(buf) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    ErrorKind::ConnectionAborted,
+                    "server closed the connection",
+                ))
+            }
+            Ok(n) => return Ok(Some(n)),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Ok(None);
+                }
+                thread::sleep(POLL);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Writes all of `bytes` to a non-blocking stream.
+fn write_all(stream: &mut TcpStream, mut bytes: &[u8]) -> io::Result<()> {
+    while !bytes.is_empty() {
+        match stream.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                thread::sleep(POLL);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 impl Client {
     /// Connects and logs on as `client_id`.
     pub fn connect(addr: SocketAddr, client_id: u32, heartbeat_ms: u32) -> io::Result<Self> {
-        let stream = TcpStream::connect(addr)?;
-        stream.set_nodelay(true)?;
+        let stream = open(addr)?;
         let mut c = Self {
             addr,
             client_id,
@@ -55,7 +112,7 @@ impl Client {
     }
 
     fn write(&mut self, msg: &ClientMsg) -> io::Result<()> {
-        self.stream.write_all(&msg.encode())?;
+        write_all(&mut self.stream, &msg.encode())?;
         self.last_tx = Instant::now();
         Ok(())
     }
@@ -159,17 +216,8 @@ impl Client {
                 Duration::from_millis(u64::from(self.heartbeat_ms) / 4)
                     .max(Duration::from_millis(1)),
             );
-            self.stream.set_read_timeout(Some(wait))?;
-            match self.stream.read(&mut buf) {
-                Ok(0) => {
-                    return Err(io::Error::new(
-                        ErrorKind::ConnectionAborted,
-                        "server closed the connection",
-                    ))
-                }
-                Ok(n) => self.frames.push(&buf[..n]),
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(e) => return Err(e),
+            if let Some(n) = read_within(&mut self.stream, &mut buf, wait)? {
+                self.frames.push(&buf[..n]);
             }
         }
     }
@@ -186,8 +234,7 @@ impl Client {
     /// requests the server had not applied.
     pub fn reconnect(&mut self) -> io::Result<()> {
         self.disconnect();
-        self.stream = TcpStream::connect(self.addr)?;
-        self.stream.set_nodelay(true)?;
+        self.stream = open(self.addr)?;
         self.logon()
     }
 

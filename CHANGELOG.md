@@ -109,6 +109,9 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- The gateway's client waited for data with a socket read timeout; on Windows a read that
+  times out leaves the socket in an undefined state, and reads failed with OS error 997 in 3 of
+  20 parallel test runs. The client now polls a non-blocking socket.
 - The market maker's fair value was the last trade between any two agents, its own trades
   included. With the adaptive spoofer as its only counterparty, its own fills moved its price, and
   the mid-price was on average 316 to 469 ticks from the fundamental value in four runs. Its fair
