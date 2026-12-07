@@ -64,7 +64,9 @@ graph TD
 The order book is single-threaded and is called in-process, one order or cancel at a time. Each
 order carries its owner's id, which the book copies onto its trades. One runner,
 `sentinel_agents::sim::run`, drives every test and the `sentinel-sim` command. A C interface
-(`sentinel-ffi`) gives Python research code the same book and runner.
+(`sentinel-ffi`) gives Python research code the same book and runner. An order-entry gateway
+(`sentinel-gateway`) serves the book over TCP on a loopback address, with a binary protocol,
+sessions, sequence numbers and replay after a reconnect; the simulation does not use it yet.
 
 - [docs/architecture.md](docs/architecture.md): what each component does today.
 - [docs/threat-model.md](docs/threat-model.md): what each agent observes and does, and what the
@@ -77,6 +79,8 @@ order carries its owner's id, which the book copies onto its trades. One runner,
   book, how it is checked against the code, and the Kani proofs on the Rust code.
 - [docs/python-interface.md](docs/python-interface.md): calling the order book and the simulation
   runner from Python.
+- [docs/protocol.md](docs/protocol.md): the order-entry gateway, its message format and session
+  rules.
 
 ## Results
 
@@ -84,7 +88,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 118 Rust tests and 66 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 138 Rust tests and 66 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -105,6 +109,12 @@ Results: planned.
   that matching within a level fills in time priority, conserves quantity and attributes every
   trade to both owners. Each of 4 bugs planted in the code is caught. Level selection and the id
   index, standard library maps, are covered by the tests above instead.
+- **Gateway.** Four clients send 400 seeded random orders, cancels and replaces each,
+  concurrently, over 127.0.0.1; every report each receives must equal what the order book,
+  fed the requests in the order the server applied them, produces. Every message type
+  round-trips through the encoder and decoder on 2,000 random cases, and each of 12 bugs planted
+  in the codec, the session rules, the replay and the fill reports made a test fail
+  ([details](docs/protocol.md)).
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
@@ -171,8 +181,9 @@ Planned:
    it. The pipeline that rebuilds the book is in place, and so are the first estimates
    (order-flow imbalance, price impact, fill intensity, intraday pattern):
    [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
-3. The exchange as a fault-tolerant service: gateway, market-data feed, write-ahead log,
-   replicated matching, Byzantine-fault-tolerant ordering and deterministic simulation testing.
+3. The exchange as a fault-tolerant service: market-data feed, write-ahead log, replicated
+   matching, Byzantine-fault-tolerant ordering and deterministic simulation testing. The
+   order-entry gateway is in place ([docs/protocol.md](docs/protocol.md)).
 4. Market-making and execution research on a backtester with queue position.
 5. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
    an adaptive spoofer.
@@ -224,6 +235,8 @@ Planned:
   allocates the vector of trades the book returns. On Windows an insert into a freshly built
   book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's
   previous design, while inserts on a warm book are faster; the cause has not been found.
+- The gateway keeps the book, its sessions and their reports in memory only, without a bound and
+  without authentication; a restart loses them. Its latency has not been measured.
 
 ## License
 
