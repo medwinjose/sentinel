@@ -26,6 +26,11 @@ handle credentials.
   checksummed against accidental damage but not authenticated: any local process that can reach a
   replica's port can send it records, and the monitor trusts each replica's report of its own
   state hash ([docs/replication.md](docs/replication.md)).
+- The replicated sequencer in the same crate (not started by the gateway binary) runs its nodes
+  on loopback ports only, one for the other nodes and one for clients. Messages between nodes
+  carry checksums but are not authenticated: any local process that can reach a node's port can
+  send it votes and records. Its measurement tool writes logs only under a directory it creates in
+  the system's temporary directory and removes it afterwards ([docs/consensus.md](docs/consensus.md)).
 - No other Rust code opens a network connection or a port.
 - `analysis/sentinel_analysis/data/fetch_binance_l2.py` reads Binance's public market-data REST
   endpoints (one Python test calls it).

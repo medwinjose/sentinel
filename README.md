@@ -71,8 +71,10 @@ market-data feed from which subscribers rebuild the book and recover lost messag
 directory it appends every applied request to a checksummed write-ahead log before sending any
 report of it, and rebuilds its state after a restart from a snapshot and the log. A
 replication library sends that log to replicas of the gateway state, compares their state
-hashes at checkpoints, and flags and rebuilds a replica that disagrees with the majority; the
-gateway binary does not start it yet. The simulation does not use the gateway yet.
+hashes at checkpoints, and flags and rebuilds a replica that disagrees with the majority. A
+cluster of 3 or 5 gateways, each with its own log, keeps one order of requests through crashes,
+partitions and lost messages, and elects a new leader when the leader fails. The gateway binary
+starts neither yet. The simulation does not use the gateway yet.
 
 - [docs/architecture.md](docs/architecture.md): what each component does today.
 - [docs/threat-model.md](docs/threat-model.md): what each agent observes and does, and what the
@@ -91,6 +93,8 @@ gateway binary does not start it yet. The simulation does not use the gateway ye
   survives a crash, snapshots, recovery, and the log's throughput.
 - [docs/replication.md](docs/replication.md): replicas that apply the log, divergence checks,
   rebuilding a faulty or restarted replica, and their throughput and recovery time.
+- [docs/consensus.md](docs/consensus.md): the replicated sequencer with leader election, its
+  fault campaign, failover time and throughput.
 
 ## Results
 
@@ -98,7 +102,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 193 Rust tests and 152 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 212 Rust tests and 152 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -144,6 +148,15 @@ Results: planned.
   (all 17,960 single-bit flips of one frame, and 1 % or 10 % of frames at random) are never
   applied; a crashed replica rejoins by state transfer or by replay. Each of 12 bugs planted in
   the checks and the rebuild made a test fail ([details](docs/replication.md)).
+- **Leader failover.** In 200 seeded simulated runs with 3 nodes and 100 with 5 (2,000 requests
+  each; leader crashes at four phases of a commit, follower crashes, partitions, 10 % of messages
+  lost, 5 % duplicated, reordering), no two nodes committed different records, no term had two
+  leaders, no output left a node before its commit, every acknowledged request was applied once,
+  and every node ended in the state of one gateway applying the committed log; the same with the
+  log synced every 16 records. Each of 6 bugs planted in the election and the commit rule made
+  tests and campaign runs fail. On loopback TCP on one laptop, a new leader committed a median of
+  222 ms (3 nodes) and 218 ms (5 nodes) after the leader was stopped, in 50 runs each
+  ([details](docs/consensus.md)).
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
@@ -220,7 +233,8 @@ Planned:
    ordering and deterministic simulation testing. The order-entry gateway, the market-data feed,
    the write-ahead log and replicas with divergence checks are in place
    ([docs/protocol.md](docs/protocol.md), [docs/durability.md](docs/durability.md),
-   [docs/replication.md](docs/replication.md)); a replicated sequencer with leader failover is
+   [docs/replication.md](docs/replication.md)), and a replicated sequencer with leader failover
+   ([docs/consensus.md](docs/consensus.md)); a TLA+ specification of the replication protocol is
    next.
 4. Market-making and execution research on a backtester with queue position.
 5. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
@@ -286,7 +300,11 @@ Planned:
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber whose queue stays full under sustained load stays in recovery until the load drops.
-- Replication runs behind a single sequencer, which is a single point of failure. Replicas are
+- The replication library runs behind a single sequencer, which is a single point of failure;
+  the replicated sequencer removes it but tolerates only nodes that stop, not nodes that lie,
+  has fixed members, its leader may not compact its log under a steady stream of requests, and
+  a disk sync longer than the election timeout can start an election with no fault.
+  Replicas are
   compared only every K records, a strict majority decides (three replicas tolerate one fault,
   and two equal faults outvote a correct replica), the replication port has no authentication,
   and a faulty replica is detected but not proven faulty to a third party. Checkpoints hash the

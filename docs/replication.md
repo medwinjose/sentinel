@@ -128,8 +128,9 @@ and votes again; three runs):
 - A replica that reports a false hash is flagged and rebuilt, but nothing proves to a third party
   which replica was wrong: the messages are not signed (planned: Byzantine-fault-tolerant
   ordering).
-- The sequencer is a single point of failure: when it stops, ordering stops (planned: a
-  replicated sequencer with leader failover). Its own state is not compared at checkpoints,
+- The sequencer is a single point of failure: when it stops, ordering stops. The replicated
+  sequencer of [consensus.md](consensus.md) is the alternative: each node is a gateway with its
+  own log, and a new leader is elected when the leader fails. Its own state is not compared at checkpoints,
   because it applies requests in batches; the tests compare it with the replicas at the end of
   each run.
 - The replication port has no authentication. The resent log is read from the start of the log
