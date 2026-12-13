@@ -12,8 +12,9 @@ python -m sentinel_analysis.empirical.microstructure \
     --processed data/processed/tardis/deribit --out docs/evidence/microstructure.json
 ```
 
-The output, [`docs/evidence/microstructure.json`](evidence/microstructure.json), holds every
-number on this page; two runs give byte-identical files (22 s on one laptop). The estimators
+The output, [`docs/evidence/microstructure.json`](evidence/microstructure.json), holds the
+numbers of the first four sections, and each later section names its own command and file; two
+runs give byte-identical files (22 s on one laptop). The estimators
 are tested on hand-made and synthetic data with known answers (`analysis/tests/test_microstructure.py`).
 
 ## Conventions
@@ -447,6 +448,93 @@ known decaying kernel plus noise; 100 samples of 300,000 orders.
 What this model is not: a forecast. It describes how the mid responds to the orders that
 occurred, given their signs, and its prediction over 100 orders is worse than predicting no
 change. It is linear in the signs, with size entering only through the separate fit above.
+
+## A benchmark of mid-price predictors
+
+```bash
+python -m sentinel_analysis.empirical.prediction \
+    --processed data/processed/tardis/deribit --out docs/evidence/prediction.json
+python -m sentinel_analysis.empirical.prediction --recovery --out docs/evidence/prediction-recovery.json
+python -m sentinel_analysis.empirical.plot_prediction \
+    --json docs/evidence/prediction.json --out docs/figures/prediction-skill.svg
+```
+
+The benchmark takes about two and a half minutes and two runs give byte-identical files.
+
+**Design, fixed before any fit.** At whole-second start times s whose window [s − 60 s, s + h]
+lies inside one segment, the target is the mid change over the next h seconds (h = 1, 10,
+60), in ticks, and its direction where it is not zero. Every feature is computed from touch
+rows received strictly before s (a test changes every later row and checks that no feature
+moves): the imbalance, the spread, the weighted-mid adjustment, the micro-price adjustment of
+the section above, the same micro-price without its one-tick drop rule (every mid change kept,
+the mean change per state in place of the one-tick moves), the order-flow imbalance over the
+last 1, 10 and 60 s, the logarithms of the touch sizes, the sum of squared mid changes over the
+last 60 s, the last mid change and the logarithm of the time since it. The sets are ordered in
+time: the first four days fit the models and both micro-prices, the next two choose the
+penalty, and the last six (the test days of the other sections) are scored once, after the
+chosen model is refitted on the first six days.
+
+Models: the mid (no change), the weighted mid, both micro-prices, the linear order-flow
+forecast of the section above, a ridge regression of the mid change on the standardised
+features, and a ridge-penalised logistic regression of its direction; each penalty is chosen
+from eight values by validation error. Gradient-boosted trees and a small neural network are
+planned; they need libraries that are not dependencies of the package today. Scores: skill in
+mean squared error against no change, and the area under the ROC curve (AUC) for the
+direction, each model's forecast taken as its score. Intervals: block bootstrap over 30-minute
+blocks of the test days, 1,000 resamples. Two comparisons per horizon were fixed in advance,
+with Holm's correction over all six: the ridge regression's MSE against the micro-price's, and
+the logistic regression's AUC against the micro-price's.
+
+**Checks on simulated data** (`prediction-recovery.json`): over 50 replications the mean
+coefficients of the regression and of the logistic regression lie within three standard errors
+of the truth; with a target of pure noise, the chosen model's skill interval lies above zero in
+1 of 50 replications (contains zero in 41, lies below in 8: the fitted coefficients cost a
+little out of sample).
+
+**Skill in mean squared error** (test days):
+
+| h | test starts | micro-price | micro-price, all moves | weighted mid | OFI | ridge |
+|---|---|---|---|---|---|---|
+| 1 s | 501,389 | 0.38 % [0.35, 0.42] | 0.98 % [0.13, 1.70] | −41.9 % [−122.7, 0.87] | 0.34 % [−0.26, 0.90] | 1.04 % [−3.58, 3.41] |
+| 10 s | 500,417 | 0.11 % [0.10, 0.13] | 2.11 % [1.79, 2.46] | −3.21 % [−9.95, 0.41] | 0.17 % [−0.37, 0.65] | 0.55 % [−3.09, 2.76] |
+| 60 s | 495,033 | 0.03 % [0.02, 0.03] | 0.56 % [0.46, 0.67] | −0.43 % [−1.52, 0.15] | −0.36 % [−0.77, −0.02] | −0.06 % [−1.50, 0.84] |
+
+**Direction of the change, AUC** (test starts with a non-zero change):
+
+| h | starts | micro-price | all moves | weighted mid | OFI | ridge | logistic |
+|---|---|---|---|---|---|---|---|
+| 1 s | 97,981 | 0.758 [0.739, 0.781] | 0.760 [0.740, 0.782] | 0.740 [0.718, 0.765] | 0.674 [0.658, 0.691] | 0.758 [0.737, 0.782] | 0.765 [0.744, 0.788] |
+| 10 s | 305,048 | 0.655 [0.644, 0.669] | 0.656 [0.644, 0.669] | 0.652 [0.641, 0.667] | 0.590 [0.581, 0.600] | 0.657 [0.645, 0.671] | 0.657 [0.645, 0.671] |
+| 60 s | 439,530 | 0.575 [0.567, 0.584] | 0.575 [0.567, 0.584] | 0.575 [0.566, 0.584] | 0.519 [0.510, 0.528] | 0.574 [0.565, 0.583] | 0.575 [0.567, 0.584] |
+
+![Skill and AUC of the predictors](figures/prediction-skill.svg)
+
+- **Ridge regression against the micro-price, in MSE: no supported difference** at any horizon
+  (differences −0.42 ticks² [−2.05, 2.34] at 1 s, −3.4 [−20.2, 23.7] at 10 s, +4.0 [−37.7,
+  75.1] at 60 s; p = 0.73, 0.78, 0.89). The regression's error is far more variable than the
+  micro-price's: at 1 s, shuffling the spread or the weighted-mid adjustment raises its test
+  MSE by 9.2 % and 8.8 %, so it leans on two features that are large in the 2.2 % of starts
+  with a wide spread, where the weighted mid also fails.
+- **Logistic regression against the micro-price, in AUC: higher at 1 s and 10 s** (by 0.0063
+  [0.0051, 0.0076] and 0.0019 [0.0012, 0.0026]; Holm rejects both), **no difference at 60 s**
+  (−0.00001 [−0.0015, 0.0014]). The gains are small: every predictor built on the imbalance
+  ranks the direction about equally well, and the order-flow imbalance alone ranks it worse.
+  The logistic regression's log-loss is 0.598, 0.658 and 0.685 at 1, 10 and 60 s, against
+  0.693 for the share of up moves.
+- **Descriptive, not among the pre-registered comparisons:** the micro-price without the drop
+  rule has a skill interval above zero at every horizon and a higher skill than the original
+  (2.11 % against 0.11 % at 10 s). Its adjustment is much larger: from −4.46 to +4.46 ticks at
+  a one-tick spread, against −0.16 to +0.16. This supports the reason suggested in the section
+  above (the dropped multi-tick moves make the original adjustment too small), without a test
+  of it.
+
+The micro-price here is fitted on four days, not six, and its start times need a 60 s
+look-back, so its skill differs slightly from the section above (0.38 % against 0.47 % at 1 s).
+
+What this benchmark is not: a trading signal. The skills are fractions of a percent of the
+variance of the mid change, measured on one instrument over six days; no cost, latency or queue
+position enters, and a predictor that ranks the direction well can still lose money once the
+spread is paid.
 
 ## Data properties found here
 

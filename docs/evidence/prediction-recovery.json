@@ -1,0 +1,43 @@
+{
+  "linear": {
+    "mean": [
+      0.500866,
+      -0.300128,
+      0.198542,
+      0.00122005,
+      0.0998045
+    ],
+    "true": [
+      0.5,
+      -0.3,
+      0.2,
+      0.0,
+      0.1
+    ],
+    "unbiased": true
+  },
+  "logistic": {
+    "mean": [
+      0.801894,
+      -0.498357,
+      0.292933,
+      0.000849729,
+      0.199359
+    ],
+    "true": [
+      0.8,
+      -0.5,
+      0.3,
+      0.0,
+      0.2
+    ],
+    "unbiased": true
+  },
+  "noise_target": {
+    "false_wins_at_most_5": true,
+    "skill_interval_above_0": 1,
+    "skill_interval_below_0": 8,
+    "skill_interval_contains_0": 41
+  },
+  "replications": 50
+}
