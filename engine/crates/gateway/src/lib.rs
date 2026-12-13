@@ -11,6 +11,7 @@
 
 pub mod client;
 pub mod consensus;
+pub mod consensus_net;
 pub mod consensus_sim;
 pub mod exchange;
 pub mod feed;

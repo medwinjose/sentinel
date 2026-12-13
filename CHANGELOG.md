@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
   simulation of a cluster with crashes, partitions, message loss, duplication and reordering
   (`consensus_sim`) checks agreement, one leader per term, outputs only after commit and the final
   state; `consensus_campaign` runs it for a range of seeds.
+- Nodes of the replicated sequencer on loopback TCP (`consensus_net`) and `consensus_bench`, which
+  measures failover time and throughput.
 - The write-ahead log can remove every record after a given one (`Wal::truncate_after`), remove
   segments a snapshot covers (`Wal::remove_through`), restart at a given number (`Wal::reset`) and
   read a log that starts after record 1 (`wal::scan_any`); `Wal::append_record` appends a record
