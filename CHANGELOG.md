@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A multivariate Hawkes model of aggressive orders (`sentinel_analysis.hawkes.multivariate`):
+  sum-of-exponential kernels on fixed time scales, piecewise-constant baselines by day and hour,
+  maximum likelihood with the analytic gradient over pieces of the rebuilt book, block-bootstrap
+  intervals, time-rescaling residuals and an exact simulator. Its application to the Deribit
+  data (`sentinel_analysis.empirical.order_flow_hawkes`): buy and sell orders on three baselines,
+  out-of-sample comparison with Poisson and self-excitation-only models, fits by day, an
+  exploratory model with limit additions and cancellations at the touch, and checks on
+  simulated data (option `--recovery`); results in `docs/evidence/hawkes.json` and
+  `docs/evidence/hawkes-recovery.json`, a figure (`plot_hawkes`,
+  `docs/figures/hawkes-branching.svg`) and a section of `docs/empirical-microstructure.md`.
 - A write-ahead log for the gateway (`sentinel_gateway::wal`, `snapshot`, `storage`; options
   `--wal`, `--fsync`, `--snapshot-every`): every applied request is appended to segmented,
   checksummed log files and synced as the chosen policy says before any output of it is sent;
