@@ -278,6 +278,42 @@ fn read_segment(
     })
 }
 
+/// Decodes one whole record at the start of `bytes`: both checksums, the
+/// payload length and the request are checked. Returns the record and its
+/// encoded length. Used for records that travel outside a segment (to
+/// replicas), where a short or damaged record is an error, not a torn tail.
+pub fn decode_record(bytes: &[u8]) -> Result<(Record, usize), &'static str> {
+    if bytes.len() < REC_HEADER {
+        return Err("record shorter than its header");
+    }
+    if crc32(&bytes[..12]) != le_u32(&bytes[12..16]) {
+        return Err("record header checksum mismatch");
+    }
+    let len = le_u32(bytes) as usize;
+    if !(MIN_PAYLOAD..=MAX_PAYLOAD).contains(&len) {
+        return Err("record payload length out of range");
+    }
+    if bytes.len() < REC_HEADER + len {
+        return Err("record shorter than its payload length");
+    }
+    let payload = &bytes[REC_HEADER..REC_HEADER + len];
+    if crc32(payload) != le_u32(&bytes[16..20]) {
+        return Err("record payload checksum mismatch");
+    }
+    match ClientMsg::decode(&payload[4..]) {
+        Ok(ClientMsg::App { seq, request }) => Ok((
+            Record {
+                seq: le_u64(&bytes[4..12]),
+                client: le_u32(payload),
+                client_seq: seq,
+                request,
+            },
+            REC_HEADER + len,
+        )),
+        _ => Err("record payload is not a request"),
+    }
+}
+
 /// What reading the whole log found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogScan {

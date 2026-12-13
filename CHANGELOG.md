@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Replication of the gateway state (`sentinel_gateway::replication`, `replica_net`): records
+  committed to the write-ahead log are sent in checksummed frames to replicas that apply them in
+  order, on the caller's thread, on their own threads or behind a loopback TCP port; replicas
+  report state hashes every K records, a monitor flags a replica that disagrees with a strict
+  majority and rebuilds it from a healthy replica's state and the log after it, damaged or
+  missing frames are asked for again, and a restarted replica rejoins by state transfer or by
+  replay. `wal::decode_record`, `snapshot::decode_snapshot_bytes` and `state_bytes_hash` added;
+  `Durable::log_applied` returns the records it logged. A measurement tool,
+  `replication_bench` (throughput and recovery time).
 - A multivariate Hawkes model of aggressive orders (`sentinel_analysis.hawkes.multivariate`):
   sum-of-exponential kernels on fixed time scales, piecewise-constant baselines by day and hour,
   maximum likelihood with the analytic gradient over pieces of the rebuilt book, block-bootstrap

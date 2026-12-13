@@ -4,14 +4,17 @@
 //! a TCP server bound to loopback addresses (`server`), a blocking client
 //! (`client`), and durability: a write-ahead log of applied requests
 //! (`wal`), snapshots and recovery (`snapshot`) over a storage interface
-//! (`storage`). The protocol and the log are described in `docs/protocol.md`
-//! and `docs/durability.md`.
+//! (`storage`), and replication of the state to replicas that check each
+//! other (`replication`). The protocol and the log are described in
+//! `docs/protocol.md` and `docs/durability.md`.
 
 pub mod client;
 pub mod exchange;
 pub mod feed;
 pub mod gateway;
 pub mod protocol;
+pub mod replica_net;
+pub mod replication;
 pub mod server;
 pub mod snapshot;
 pub mod storage;

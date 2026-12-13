@@ -17,7 +17,7 @@ use std::io;
 
 use crate::gateway::{Gateway, GatewayConfig};
 use crate::storage::Storage;
-use crate::wal::{corrupt, crc32, scan, LogScan, SyncPolicy, Torn, Wal, WalError};
+use crate::wal::{corrupt, crc32, scan, LogScan, Record, SyncPolicy, Torn, Wal, WalError};
 
 const SNAP_MAGIC: [u8; 8] = *b"SNTLSNP1";
 const SNAP_HEADER: usize = 28;
@@ -99,8 +99,14 @@ impl<'a> Dec<'a> {
 
 /// FNV-1a (64-bit) of the gateway's canonical state encoding.
 pub fn state_hash(gw: &Gateway) -> u64 {
+    state_bytes_hash(&gw.encode_state())
+}
+
+/// FNV-1a (64-bit) of an encoded state: equal to [`state_hash`] of the
+/// gateway it decodes to, because the encoding is canonical.
+pub fn state_bytes_hash(state: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in &gw.encode_state() {
+    for &b in state {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -150,6 +156,16 @@ pub fn decode_snapshot(name_seq: u64, bytes: &[u8]) -> Result<&[u8], &'static st
         return Err("snapshot checksum mismatch");
     }
     Ok(state)
+}
+
+/// The sequence number a snapshot file covers and its state, if the file
+/// checks out (for a snapshot that travels without its file name).
+pub fn decode_snapshot_bytes(bytes: &[u8]) -> Result<(u64, &[u8]), &'static str> {
+    if bytes.len() < SNAP_HEADER {
+        return Err("bad snapshot header");
+    }
+    let seq = Dec(&bytes[8..16]).u64()?;
+    decode_snapshot(seq, bytes).map(|state| (seq, state))
 }
 
 /// Settings of the durable log.
@@ -283,21 +299,29 @@ impl<S: Storage> Durable<S> {
 
     /// Appends the requests the gateway applied since the last call as one
     /// batch and syncs as the policy says; takes a snapshot when one is due.
-    /// Call it before sending the outputs of those requests.
-    pub fn log_applied(&mut self, gw: &mut Gateway) -> io::Result<()> {
+    /// Call it before sending the outputs of those requests. Returns the
+    /// records logged, in order (for replicas).
+    pub fn log_applied(&mut self, gw: &mut Gateway) -> io::Result<Vec<Record>> {
         let applied = gw.take_applied();
         if applied.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        for (client, client_seq, request) in &applied {
-            self.wal.append(*client, *client_seq, *request)?;
+        let mut records = Vec::with_capacity(applied.len());
+        for (client, client_seq, request) in applied {
+            let seq = self.wal.append(client, client_seq, request)?;
+            records.push(Record {
+                seq,
+                client,
+                client_seq,
+                request,
+            });
         }
         self.wal.commit()?;
-        self.since_snapshot += applied.len() as u64;
+        self.since_snapshot += records.len() as u64;
         if self.cfg.snapshot_every > 0 && self.since_snapshot >= self.cfg.snapshot_every {
             self.snapshot(gw)?;
         }
-        Ok(())
+        Ok(records)
     }
 
     /// Syncs the log, writes a snapshot of the gateway's state after the
