@@ -252,8 +252,10 @@ pub fn recover<S: Storage>(
         if rec.seq <= from {
             return Ok(());
         }
-        gw.apply_logged(rec.client, rec.client_seq, rec.request)
-            .map_err(|why| corrupt("log", 0, format!("record {}: {why}", rec.seq)))?;
+        if let Some(request) = rec.request {
+            gw.apply_logged(rec.client, rec.client_seq, request)
+                .map_err(|why| corrupt("log", 0, format!("record {}: {why}", rec.seq)))?;
+        }
         replayed += 1;
         Ok(())
     })?;
@@ -311,9 +313,10 @@ impl<S: Storage> Durable<S> {
             let seq = self.wal.append(client, client_seq, request)?;
             records.push(Record {
                 seq,
+                term: 0,
                 client,
                 client_seq,
-                request,
+                request: Some(request),
             });
         }
         self.wal.commit()?;

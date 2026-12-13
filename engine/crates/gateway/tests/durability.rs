@@ -187,28 +187,37 @@ fn crc32_matches_the_standard_check_value() {
 
 #[test]
 fn a_record_has_the_documented_layout() {
+    let request = Request::NewOrder {
+        cl_ord_id: 9,
+        side: SIDE_ASK,
+        price: 101,
+        quantity: 4,
+    };
     let rec = Record {
         seq: 7,
+        term: 6,
         client: 3,
         client_seq: 5,
-        request: Request::NewOrder {
-            cl_ord_id: 9,
-            side: SIDE_ASK,
-            price: 101,
-            quantity: 4,
-        },
+        request: Some(request),
     };
     let b = encode_record(&rec);
-    assert_eq!(b.len(), REC_HEADER + 4 + 2 + 33);
-    assert_eq!(b[..4], 39u32.to_le_bytes());
+    assert_eq!(b.len(), REC_HEADER + 8 + 4 + 2 + 33);
+    assert_eq!(b[..4], 47u32.to_le_bytes());
     assert_eq!(b[4..12], 7u64.to_le_bytes());
     assert_eq!(b[12..16], crc32(&b[..12]).to_le_bytes());
     assert_eq!(b[16..20], crc32(&b[20..]).to_le_bytes());
-    assert_eq!(b[20..24], 3u32.to_le_bytes());
+    assert_eq!(b[20..28], 6u64.to_le_bytes());
+    assert_eq!(b[28..32], 3u32.to_le_bytes());
     // The request frame's content: version, type 0x02, the client's number.
-    assert_eq!(b[24..26], [VERSION, 0x02]);
-    assert_eq!(b[26..34], 5u64.to_le_bytes());
-    assert_eq!(&b[24..], content(&frame(5, rec.request)));
+    assert_eq!(b[32..34], [VERSION, 0x02]);
+    assert_eq!(b[34..42], 5u64.to_le_bytes());
+    assert_eq!(&b[32..], content(&frame(5, request)));
+    // A no-op: the term, client 0 and no request.
+    let noop = encode_record(&Record::noop(8, 6));
+    assert_eq!(noop.len(), REC_HEADER + 8 + 4);
+    assert_eq!(noop[20..28], 6u64.to_le_bytes());
+    assert_eq!(noop[28..32], 0u32.to_le_bytes());
+    assert_eq!(decode_record(&noop), Ok((Record::noop(8, 6), noop.len())));
 }
 
 fn any_request() -> impl Strategy<Value = Request> {
@@ -250,7 +259,7 @@ proptest! {
         let back = records(wal.storage());
         prop_assert_eq!(back.len(), reqs.len());
         for (i, (r, (c, s, q))) in back.iter().zip(&reqs).enumerate() {
-            prop_assert_eq!(*r, Record { seq: i as u64 + 1, client: *c, client_seq: *s, request: *q });
+            prop_assert_eq!(*r, Record { seq: i as u64 + 1, term: 0, client: *c, client_seq: *s, request: Some(*q) });
         }
     }
 
@@ -262,7 +271,7 @@ proptest! {
         let mut s = MemStorage::new();
         let mut seg = Vec::new();
         if prefix {
-            seg.extend_from_slice(b"SNTLWAL1");
+            seg.extend_from_slice(b"SNTLWAL2");
             seg.extend_from_slice(&1u64.to_le_bytes());
         }
         seg.extend_from_slice(&bytes);
@@ -369,9 +378,7 @@ fn a_log_cut_at_every_offset_recovers_the_whole_records_before_the_cut() {
             let mut d = d;
             if m < all.len() {
                 let next = all[m];
-                d.wal_mut()
-                    .append(next.client, next.client_seq, next.request)
-                    .unwrap();
+                d.wal_mut().append_record(&next).unwrap();
                 d.wal_mut().commit().unwrap();
                 let again = records(d.wal().storage());
                 assert_eq!(again.len(), m + 1, "{name} cut at {k}");
@@ -547,7 +554,7 @@ fn missing_or_misnumbered_records_are_errors() {
     // Records numbered 1, 2, 4.
     let all = records(&full);
     let mut seg = Vec::new();
-    seg.extend_from_slice(b"SNTLWAL1");
+    seg.extend_from_slice(b"SNTLWAL2");
     seg.extend_from_slice(&1u64.to_le_bytes());
     for (seq, r) in [(1, all[0]), (2, all[1]), (4, all[2])] {
         seg.extend(encode_record(&Record { seq, ..r }));
@@ -560,7 +567,7 @@ fn missing_or_misnumbered_records_are_errors() {
     ));
     // A request number that is not its session's next.
     let mut seg = Vec::new();
-    seg.extend_from_slice(b"SNTLWAL1");
+    seg.extend_from_slice(b"SNTLWAL2");
     seg.extend_from_slice(&1u64.to_le_bytes());
     seg.extend(encode_record(&Record {
         client_seq: all[0].client_seq + 1,
@@ -633,6 +640,138 @@ fn snapshots_fall_back_and_a_log_shorter_than_the_snapshot_is_an_error() {
     }
     assert!(records(&s).len() < seq_of(&snaps[1]) as usize);
     assert!(matches!(recover_mem(s), Err(WalError::Corrupt { .. })));
+}
+
+// ---------------------------------------------------------------- truncation and compaction
+
+/// A log of `n` records in terms 1, 2, 3 (a third each), with no-ops at the
+/// term changes, in segments of `segment_bytes`.
+fn termed_log(seed: u64, n: usize, segment_bytes: u64) -> (Vec<Record>, Wal<MemStorage>) {
+    let msgs = workload(seed, n);
+    let empty = LogScan {
+        segments: Vec::new(),
+        next_seq: 1,
+        torn: None,
+    };
+    let mut wal = Wal::open(MemStorage::new(), &empty, SyncPolicy::Never, segment_bytes).unwrap();
+    let mut all = Vec::new();
+    for (i, (c, s, q)) in msgs.iter().enumerate() {
+        let term = 1 + (3 * i / n) as u64;
+        let seq = wal.next_seq();
+        let rec = if i > 0 && term != all.last().map_or(0, |r: &Record| r.term) {
+            Record::noop(seq, term)
+        } else {
+            Record {
+                seq,
+                term,
+                client: *c,
+                client_seq: *s,
+                request: Some(*q),
+            }
+        };
+        wal.append_record(&rec).unwrap();
+        all.push(rec);
+    }
+    wal.commit().unwrap();
+    (all, wal)
+}
+
+fn records_any<S: Storage>(s: &S) -> Vec<Record> {
+    let mut out = Vec::new();
+    scan_any(s, &mut |r| {
+        out.push(r);
+        Ok(())
+    })
+    .unwrap();
+    out
+}
+
+#[test]
+fn truncating_after_every_record_keeps_exactly_the_records_before_and_is_durable() {
+    let (all, wal) = termed_log(30, 120, 1_024);
+    let full = wal.into_storage();
+    assert!(segments(&full).len() >= 4);
+    for k in 0..=all.len() as u64 {
+        let found = scan(&full, &mut |_| Ok(())).unwrap();
+        let mut wal = Wal::open(full.clone(), &found, SyncPolicy::Never, 1_024).unwrap();
+        wal.truncate_after(k).unwrap();
+        assert_eq!(wal.next_seq(), k + 1);
+        assert_eq!(wal.durable_seq(), k);
+        let k = k as usize;
+        assert_eq!(records(wal.storage()), all[..k], "truncated after {k}");
+        // The cut survives a crash that loses everything not synced.
+        let crashed = wal.storage().crash(|_, _| 0);
+        assert_eq!(records(&crashed), all[..k], "crash after truncating at {k}");
+        // Appending continues with the next number.
+        let next = Record::noop(k as u64 + 1, 9);
+        wal.append_record(&next).unwrap();
+        wal.commit().unwrap();
+        let mut want = all[..k].to_vec();
+        want.push(next);
+        assert_eq!(
+            records(wal.storage()),
+            want,
+            "append after truncating at {k}"
+        );
+    }
+}
+
+#[test]
+fn compaction_removes_whole_segments_covered_by_a_snapshot_only() {
+    let (all, wal) = termed_log(31, 120, 1_024);
+    let full = wal.into_storage();
+    let firsts: Vec<u64> = segments(&full)
+        .iter()
+        .map(|n| n[4..24].parse().unwrap())
+        .collect();
+    for s in 0..=all.len() as u64 {
+        let found = scan(&full, &mut |_| Ok(())).unwrap();
+        let mut wal = Wal::open(full.clone(), &found, SyncPolicy::Never, 1_024).unwrap();
+        wal.remove_through(s).unwrap();
+        let left = records_any(wal.storage());
+        let first = left[0].seq;
+        // Every record after s is kept, and the first segment kept starts
+        // at or before s + 1 (the segment holding it).
+        assert!(first <= s + 1, "through {s}: first {first}");
+        assert_eq!(left[..], all[first as usize - 1..], "through {s}");
+        let want_first = firsts
+            .iter()
+            .copied()
+            .filter(|f| *f <= s + 1)
+            .max()
+            .unwrap_or(1)
+            .min(*firsts.last().unwrap());
+        assert_eq!(first, want_first, "through {s}");
+        assert_eq!(wal.first_seq(), first);
+        if first > 1 {
+            assert!(scan(wal.storage(), &mut |_| Ok(())).is_err());
+        }
+    }
+}
+
+#[test]
+fn a_reset_log_starts_at_the_number_given() {
+    let (_, mut wal) = termed_log(32, 60, 1_024);
+    wal.reset(500).unwrap();
+    assert!(segments(wal.storage()).is_empty());
+    assert_eq!(wal.next_seq(), 500);
+    assert_eq!(wal.durable_seq(), 499);
+    wal.append_record(&Record::noop(500, 7)).unwrap();
+    wal.commit().unwrap();
+    assert_eq!(segments(wal.storage()), vec![segment_name(500)]);
+    assert_eq!(records_any(wal.storage()), vec![Record::noop(500, 7)]);
+    let found = scan_any(wal.storage(), &mut |_| Ok(())).unwrap();
+    assert_eq!(found.next_seq, 501);
+    assert!(scan(wal.storage(), &mut |_| Ok(())).is_err());
+}
+
+#[test]
+fn a_record_with_the_wrong_number_is_not_appended() {
+    let (all, mut wal) = termed_log(33, 10, 1_024);
+    assert!(wal.append_record(&Record::noop(10, 3)).is_err());
+    assert!(wal.append_record(&Record::noop(12, 3)).is_err());
+    wal.commit().unwrap();
+    assert_eq!(records(wal.storage()), all);
 }
 
 // ---------------------------------------------------------------- crashes

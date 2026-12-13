@@ -349,10 +349,14 @@ impl Replica {
                 return out;
             }
             let request = match self.fault {
-                Some(Fault::Misapply { at }) if at == rec.seq => misapplied(rec.request),
+                Some(Fault::Misapply { at }) if at == rec.seq => rec.request.map(misapplied),
                 _ => rec.request,
             };
-            if let Err(why) = self.gw.apply_logged(rec.client, rec.client_seq, request) {
+            let applied = match request {
+                Some(request) => self.gw.apply_logged(rec.client, rec.client_seq, request),
+                None => Ok(()),
+            };
+            if let Err(why) = applied {
                 self.failed = true;
                 out.push(FromReplica::Failed {
                     seq: rec.seq,

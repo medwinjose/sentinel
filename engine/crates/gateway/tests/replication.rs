@@ -173,12 +173,16 @@ fn checkpoints(n: usize) -> Vec<u64> {
 
 #[test]
 fn frames_round_trip() {
-    let recs = vec![Record {
-        seq: 7,
-        client: 3,
-        client_seq: 2,
-        request: Request::Cancel { cl_ord_id: 9 },
-    }];
+    let recs = vec![
+        Record {
+            seq: 7,
+            term: 4,
+            client: 3,
+            client_seq: 2,
+            request: Some(Request::Cancel { cl_ord_id: 9 }),
+        },
+        Record::noop(8, 5),
+    ];
     for m in [
         ToReplica::Records(encode_records(&recs)),
         ToReplica::Install(vec![1, 2, 3]),
@@ -279,9 +283,10 @@ fn divergence(msgs: &[(u32, u64, Request)], ref_hashes: &[u64], at: u64) -> Opti
         .enumerate()
         .map(|(i, (c, s, q))| Record {
             seq: i as u64 + 1,
+            term: 0,
             client: *c,
             client_seq: *s,
-            request: *q,
+            request: Some(*q),
         })
         .collect();
     for rep in r.on_frame(&ToReplica::Records(encode_records(&recs)).encode()) {
@@ -453,9 +458,10 @@ fn every_single_bit_flip_of_a_frame_is_rejected() {
         .enumerate()
         .map(|(i, (c, s, q))| Record {
             seq: i as u64 + 1,
+            term: 0,
             client: *c,
             client_seq: *s,
-            request: *q,
+            request: Some(*q),
         })
         .collect();
     let frame = ToReplica::Records(encode_records(&recs)).encode();
@@ -487,9 +493,10 @@ fn a_damaged_resend_is_asked_for_again() {
         .enumerate()
         .map(|(i, (c, s, q))| Record {
             seq: i as u64 + 1,
+            term: 0,
             client: *c,
             client_seq: *s,
-            request: *q,
+            request: Some(*q),
         })
         .collect();
     let mut r = Replica::new(gw_cfg(), 10);
@@ -515,9 +522,10 @@ fn records_already_applied_are_skipped_in_an_overlapping_frame() {
         .enumerate()
         .map(|(i, (c, s, q))| Record {
             seq: i as u64 + 1,
+            term: 0,
             client: *c,
             client_seq: *s,
-            request: *q,
+            request: Some(*q),
         })
         .collect();
     let mut r = Replica::new(gw_cfg(), 100);

@@ -2,13 +2,16 @@
 //! in checksummed records spread over segment files.
 //!
 //! A segment `wal-<first sequence number, 20 digits>.log` is a 16-byte header
-//! (magic `SNTLWAL1`, the sequence number of its first record, u64) followed by
+//! (magic `SNTLWAL2`, the sequence number of its first record, u64) followed by
 //! records. A record is a 20-byte header — payload length (u32), sequence
 //! number (u64), CRC-32 of those 12 bytes (u32), CRC-32 of the payload (u32) —
-//! then the payload: the client id (u32) and the request frame's content as
-//! [`ClientMsg::encode`] writes it (version, type, body, with the client's own
-//! sequence number). All integers are little-endian. Sequence numbers start at
-//! 1 and increase by one across segments.
+//! then the payload: the term in which the record was created (u64), the
+//! client id (u32) and the request frame's content as [`ClientMsg::encode`]
+//! writes it (version, type, body, with the client's own sequence number). A
+//! payload with client id 0 and no request is a no-op (a leader's first
+//! record in its term). All integers are little-endian. Sequence numbers
+//! increase by one across segments; a log starts at record 1 unless a
+//! snapshot covers the records before its first segment.
 //!
 //! Reading is strict. A torn tail — the last segment ends inside a segment
 //! header, inside a record header, inside a payload whose header checksum
@@ -22,12 +25,14 @@ use std::io;
 use crate::protocol::{content, ClientMsg, Request, MAX_FRAME};
 use crate::storage::Storage;
 
-const SEG_MAGIC: [u8; 8] = *b"SNTLWAL1";
+const SEG_MAGIC: [u8; 8] = *b"SNTLWAL2";
 pub const SEG_HEADER: usize = 16;
 pub const REC_HEADER: usize = 20;
-/// Payload sizes: the client id plus a request frame's content.
-const MIN_PAYLOAD: usize = 4 + 2;
-const MAX_PAYLOAD: usize = 4 + MAX_FRAME;
+/// Payload sizes: the term and the client id, plus a request frame's content
+/// (none for a no-op).
+const PAYLOAD_HEAD: usize = 8 + 4;
+const MIN_PAYLOAD: usize = PAYLOAD_HEAD;
+const MAX_PAYLOAD: usize = PAYLOAD_HEAD + MAX_FRAME;
 /// Default size at which a new segment is started.
 pub const DEFAULT_SEGMENT_BYTES: u64 = 64 << 20;
 
@@ -71,14 +76,30 @@ pub enum SyncPolicy {
     Never,
 }
 
-/// One logged request.
+/// One logged request, or a no-op.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Record {
     pub seq: u64,
+    /// The term of the leader that created the record (0 outside a
+    /// replicated cluster).
+    pub term: u64,
     pub client: u32,
     /// The client's own sequence number of the request.
     pub client_seq: u64,
-    pub request: Request,
+    /// None: a no-op, which changes no state (client and number are 0).
+    pub request: Option<Request>,
+}
+
+impl Record {
+    pub fn noop(seq: u64, term: u64) -> Self {
+        Self {
+            seq,
+            term,
+            client: 0,
+            client_seq: 0,
+            request: None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -143,14 +164,19 @@ fn segment_header(first_seq: u64) -> [u8; SEG_HEADER] {
 
 /// Encodes one record.
 pub fn encode_record(rec: &Record) -> Vec<u8> {
-    let frame = ClientMsg::App {
-        seq: rec.client_seq,
-        request: rec.request,
-    }
-    .encode();
+    let frame = match rec.request {
+        Some(request) => ClientMsg::App {
+            seq: rec.client_seq,
+            request,
+        }
+        .encode(),
+        None => Vec::new(),
+    };
     let body = content(&frame);
-    let mut payload = Vec::with_capacity(4 + body.len());
-    payload.extend_from_slice(&rec.client.to_le_bytes());
+    let mut payload = Vec::with_capacity(PAYLOAD_HEAD + body.len());
+    payload.extend_from_slice(&rec.term.to_le_bytes());
+    let client = if rec.request.is_some() { rec.client } else { 0 };
+    payload.extend_from_slice(&client.to_le_bytes());
     payload.extend_from_slice(body);
     let mut out = Vec::with_capacity(REC_HEADER + payload.len());
     out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -160,6 +186,33 @@ pub fn encode_record(rec: &Record) -> Vec<u8> {
     out.extend_from_slice(&crc32(&payload).to_le_bytes());
     out.extend_from_slice(&payload);
     out
+}
+
+/// The record a checked payload holds.
+fn decode_payload(seq: u64, payload: &[u8]) -> Result<Record, &'static str> {
+    let term = le_u64(payload);
+    let client = le_u32(&payload[8..]);
+    let body = &payload[PAYLOAD_HEAD..];
+    if body.is_empty() {
+        return if client == 0 {
+            Ok(Record::noop(seq, term))
+        } else {
+            Err("payload is not a request")
+        };
+    }
+    match ClientMsg::decode(body) {
+        Ok(ClientMsg::App {
+            seq: client_seq,
+            request,
+        }) => Ok(Record {
+            seq,
+            term,
+            client,
+            client_seq,
+            request: Some(request),
+        }),
+        _ => Err("payload is not a request"),
+    }
 }
 
 fn le_u32(b: &[u8]) -> u32 {
@@ -258,17 +311,8 @@ fn read_segment(
         if crc32(payload) != le_u32(&rest[16..20]) {
             return Err(corrupt(name, at, "record payload checksum mismatch"));
         }
-        let client = le_u32(payload);
-        let request = match ClientMsg::decode(&payload[4..]) {
-            Ok(ClientMsg::App { seq, request }) => (seq, request),
-            _ => return Err(corrupt(name, at, "payload is not a request")),
-        };
-        f(Record {
-            seq,
-            client,
-            client_seq: request.0,
-            request: request.1,
-        })?;
+        let rec = decode_payload(seq, payload).map_err(|what| corrupt(name, at, what))?;
+        f(rec)?;
         *expected += 1;
         at += REC_HEADER + len;
     }
@@ -300,18 +344,7 @@ pub fn decode_record(bytes: &[u8]) -> Result<(Record, usize), &'static str> {
     if crc32(payload) != le_u32(&bytes[16..20]) {
         return Err("record payload checksum mismatch");
     }
-    match ClientMsg::decode(&payload[4..]) {
-        Ok(ClientMsg::App { seq, request }) => Ok((
-            Record {
-                seq: le_u64(&bytes[4..12]),
-                client: le_u32(payload),
-                client_seq: seq,
-                request,
-            },
-            REC_HEADER + len,
-        )),
-        _ => Err("record payload is not a request"),
-    }
+    decode_payload(le_u64(&bytes[4..12]), payload).map(|rec| (rec, REC_HEADER + len))
 }
 
 /// What reading the whole log found.
@@ -319,7 +352,7 @@ pub fn decode_record(bytes: &[u8]) -> Result<(Record, usize), &'static str> {
 pub struct LogScan {
     /// Segments in order: name, first sequence number, valid length.
     pub segments: Vec<(String, u64, u64)>,
-    /// Sequence number the next record gets.
+    /// Sequence number the next record gets (1 for an empty log).
     pub next_seq: u64,
     pub torn: Option<Torn>,
 }
@@ -327,9 +360,26 @@ pub struct LogScan {
 /// Reads every segment in order and calls `f` for each record, from the
 /// first. Fails on anything but a torn tail of the last segment; then `f`
 /// may have been called for records before the failure, and the caller
-/// must discard what it built.
+/// must discard what it built. The log must start at record 1.
 pub fn scan<S: Storage + ?Sized>(
     storage: &S,
+    f: &mut dyn FnMut(Record) -> Result<(), WalError>,
+) -> Result<LogScan, WalError> {
+    scan_from(storage, true, f)
+}
+
+/// As [`scan`], for a log whose first segment may start after record 1
+/// (records before it were compacted into a snapshot).
+pub fn scan_any<S: Storage + ?Sized>(
+    storage: &S,
+    f: &mut dyn FnMut(Record) -> Result<(), WalError>,
+) -> Result<LogScan, WalError> {
+    scan_from(storage, false, f)
+}
+
+fn scan_from<S: Storage + ?Sized>(
+    storage: &S,
+    from_one: bool,
     f: &mut dyn FnMut(Record) -> Result<(), WalError>,
 ) -> Result<LogScan, WalError> {
     let mut names: Vec<(u64, String)> = storage
@@ -339,9 +389,13 @@ pub fn scan<S: Storage + ?Sized>(
         .collect();
     names.sort();
     let mut expected = names.first().map_or(1, |(s, _)| *s);
-    if expected != 1 {
+    if from_one && expected != 1 {
         let (_, n) = &names[0];
         return Err(corrupt(n, 0, "the log does not start at record 1"));
+    }
+    if expected == 0 {
+        let (_, n) = &names[0];
+        return Err(corrupt(n, 0, "a segment numbered 0"));
     }
     let mut segments = Vec::new();
     let mut torn = None;
@@ -371,6 +425,9 @@ pub struct Wal<S: Storage> {
     storage: S,
     policy: SyncPolicy,
     segment_bytes: u64,
+    /// Every segment, in order: its first sequence number and name. The
+    /// last is the current one.
+    segments: Vec<(u64, String)>,
     /// Current segment and its length including bytes not yet written.
     current: Option<String>,
     current_len: u64,
@@ -394,6 +451,11 @@ impl<S: Storage> Wal<S> {
     ) -> io::Result<Self> {
         let mut current = None;
         let mut current_len = 0;
+        let segments = scan
+            .segments
+            .iter()
+            .map(|(name, first, _)| (*first, name.clone()))
+            .collect();
         if let Some((name, first, valid)) = scan.segments.last() {
             if scan.torn.is_some() {
                 storage.truncate(name, *valid)?;
@@ -413,6 +475,7 @@ impl<S: Storage> Wal<S> {
             storage,
             policy,
             segment_bytes: segment_bytes.max(SEG_HEADER as u64 + 1),
+            segments,
             current,
             current_len,
             next_seq: scan.next_seq,
@@ -448,16 +511,30 @@ impl<S: Storage> Wal<S> {
         self.storage
     }
 
-    /// Adds a record to the current batch; nothing reaches the storage until
-    /// [`commit`](Self::commit). Returns the record's sequence number.
+    /// Adds a request to the current batch, in term 0; nothing reaches the
+    /// storage until [`commit`](Self::commit). Returns the record's sequence
+    /// number.
     pub fn append(&mut self, client: u32, client_seq: u64, request: Request) -> io::Result<u64> {
-        let seq = self.next_seq;
-        let bytes = encode_record(&Record {
-            seq,
+        self.append_record(&Record {
+            seq: self.next_seq,
+            term: 0,
             client,
             client_seq,
-            request,
-        });
+            request: Some(request),
+        })
+    }
+
+    /// Adds a record to the current batch. Its sequence number must be the
+    /// log's next one. Returns it.
+    pub fn append_record(&mut self, rec: &Record) -> io::Result<u64> {
+        let seq = self.next_seq;
+        if rec.seq != seq {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("record {} appended where {seq} is next", rec.seq),
+            ));
+        }
+        let bytes = encode_record(rec);
         let full = self.current_len >= self.segment_bytes;
         if self.current.is_none() || full {
             self.flush()?;
@@ -468,6 +545,7 @@ impl<S: Storage> Wal<S> {
             }
             let name = segment_name(seq);
             self.storage.append(&name, &segment_header(seq))?;
+            self.segments.push((seq, name.clone()));
             self.current = Some(name);
             self.current_len = SEG_HEADER as u64;
         }
@@ -516,6 +594,79 @@ impl<S: Storage> Wal<S> {
             self.storage.sync(name)?;
         }
         self.mark_synced();
+        Ok(())
+    }
+
+    /// Records not yet synced.
+    pub fn unsynced(&self) -> u64 {
+        self.unsynced
+    }
+
+    /// Sequence number of the first record the segments hold (the next
+    /// record's, if they hold none).
+    pub fn first_seq(&self) -> u64 {
+        self.segments
+            .first()
+            .map_or(self.next_seq, |(first, _)| *first)
+    }
+
+    /// Removes every record after `seq` and makes the result durable. The
+    /// caller must never remove a record that may be committed.
+    pub fn truncate_after(&mut self, seq: u64) -> io::Result<()> {
+        if seq + 1 >= self.next_seq {
+            return self.sync();
+        }
+        self.flush()?;
+        // Segments that start after `seq` go whole.
+        while let Some((first, name)) = self.segments.last().cloned() {
+            if first <= seq {
+                break;
+            }
+            self.storage.remove(&name)?;
+            self.segments.pop();
+        }
+        self.current = None;
+        self.current_len = 0;
+        if let Some((_, name)) = self.segments.last().cloned() {
+            let bytes = self.storage.read(&name)?;
+            let mut at = SEG_HEADER;
+            while at + REC_HEADER <= bytes.len() {
+                if le_u64(&bytes[at + 4..]) > seq {
+                    break;
+                }
+                at += REC_HEADER + le_u32(&bytes[at..]) as usize;
+            }
+            let at = at.min(bytes.len());
+            self.storage.truncate(&name, at as u64)?;
+            self.current = Some(name);
+            self.current_len = at as u64;
+        }
+        self.next_seq = seq + 1;
+        self.sync()
+    }
+
+    /// Removes the segments whose records all have sequence numbers up to
+    /// `seq` (covered by a snapshot), never the current one.
+    pub fn remove_through(&mut self, seq: u64) -> io::Result<()> {
+        while self.segments.len() > 1 && self.segments[1].0 <= seq + 1 {
+            let (_, name) = self.segments.remove(0);
+            self.storage.remove(&name)?;
+        }
+        Ok(())
+    }
+
+    /// Removes every segment; the next record gets `next_seq` (for a log
+    /// replaced by a snapshot).
+    pub fn reset(&mut self, next_seq: u64) -> io::Result<()> {
+        self.pending.clear();
+        for (_, name) in std::mem::take(&mut self.segments) {
+            self.storage.remove(&name)?;
+        }
+        self.current = None;
+        self.current_len = 0;
+        self.next_seq = next_seq.max(1);
+        self.unsynced = 0;
+        self.durable_seq = self.next_seq - 1;
         Ok(())
     }
 }

@@ -51,7 +51,7 @@ new segment or snapshot relies on the file system's own metadata journal.
 
 All integers are little-endian. CRC-32 is the IEEE polynomial (reflected 0xEDB88320).
 
-**Segments** `wal-<first sequence number, 20 digits>.log`: a 16-byte header (magic `SNTLWAL1`, the
+**Segments** `wal-<first sequence number, 20 digits>.log`: a 16-byte header (magic `SNTLWAL2`, the
 sequence number of the segment's first record as u64), then records. A new segment starts when the
 current one reaches 64 MiB.
 
@@ -63,7 +63,13 @@ current one reaches 64 MiB.
 | 4–11 | sequence number, u64 |
 | 12–15 | CRC-32 of bytes 0–11 |
 | 16–19 | CRC-32 of the payload |
-| 20– | payload: client id (u32), then the request frame's content as the protocol encodes it (version, type, body with the client's request number), without its length prefix |
+| 20– | payload: the term in which the record was created (u64; 0 for a single gateway), the client id (u32), then the request frame's content as the protocol encodes it (version, type, body with the client's request number), without its length prefix |
+
+A payload with client id 0 and no request frame is a no-op: it changes no state (planned use: the
+first record of a replicated leader's term). The writer can also remove every record after a given one (`Wal::truncate_after`, for
+records a replicated log must replace), remove whole segments whose records a snapshot covers
+(`Wal::remove_through`), and restart an empty log at a given number (`Wal::reset`); each leaves the
+segments durable.
 
 **Snapshots** `snap-<sequence number, 20 digits>.bin`: magic `SNTLSNP1`, the sequence number of the
 last record the snapshot covers (u64), the payload length (u64), the payload's CRC-32 (u32), then
@@ -89,7 +95,8 @@ is an error that names the file and byte offset, and nothing is applied:
 
 - a header or payload checksum that fails on complete bytes, including in the last record;
 - a sequence number out of order, or a segment that does not start where the previous one ended;
-- a missing segment, or a log that does not start at record 1;
+- a missing segment, or a log that does not start at record 1 (a replicated node's log may start
+  later, after records a snapshot covers: `wal::scan_any`);
 - a log that ends before the snapshot's sequence number;
 - a request whose client request number is not the next one for its session.
 

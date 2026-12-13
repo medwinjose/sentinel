@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The write-ahead log can remove every record after a given one (`Wal::truncate_after`), remove
+  segments a snapshot covers (`Wal::remove_through`), restart at a given number (`Wal::reset`) and
+  read a log that starts after record 1 (`wal::scan_any`); `Wal::append_record` appends a record
+  as given.
 - Gradient-boosted trees and a one-hidden-layer network in the mid-price prediction benchmark
   (`sentinel_analysis.empirical.prediction_ml`, optional extra `ml` with scikit-learn): settings
   chosen on the validation days from fixed grids, Holm's correction over their own twelve
@@ -240,6 +244,9 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The write-ahead log's format is version 2 (`SNTLWAL2`): each record carries the term in which
+  it was created (0 for a single gateway), and a record with client id 0 and no request is a
+  no-op; `wal::Record` gains `term` and its `request` is optional. Version 1 logs are not read.
 - The documentation check (`scripts/check-docs.sh`) also rejects labels of internal acceptance
   criteria (such as M1 or V2) in comments, test names, keys and prose, and checks its own rules
   against sample lines on every run. Test names, report keys and comments in the analysis
