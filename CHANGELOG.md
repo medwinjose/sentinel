@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Trade impact on the Deribit data (`sentinel_analysis.empirical.impact`): the autocorrelation
+  of order signs, the response of the mid by lag and by order size, and a propagator model fitted
+  on binned lags and compared out of sample with a model without decay, with checks on simulated
+  data (option `--recovery`); results in `docs/evidence/impact.json` and
+  `docs/evidence/impact-recovery.json`, a figure (`plot_impact`,
+  `docs/figures/impact-response.svg`) and a section of `docs/empirical-microstructure.md`.
 - Replication of the gateway state (`sentinel_gateway::replication`, `replica_net`): records
   committed to the write-ahead log are sent in checksummed frames to replicas that apply them in
   order, on the caller's thread, on their own threads or behind a loopback TCP port; replicas
