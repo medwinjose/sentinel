@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Gradient-boosted trees and a one-hidden-layer network in the mid-price prediction benchmark
+  (`sentinel_analysis.empirical.prediction_ml`, optional extra `ml` with scikit-learn): settings
+  chosen on the validation days from fixed grids, Holm's correction over their own twelve
+  comparisons, checks on simulated data (option `--recovery`); results in
+  `docs/evidence/prediction-nonlinear.json` and `docs/evidence/prediction-nonlinear-recovery.json`,
+  drawn in `docs/figures/prediction-skill.svg` (`plot_prediction --nonlinear`). CI installs the
+  extra and requires its tests (`SENTINEL_REQUIRE_ML=1`).
 - An out-of-sample benchmark of mid-price predictors on the Deribit data
   (`sentinel_analysis.empirical.prediction`): features computed only from quotes received
   before each start time, sets ordered in time (fit, validation, test), the mid, the weighted

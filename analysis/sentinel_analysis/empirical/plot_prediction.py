@@ -1,8 +1,12 @@
 """Test-day skill and AUC of the mid-price predictors, drawn from the derived
-statistics in ``docs/evidence/prediction.json``.
+statistics in ``docs/evidence/prediction.json`` and, if given,
+``docs/evidence/prediction-nonlinear.json`` (gradient-boosted trees and the
+network; in the AUC panel, their classifiers).
 
     python -m sentinel_analysis.empirical.plot_prediction \
-        --json docs/evidence/prediction.json --out docs/figures/prediction-skill.svg
+        --json docs/evidence/prediction.json \
+        --nonlinear docs/evidence/prediction-nonlinear.json \
+        --out docs/figures/prediction-skill.svg
 """
 
 from __future__ import annotations
@@ -23,11 +27,29 @@ MODELS = (
     ("ofi", "order-flow imbalance", "tab:green"),
     ("ridge", "ridge regression", "tab:orange"),
     ("logistic", "logistic regression", "tab:red"),
+    ("tree", "gradient-boosted trees", "tab:purple"),
+    ("network", "network, one hidden layer", "tab:brown"),
 )
+
+
+def merge(result: dict, nonlinear: dict) -> dict:
+    """Adds the trees' and the network's test statistics to the linear
+    results; in the AUC panel each family is shown by its classifier."""
+    for h, r in result["horizons"].items():
+        n = nonlinear["horizons"][h]
+        for fam in ("tree", "network"):
+            r["skill"][fam] = n["skill"][fam]
+            r["skill_ci"][fam] = n["skill_ci"][fam]
+            r["auc"][fam] = n["auc"][f"{fam}_classifier"]
+            r["auc_ci"][fam] = n["auc_ci"][f"{fam}_classifier"]
+    return result
 
 
 def _panel(ax, result, metric, ci_key, keys, title, ylabel, clip=None):
     horizons = list(result["horizons"])
+    keys = [
+        k for k in keys if any(k[0] in r[metric] for r in result["horizons"].values())
+    ]
     width = 0.8 / len(keys)
     for j, (key, label, colour) in enumerate(keys):
         xs, ys, lo, hi = [], [], [], []
@@ -93,9 +115,13 @@ def plot(result: dict, out: Path) -> None:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--json", type=Path, required=True)
+    ap.add_argument("--nonlinear", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args(argv)
-    plot(json.loads(args.json.read_text(encoding="utf-8")), args.out)
+    result = json.loads(args.json.read_text(encoding="utf-8"))
+    if args.nonlinear is not None:
+        result = merge(result, json.loads(args.nonlinear.read_text(encoding="utf-8")))
+    plot(result, args.out)
 
 
 if __name__ == "__main__":

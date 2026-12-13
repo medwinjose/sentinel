@@ -32,7 +32,8 @@ The Kani proofs of the order book (Linux or macOS, with Kani installed) run with
 `cargo kani -p sentinel-core`; CI runs them on every push.
 
 From `analysis/`, in a virtual environment with the package installed
-(`python -m pip install -e ".[dev]"`):
+(`python -m pip install -e ".[dev,ml]"`; the extra `ml` installs scikit-learn, used by the
+trees and the network of the prediction benchmark):
 
 ```bash
 python -m pytest
