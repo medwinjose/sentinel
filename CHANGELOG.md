@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- An out-of-sample benchmark of mid-price predictors on the Deribit data
+  (`sentinel_analysis.empirical.prediction`): features computed only from quotes received
+  before each start time, sets ordered in time (fit, validation, test), the mid, the weighted
+  mid, the micro-price with and without its one-tick rule, an order-flow forecast, a ridge
+  regression and a penalised logistic regression, block-bootstrap intervals and Holm's
+  correction, with checks on simulated data (option `--recovery`); results in
+  `docs/evidence/prediction.json` and `docs/evidence/prediction-recovery.json`, a figure
+  (`plot_prediction`, `docs/figures/prediction-skill.svg`) and a section of
+  `docs/empirical-microstructure.md`.
 - Trade impact on the Deribit data (`sentinel_analysis.empirical.impact`): the autocorrelation
   of order signs, the response of the mid by lag and by order size, and a propagator model fitted
   on binned lags and compared out of sample with a model without decay, with checks on simulated
