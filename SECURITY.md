@@ -21,6 +21,11 @@ handle credentials.
   loopback-only rule, for a market-data feed without authentication; each subscriber's queue is
   bounded. Its tests open ports on 127.0.0.1 only. The protocol is described in
   [docs/protocol.md](docs/protocol.md).
+- The replication library in the same crate (not started by the gateway binary) sends the log to
+  replicas over in-process channels or over TCP, under the same loopback-only rule. Frames are
+  checksummed against accidental damage but not authenticated: any local process that can reach a
+  replica's port can send it records, and the monitor trusts each replica's report of its own
+  state hash ([docs/replication.md](docs/replication.md)).
 - No other Rust code opens a network connection or a port.
 - `analysis/sentinel_analysis/data/fetch_binance_l2.py` reads Binance's public market-data REST
   endpoints (one Python test calls it).

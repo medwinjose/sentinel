@@ -69,8 +69,10 @@ order carries its owner's id, which the book copies onto its trades. One runner,
 sessions, sequence numbers and replay after a reconnect, and can publish a sequenced
 market-data feed from which subscribers rebuild the book and recover lost messages. With a log
 directory it appends every applied request to a checksummed write-ahead log before sending any
-report of it, and rebuilds its state after a restart from a snapshot and the log. The
-simulation does not use the gateway yet.
+report of it, and rebuilds its state after a restart from a snapshot and the log. A
+replication library sends that log to replicas of the gateway state, compares their state
+hashes at checkpoints, and flags and rebuilds a replica that disagrees with the majority; the
+gateway binary does not start it yet. The simulation does not use the gateway yet.
 
 - [docs/architecture.md](docs/architecture.md): what each component does today.
 - [docs/threat-model.md](docs/threat-model.md): what each agent observes and does, and what the
@@ -87,6 +89,8 @@ simulation does not use the gateway yet.
   message formats, session rules and recovery.
 - [docs/durability.md](docs/durability.md): the write-ahead log, its sync policies and what
   survives a crash, snapshots, recovery, and the log's throughput.
+- [docs/replication.md](docs/replication.md): replicas that apply the log, divergence checks,
+  rebuilding a faulty or restarted replica, and their throughput and recovery time.
 
 ## Results
 
@@ -94,7 +98,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 174 Rust tests and 111 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 193 Rust tests and 111 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -134,6 +138,12 @@ Results: planned.
   that of a gateway fed the recovered requests; under the policy that syncs every batch, no
   acknowledged request was lost. Each of 9 bugs planted in the checks, the sync, the snapshots
   and the order of logging and sending made a test fail ([details](docs/durability.md)).
+- **Replication.** In 20 seeded runs each with 1, 3 and 5 replicas, every checkpoint's state hash
+  equals that of a single gateway fed the same requests. A replica that applies one request
+  wrongly is flagged at the first checkpoint after it and rebuilt, in 20 runs; damaged frames
+  (all 17,960 single-bit flips of one frame, and 1 % or 10 % of frames at random) are never
+  applied; a crashed replica rejoins by state transfer or by replay. Each of 12 bugs planted in
+  the checks and the rebuild made a test fail ([details](docs/replication.md)).
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
@@ -204,9 +214,11 @@ Planned:
    the clustering of order arrivals):
    [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
 3. The exchange as a fault-tolerant service: replicated matching, Byzantine-fault-tolerant
-   ordering and deterministic simulation testing. The order-entry gateway, the market-data feed
-   and the write-ahead log are in place ([docs/protocol.md](docs/protocol.md),
-   [docs/durability.md](docs/durability.md)).
+   ordering and deterministic simulation testing. The order-entry gateway, the market-data feed,
+   the write-ahead log and replicas with divergence checks are in place
+   ([docs/protocol.md](docs/protocol.md), [docs/durability.md](docs/durability.md),
+   [docs/replication.md](docs/replication.md)); a replicated sequencer with leader failover is
+   next.
 4. Market-making and execution research on a backtester with queue position.
 5. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
    an adaptive spoofer.
@@ -271,6 +283,13 @@ Planned:
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber whose queue stays full under sustained load stays in recovery until the load drops.
+- Replication runs behind a single sequencer, which is a single point of failure. Replicas are
+  compared only every K records, a strict majority decides (three replicas tolerate one fault,
+  and two equal faults outvote a correct replica), the replication port has no authentication,
+  and a faulty replica is detected but not proven faulty to a third party. Checkpoints hash the
+  whole state, which grows with the log, so throughput falls as they are taken more often
+  (16,663 records per second with one replica on its own thread and a checkpoint every 1,000
+  records, 438,910 with one every 100,000, on one laptop).
 
 ## License
 
