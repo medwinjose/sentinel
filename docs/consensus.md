@@ -139,8 +139,8 @@ requests outstanding is mostly time spent waiting behind the others):
 | 5 | every 16 records | 1,721 to 3,738 | 15.4 to 17.4 ms | 78 to 144 ms |
 
 With a sync for every record, the syncs of the leader and the followers set the rate. In one of
-the twelve runs (three nodes, every record) the followers elected a new leader with no fault
-injected, and the clients moved to it. The tool records the longest time a node's core thread
+the twelve runs (three nodes, syncs every 16 records) the followers elected a new leader with no
+fault injected, and the clients moved to it. The tool records the longest time a node's core thread
 spent on one event: 135 to 269 ms in that run, and up to 164 ms in runs without an election. A
 leader whose thread is held that long sends no heartbeat within a follower's election timeout.
 The syncs on that thread are the likely cause (single syncs of up to 0.6 s were measured on this
