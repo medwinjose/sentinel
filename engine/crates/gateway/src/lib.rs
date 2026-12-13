@@ -4,11 +4,14 @@
 //! a TCP server bound to loopback addresses (`server`), a blocking client
 //! (`client`), and durability: a write-ahead log of applied requests
 //! (`wal`), snapshots and recovery (`snapshot`) over a storage interface
-//! (`storage`), and replication of the state to replicas that check each
-//! other (`replication`). The protocol and the log are described in
+//! (`storage`), replication of the state to replicas that check each
+//! other (`replication`), and a replicated sequencer that survives the loss
+//! of its leader (`consensus`). The protocol and the log are described in
 //! `docs/protocol.md` and `docs/durability.md`.
 
 pub mod client;
+pub mod consensus;
+pub mod consensus_sim;
 pub mod exchange;
 pub mod feed;
 pub mod gateway;

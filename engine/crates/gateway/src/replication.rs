@@ -71,7 +71,7 @@ pub enum FromReplica {
     Installed { seq: u64, hash: u64 },
 }
 
-fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(FRAME_HEADER + body.len());
     out.extend_from_slice(&((1 + body.len()) as u32).to_le_bytes());
     let mut crc_in = Vec::with_capacity(1 + body.len());
@@ -83,7 +83,7 @@ fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
 }
 
 /// Checks a whole frame and returns its kind and body.
-fn unframe(bytes: &[u8]) -> Result<(u8, &[u8]), &'static str> {
+pub(crate) fn unframe(bytes: &[u8]) -> Result<(u8, &[u8]), &'static str> {
     if bytes.len() < FRAME_HEADER {
         return Err("frame shorter than its header");
     }

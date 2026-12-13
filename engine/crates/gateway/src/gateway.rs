@@ -241,6 +241,14 @@ impl Gateway {
         self.stats
     }
 
+    /// A client's reports, in the order they were numbered (report 1
+    /// first); empty for a client with no session.
+    pub fn journal(&self, client: u32) -> &[Report] {
+        self.sessions
+            .get(&client)
+            .map_or(&[], |s| s.journal.as_slice())
+    }
+
     /// A client's session: the next request number it expects and the
     /// number of reports in its journal.
     pub fn session(&self, client: u32) -> Option<(u64, u64)> {

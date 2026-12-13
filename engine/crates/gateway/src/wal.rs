@@ -645,6 +645,18 @@ impl<S: Storage> Wal<S> {
         self.sync()
     }
 
+    /// The sequence number of the first record that
+    /// [`remove_through`](Self::remove_through) with `seq` would keep.
+    pub fn first_kept(&self, seq: u64) -> u64 {
+        let mut i = 0;
+        while i + 1 < self.segments.len() && self.segments[i + 1].0 <= seq + 1 {
+            i += 1;
+        }
+        self.segments
+            .get(i)
+            .map_or(self.next_seq, |(first, _)| *first)
+    }
+
     /// Removes the segments whose records all have sequence numbers up to
     /// `seq` (covered by a snapshot), never the current one.
     pub fn remove_through(&mut self, seq: u64) -> io::Result<()> {

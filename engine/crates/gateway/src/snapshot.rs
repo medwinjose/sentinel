@@ -22,7 +22,7 @@ use crate::wal::{corrupt, crc32, scan, LogScan, Record, SyncPolicy, Torn, Wal, W
 const SNAP_MAGIC: [u8; 8] = *b"SNTLSNP1";
 const SNAP_HEADER: usize = 28;
 /// Snapshots kept: the newest and the one before it.
-const SNAPSHOTS_KEPT: usize = 2;
+pub(crate) const SNAPSHOTS_KEPT: usize = 2;
 
 /// Little-endian encoder for the canonical state encoding.
 #[derive(Default)]
@@ -117,7 +117,7 @@ pub fn snapshot_name(seq: u64) -> String {
     format!("snap-{seq:020}.bin")
 }
 
-fn parse_snapshot_name(name: &str) -> Option<u64> {
+pub(crate) fn parse_snapshot_name(name: &str) -> Option<u64> {
     let digits = name.strip_prefix("snap-")?.strip_suffix(".bin")?;
     if digits.len() != 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;

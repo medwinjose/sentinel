@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A replicated sequencer (`consensus`): 3 or 5 gateways, each with its own write-ahead log, kept
+  in agreement by a protocol in the style of Raft (terms, elections, a log-consistency check,
+  commit by a majority in the leader's term); the leader holds every client output until it is
+  committed and rolls back when it loses leadership; followers that ask are redirected to the
+  leader; snapshots, compaction and snapshot transfer to a follower that is far behind. A seeded
+  simulation of a cluster with crashes, partitions, message loss, duplication and reordering
+  (`consensus_sim`) checks agreement, one leader per term, outputs only after commit and the final
+  state; `consensus_campaign` runs it for a range of seeds.
 - The write-ahead log can remove every record after a given one (`Wal::truncate_after`), remove
   segments a snapshot covers (`Wal::remove_through`), restart at a given number (`Wal::reset`) and
   read a log that starts after record 1 (`wal::scan_any`); `Wal::append_record` appends a record
