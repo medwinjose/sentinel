@@ -36,6 +36,13 @@ fn config(id: u32, n: u32) -> NodeConfig {
     c
 }
 
+/// `config` with at most `max_entries` records per append.
+fn window(id: u32, n: u32, max_entries: usize) -> NodeConfig {
+    let mut c = config(id, n);
+    c.max_entries = max_entries;
+    c
+}
+
 fn node(id: u32, n: u32) -> Node<MemStorage> {
     Node::recover(
         config(id, n),
@@ -357,6 +364,131 @@ fn a_leader_that_loses_its_leadership_rolls_back_and_sends_nothing_uncommitted()
         }],
         "only the redirect leaves the old leader"
     );
+}
+
+/// Delivers queued messages between nodes in `between` and drops the
+/// others, until the queue is empty; records of an append above `cap` are
+/// cut from it first.
+fn pump_capped(net: &mut Net, between: &[u32], cap: u64) {
+    while let Some((from, to, mut m)) = net.queue.pop_front() {
+        if !between.contains(&from) || !between.contains(&to) {
+            continue;
+        }
+        if let Msg::Append { entries, .. } = &mut m {
+            entries.retain(|r| r.seq <= cap);
+        }
+        let a = net.nodes.get_mut(&to).unwrap().on_message(from, m, net.now);
+        net.take(to, a);
+    }
+}
+
+fn votes_only(_: u32, _: u32, m: &Msg) -> bool {
+    matches!(m, Msg::Vote { .. } | Msg::VoteReply { .. })
+}
+
+/// A record of an earlier term held by a majority can still be replaced by
+/// a node that never held it, so a leader commits it only behind a record
+/// of its own term.
+#[test]
+fn a_leader_does_not_commit_a_record_of_an_earlier_term_by_counting_copies() {
+    let mut net = Net::new(3);
+    net.elect(1);
+    let base = net.nodes[&1].commit_index();
+    net.logon(1, 1);
+    net.data(
+        1,
+        1,
+        &ClientMsg::App {
+            seq: 1,
+            request: order(1),
+        },
+    );
+    let old = net.nodes[&1].last_index();
+    assert!(old > base);
+    // Only node 1 holds its records of term 1.
+    net.queue.clear();
+    // Node 3 wins term 2 with node 2's vote; its no-op reaches no one.
+    net.timeout(3);
+    net.pump(votes_only);
+    assert_eq!(net.nodes[&3].role(), Role::Leader);
+    assert_eq!(net.nodes[&1].role(), Role::Follower);
+    assert_eq!(net.nodes[&1].last_index(), old, "node 1 keeps its records");
+    // Node 1 wins term 3 with node 2's vote and writes its no-op.
+    net.timeout(1);
+    net.pump(votes_only);
+    assert_eq!(net.nodes[&1].role(), Role::Leader);
+    assert_eq!(net.nodes[&1].term(), 3);
+    assert_eq!(net.nodes[&1].last_index(), old + 1);
+    // Node 2 receives node 1's records of term 1, not the no-op: two of
+    // three hold them.
+    net.now += 1_000;
+    let a = net.nodes.get_mut(&1).unwrap().on_tick(net.now);
+    net.take(1, a);
+    pump_capped(&mut net, &[1, 2], old);
+    assert_eq!(net.nodes[&2].last_index(), old);
+    assert_eq!(net.nodes[&2].record(old).map(|r| r.term), Some(1));
+    assert_eq!(net.nodes[&1].commit_index(), base, "not committed");
+    assert_eq!(reports(&net.messages(1)), 0, "no report");
+    // Why: node 3 (last record of term 2) can still win term 4 with node
+    // 2's vote and replace those records.
+    net.timeout(3);
+    net.pump(|from, to, _| from != 1 && to != 1);
+    assert_eq!(net.nodes[&3].role(), Role::Leader);
+    assert_eq!(net.nodes[&2].record(base + 1).map(|r| r.term), Some(2));
+}
+
+/// A follower commits only records it knows to match the leader's: records
+/// beyond the end of an append may be left from an earlier term.
+#[test]
+fn a_follower_commits_only_records_it_has_matched_with_the_leader() {
+    let mut net = Net::new(3);
+    // Node 2 sends one record per append.
+    let two = Node::recover(
+        window(2, 3, 1),
+        GatewayConfig::default(),
+        MemStorage::new(),
+        0,
+    );
+    net.nodes.insert(2, two.unwrap());
+    net.elect(1);
+    let base = net.nodes[&1].commit_index();
+    net.logon(1, 1);
+    let app = |seq| ClientMsg::App {
+        seq,
+        request: order(seq),
+    };
+    net.data(1, 1, &app(1));
+    let first = net.nodes[&1].last_index();
+    // Node 3 receives these records; node 1 hears nothing back, so it does
+    // not learn that they committed.
+    net.pump(|from, to, _| from == 1 && to == 3);
+    assert_eq!(net.nodes[&3].last_index(), first);
+    assert_eq!(net.nodes[&1].commit_index(), base);
+    // A second request stays on node 1 alone, in term 1.
+    net.data(1, 1, &app(2));
+    net.queue.clear();
+    assert!(net.nodes[&1].last_index() > first);
+    // Node 3 wins term 2 with node 2's vote, and node 2 wins term 3 with
+    // node 3's; node 1 hears nothing. Both commit their no-ops.
+    for id in [3, 2] {
+        net.timeout(id);
+        net.pump(|from, to, _| from != 1 && to != 1);
+        assert_eq!(net.nodes[&id].role(), Role::Leader);
+    }
+    assert_eq!(net.nodes[&2].record(first + 1).map(|r| r.term), Some(2));
+    assert_eq!(net.nodes[&2].commit_index(), first + 2);
+    // Node 2 brings node 1 up to date one record per append, its commit
+    // index ahead of each append's end; node 1 still holds its record of
+    // term 1 at an index node 2 has committed.
+    net.now += 1_000;
+    let a = net.nodes.get_mut(&2).unwrap().on_tick(net.now);
+    net.take(2, a);
+    net.pump(|_, _, _| true);
+    let (old, new) = (&net.nodes[&1], &net.nodes[&2]);
+    assert_eq!(old.role(), Role::Follower);
+    assert_eq!(old.commit_index(), new.commit_index());
+    assert_eq!(old.record(first + 1).map(|r| r.term), Some(2));
+    assert_eq!(state_hash(old.gateway()), state_hash(new.gateway()));
 }
 
 #[test]
