@@ -94,7 +94,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 174 Rust tests and 89 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 174 Rust tests and 111 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -200,7 +200,8 @@ Planned:
 2. Empirical market microstructure on licensed market data, and calibration of the simulator to
    it. The pipeline that rebuilds the book is in place, and so are the first estimates
    (order-flow imbalance, price impact, fill intensity, intraday pattern, the micro-price
-   against other short-horizon forecasts of the mid, and volatility under microstructure noise):
+   against other short-horizon forecasts of the mid, volatility under microstructure noise, and
+   the clustering of order arrivals):
    [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
 3. The exchange as a fault-tolerant service: replicated matching, Byzantine-fault-tolerant
    ordering and deterministic simulation testing. The order-entry gateway, the market-data feed
@@ -243,13 +244,17 @@ Planned:
   not describe it ([details](docs/empirical-microstructure.md)).
 - No hypothesis, test, sample size or multiple-comparison correction has been fixed; the sweep
   commands write per-seed outputs only.
-- The engine's arrival parameters are set by hand. The calibration recovers known parameters from
-  simulated data (95 % intervals covered the true values in 94.4 % to 96.0 % of 500 simulations),
-  but on the largest local sample, 5,000 Binance trades of BTCUSDT over 24 minutes, the fit is
-  rejected by its goodness-of-fit tests (Kolmogorov-Smirnov p = 7 × 10⁻⁴, one event per
-  millisecond): the sample cannot identify excitation faster than its 1 ms resolution, and a
-  constant baseline rate does not describe it. Exchange data is not included in the
-  repository.
+- The engine's arrival parameters are set by hand. On the 12 days of Deribit data, a two-type
+  Hawkes model of aggressive orders with a rate per day and hour finds that about 85 % of orders
+  follow from earlier orders, almost all of the same side (branching ratio 0.853, 95 % interval
+  0.831 to 0.861 on the training days, 0.852 on the test days), on time scales from 10 ms to
+  100 s. The ratio depends on how the baseline is modelled (0.888 and 0.895 with coarser ones),
+  the per-hour baseline underestimates it in simulation, and its one-day intervals covered the
+  truth in only 60 of 100 simulations
+  ([details](docs/empirical-microstructure.md#clustering-of-aggressive-orders-a-multivariate-hawkes-model)).
+  The univariate calibration recovers known parameters from simulated data, but its fit to 5,000
+  Binance trades over 24 minutes was rejected by its goodness-of-fit tests. Exchange data is not
+  included in the repository.
 - The level-2 replay disagrees with every one of the 147 mid-day snapshots in the 12 days of
   Deribit data: each follows a receive gap of at least 0.39 s in which nothing was received, so the
   book is trusted only between snapshots, and no sequence numbers exist to detect a lost

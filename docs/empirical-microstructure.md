@@ -1,4 +1,4 @@
-# Empirical microstructure: order-flow imbalance, price impact, fill intensity, the micro-price and volatility
+# Empirical microstructure: order-flow imbalance, price impact, fill intensity, the micro-price, volatility and order-flow clustering
 
 Estimates on twelve days of Deribit BTC-PERPETUAL level-2 data (the first day of each month,
 2025-12-01 to 2026-11-01), rebuilt by the [market-data pipeline](data-pipeline.md). Real market
@@ -249,6 +249,122 @@ quotes.
   per tick than this market.
 - Removing the one piece whose median spread exceeds ten ticks (the sparse hour of 2026-10-01)
   leaves the estimates unchanged (131.6).
+
+## Clustering of aggressive orders: a multivariate Hawkes model
+
+```bash
+python -m sentinel_analysis.empirical.order_flow_hawkes \
+    --processed data/processed/tardis/deribit --out docs/evidence/hawkes.json
+python -m sentinel_analysis.empirical.plot_hawkes \
+    --json docs/evidence/hawkes.json --out docs/figures/hawkes-branching.svg
+python -m sentinel_analysis.empirical.order_flow_hawkes --recovery docs/evidence/hawkes-recovery.json
+```
+
+One run on one laptop (Intel i5-12450HX); the six-type fit alone took 75 minutes of one core. The commands need the licensed raw data locally; the JSON files hold the derived statistics.
+
+**Model.** Events are aggressive orders (one event per order, as in the other sections), of two
+types, buy and sell, timed by the exchange's clock; orders in the same millisecond are spread
+evenly inside it with a fixed seed. The intensity of type i is
+
+  λᵢ(t) = μᵢ(t) + Σⱼ Σₖ aᵢⱼₖ βₖ Σ_{tⱼ < t} e^(−βₖ (t − tⱼ)),
+
+a baseline μ plus a sum of exponential kernels with time scales 1/βₖ fixed in advance at 10 ms,
+100 ms, 1 s, 10 s and 100 s (nothing shorter than 10 ms is fitted: the clock's resolution is
+1 ms). Nᵢⱼ = Σₖ aᵢⱼₖ is the expected number of type-i orders that one type-j order triggers, and
+the branching ratio ρ, the spectral radius of N, is the share of orders that are triggered by
+earlier orders rather than by the baseline (ρ < 1 for a stationary process). With fixed time
+scales the log-likelihood is concave, and it is maximised with its analytic gradient. History
+starts afresh at each segment of the rebuilt book, the first 300 s of a segment only feed the
+history, and the likelihood is summed over 30-minute pieces inside segments, which are also the
+units of the block bootstrap (1,000 resamples for the main model, 200 elsewhere).
+
+Three baselines, each piecewise constant: a rate per day (B0), a day level times one hourly
+shape shared by all days (B1), and a rate per day and UTC hour (B2). The main model is the one
+with the lowest BIC on the training days. Models: Poisson (no kernel), self-excitation only, and
+self- and cross-excitation.
+
+**Checks on simulated data** (criteria written before any run;
+[`docs/evidence/hawkes-recovery.json`](evidence/hawkes-recovery.json)). The simulated process has
+the same five time scales, ρ = 0.548, an hourly pattern and day levels like the data, and is
+rounded to the millisecond and spread exactly as the data are.
+
+- On six simulated days (20 replications) with the shared hourly shape B1, the estimates are
+  unbiased: ρ 0.544 (standard error 0.002) against 0.548, and each Nᵢⱼ within its criterion.
+- On a simulated day with no excitation at all (20 replications), the per-day-and-hour baseline
+  B2 finds ρ = 0.018 on average; a constant rate per day finds 0.93, reading the hourly pattern
+  as excitation.
+- **The bootstrap intervals of B2 on one day failed their criterion:** over 100 simulated days
+  the 95 % interval covered the true ρ 60 times (88 required) and the self-excitation 42 and 45
+  times; the cross-excitation was covered 96 and 95 times. Traced: a free rate for every hour
+  absorbs most of the slowest (100 s) self-excitation, so B2 underestimates ρ by about 0.02 on
+  one day (0.528 against 0.548, while a fit with the true baseline gives 0.545), and the
+  bootstrap spread is about 15 % narrower than the spread over replications. The per-day figures
+  below are this setting: read them as biased low by about 0.02, with intervals that are too
+  narrow. Coverage on six days was not simulated.
+
+**Results.** Training days (2025-12 to 2026-05): 351,158 orders in the likelihood over 140 hours;
+test days (2026-06 to 2026-11): 331,937 over 132 hours.
+
+| | ρ, training days | ρ, test days |
+|---|---|---|
+| Baseline per day and hour (B2, lowest BIC; main) | 0.853 [0.831, 0.861] | 0.852 [0.829, 0.865] |
+| Day level × hourly shape (B1) | 0.888 [0.873, 0.899] | |
+| Rate per day (B0) | 0.895 [0.885, 0.910] | |
+
+- **About 85 % of aggressive orders follow from earlier orders.** The estimate is the same on
+  the test days, with the exchange's receive time as the clock (0.853) and with a second seed for
+  spreading orders within a millisecond (0.853). As predicted before the fit, a coarser baseline
+  gives a higher ratio, because it reads changes of the rate as excitation; the size of that
+  effect here is 0.04. Note the simulated bias above: the true value under this model is more
+  likely above 0.853 than below it, and the interval is asymmetric for the same reason.
+- **Self-excitation dominates.** Buy orders trigger buy orders (N = 0.848 [0.818, 0.856]) and
+  sell orders sell orders (0.852 [0.826, 0.860]); on the training days each side triggers about
+  0.003 orders of the other side (intervals 0.002 to 0.005). On the test days the cross terms are
+  0.052 [0.042, 0.064] and 0.054 [0.044, 0.066] and the self terms 0.80; see the change across the year below.
+- **The excitation spans every time scale.** Of the buy-to-buy mass of 0.848: 0.281 at 10 ms,
+  0.148 at 100 ms, 0.047 at 1 s, 0.266 at 10 s and 0.106 at 100 s (sell side alike). The
+  cross-excitation sits only at 10 and 100 ms. A model with two free time scales instead of the
+  five fixed ones settles at 18 ms and 5.0 s and is worse by 15,447 in log-likelihood.
+- **Out of sample** (kernels fitted on the training days, baseline re-fitted on the test days),
+  the log-likelihood per order is −1.729 for the Poisson model, −0.329 with self-excitation and
+  −0.321 with cross-excitation. Self-excitation adds 1.400 [1.314, 1.492] per order and
+  cross-excitation 0.0072 [0.0063, 0.0082]; both differ from 0 after Holm's correction at 5 %.
+- **Goodness of fit, descriptive.** Under a correct model the time-rescaled gaps between orders
+  are independent and exponential with mean 1. Their mean is 0.998 to 1.007, the
+  Kolmogorov-Smirnov distance from the exponential falls from 0.39 to 0.42 for the Poisson model
+  to 0.04 to 0.06 in sample and 0.03 out of sample, and their lag-1 autocorrelation from 0.19 to
+  0.09 in sample (0.02 to 0.04 out of sample). With 160,000 to 180,000 gaps per side any such distance
+  is significant: the model is much closer to the data than a Poisson process, and not exact.
+- **The change across the year (exploratory, labelled).** Fitted day by day (B2), ρ ranges from
+  0.80 to 0.92 with no trend ([figure](figures/hawkes-branching.svg)). The cross terms do change:
+  on 2026-09-01, 10-01 and 11-01 they are 0.09 to 0.23, against 0.00 to 0.03 on seven of the
+  first eight days (0.05 and 0.09 on 2026-03-01). The same three days are where the book feed changed
+  (7.8 to 10.8 rows of touch updates per aggressive order, against 32 to 81 before, and a 99th
+  percentile of receive delay of 48 to 405 ms, against 11 to 34 ms), so the shift is not read as
+  a change in the market.
+
+**Limit orders at the touch (six types, one fit, no intervals).** With the book rebuilt from the
+L2 feed, changes of the best bid and ask quantity give four more event types: additions at the
+bid and at the ask, and decreases there not matched to an aggressive order within 20 ms
+(cancellations). Decreases that could not be classified were 1.92 % on the training days, under
+the 10 % limit set before the fit, so the extension was fitted (B2, five time scales, 660
+parameters, every fourth 30-minute piece of the training days, 4.8 million events in the
+likelihood). One fit takes most of an hour on this machine, so no bootstrap intervals were
+computed for N and ρ; the figures below are point estimates.
+
+- ρ = 0.945: with orders at the touch included, about 95 % of events follow from earlier events.
+- An aggressive buy order is followed by about 1.50 additions at the bid and 0.47 at the ask; a
+  sell order by 1.48 additions at the ask and 0.34 at the bid. Cancellations trigger additions on
+  their own side (0.53 at the bid, 0.52 at the ask), additions trigger cancellations (0.28, 0.24),
+  and each type excites itself (additions 0.44 and 0.45, cancellations 0.60 and 0.64, aggressive
+  orders 0.75 and 0.78). Aggressive orders trigger few cancellations (0.06 at the bid after a
+  buy, 0.07 at the ask after a sell), and orders at the touch trigger almost no aggressive
+  orders (at most 0.005).
+- Out of sample, the six-type model with excitation gains 0.675 [0.636, 0.720] in
+  log-likelihood per event over the Poisson model with the same baseline.
+
+What this model is not: a model of price moves (it describes when orders arrive, not where the
+price goes), and not a fit of the simulator, whose arrival parameters are still set by hand.
 
 ## Data properties found here
 
