@@ -1,0 +1,846 @@
+{
+  "features": [
+    "imbalance",
+    "spread_ticks",
+    "weighted_mid_adj",
+    "micro_adj",
+    "micro_all_moves_adj",
+    "ofi_1s",
+    "ofi_10s",
+    "ofi_60s",
+    "log_bid_size",
+    "log_ask_size",
+    "mid_var_60s",
+    "last_mid_change",
+    "log_time_since_change"
+  ],
+  "fit_days": [
+    "2025-12-01",
+    "2026-01-01",
+    "2026-02-01",
+    "2026-03-01"
+  ],
+  "horizons": {
+    "1": {
+      "auc": {
+        "logistic": 0.764551,
+        "micro_price": 0.758226,
+        "network": 0.721707,
+        "network_classifier": 0.786424,
+        "ridge": 0.758431,
+        "tree": 0.726869,
+        "tree_classifier": 0.788062
+      },
+      "auc_ci": {
+        "logistic": [
+          0.744075,
+          0.787714
+        ],
+        "micro_price": [
+          0.73854,
+          0.781135
+        ],
+        "network": [
+          0.701252,
+          0.744593
+        ],
+        "network_classifier": [
+          0.767254,
+          0.807901
+        ],
+        "ridge": [
+          0.737359,
+          0.782244
+        ],
+        "tree": [
+          0.705756,
+          0.751682
+        ],
+        "tree_classifier": [
+          0.768753,
+          0.810233
+        ]
+      },
+      "chosen": {
+        "network": {
+          "direction": {
+            "alpha": 0.01,
+            "hidden": 64
+          },
+          "regression": {
+            "alpha": 0.01,
+            "hidden": 16
+          }
+        },
+        "tree": {
+          "direction": {
+            "learning_rate": 0.05,
+            "max_iter": 300,
+            "max_leaf_nodes": 15
+          },
+          "regression": {
+            "learning_rate": 0.05,
+            "max_iter": 100,
+            "max_leaf_nodes": 63
+          }
+        }
+      },
+      "descriptive": {
+        "auc_difference_network_minus_logistic": {
+          "boot_se": 0.00180336,
+          "ci": [
+            0.0184321,
+            0.0254257
+          ],
+          "mean": 0.021873,
+          "p_value": 7.41098e-34,
+          "z": 12.129
+        },
+        "auc_difference_tree_minus_logistic": {
+          "boot_se": 0.00200988,
+          "ci": [
+            0.0196291,
+            0.0276146
+          ],
+          "mean": 0.0235107,
+          "p_value": 1.31171e-31,
+          "z": 11.6976
+        },
+        "mse_difference_network_minus_ridge": {
+          "boot_se": 52.3154,
+          "ci": [
+            0.144868,
+            191.604
+          ],
+          "mean": 72.1669,
+          "p_value": 0.167753,
+          "z": 1.37946
+        },
+        "mse_difference_tree_minus_ridge": {
+          "boot_se": 1.19237,
+          "ci": [
+            -1.93783,
+            2.9308
+          ],
+          "mean": 0.67951,
+          "p_value": 0.568756,
+          "z": 0.569884
+        }
+      },
+      "log_loss": {
+        "logistic": 0.598189,
+        "network": 0.554126,
+        "tree": 0.557584
+      },
+      "mse": {
+        "micro_price": 64.2828,
+        "network": 136.028,
+        "ridge": 63.8608,
+        "tree": 64.5403
+      },
+      "n_fit": 344600,
+      "n_test": 501389,
+      "n_test_moved": 97981,
+      "n_validation": 170878,
+      "skill": {
+        "micro_price": 0.00384981,
+        "network": -1.10794,
+        "ridge": 0.0103888,
+        "tree": -0.000141114
+      },
+      "skill_ci": {
+        "micro_price": [
+          0.00349194,
+          0.00424235
+        ],
+        "network": [
+          -2.9877,
+          0.0288245
+        ],
+        "ridge": [
+          -0.0358094,
+          0.0341015
+        ],
+        "tree": [
+          -0.0254079,
+          0.0232772
+        ]
+      },
+      "tests": {
+        "auc_difference_network_minus_micro": {
+          "boot_se": 0.00184968,
+          "ci": [
+            0.0246798,
+            0.0320704
+          ],
+          "favours_model": true,
+          "holm_reject": true,
+          "mean": 0.0281982,
+          "p_value": 1.77961e-52,
+          "z": 15.2449
+        },
+        "auc_difference_tree_minus_micro": {
+          "boot_se": 0.00200096,
+          "ci": [
+            0.0258926,
+            0.0339447
+          ],
+          "favours_model": true,
+          "holm_reject": true,
+          "mean": 0.0298358,
+          "p_value": 2.80544e-50,
+          "z": 14.9108
+        },
+        "mse_difference_network_minus_micro": {
+          "boot_se": 52.8675,
+          "ci": [
+            -1.63612,
+            191.969
+          ],
+          "favours_model": false,
+          "holm_reject": false,
+          "mean": 71.7449,
+          "p_value": 0.174759,
+          "z": 1.35707
+        },
+        "mse_difference_tree_minus_micro": {
+          "boot_se": 0.835705,
+          "ci": [
+            -1.29631,
+            1.85341
+          ],
+          "favours_model": false,
+          "holm_reject": false,
+          "mean": 0.257539,
+          "p_value": 0.757953,
+          "z": 0.30817
+        }
+      },
+      "tree_permutation_mse_increase": {
+        "imbalance": 0.00651262,
+        "last_mid_change": 0.00132976,
+        "log_ask_size": 0.00185921,
+        "log_bid_size": 0.000957192,
+        "log_time_since_change": -0.0103771,
+        "micro_adj": -0.000258224,
+        "micro_all_moves_adj": 0.0025099,
+        "mid_var_60s": 0.0142739,
+        "ofi_10s": 0.000601477,
+        "ofi_1s": 0.00796597,
+        "ofi_60s": 0.000401158,
+        "spread_ticks": -0.0100712,
+        "weighted_mid_adj": 0.00421937
+      },
+      "validation_curves": {
+        "network": {
+          "direction_log_loss": [
+            0.31691,
+            0.316966,
+            0.312085,
+            0.312069
+          ],
+          "regression_mse": [
+            53.4192,
+            53.3229,
+            53.5819,
+            53.5679
+          ]
+        },
+        "tree": {
+          "direction_log_loss": [
+            0.310194,
+            0.305344,
+            0.306711,
+            0.306167,
+            0.306047,
+            0.306199,
+            0.30624,
+            0.312403
+          ],
+          "regression_mse": [
+            52.5131,
+            52.5405,
+            52.506,
+            52.815,
+            52.5548,
+            52.7856,
+            52.8097,
+            53.4795
+          ]
+        }
+      }
+    },
+    "10": {
+      "auc": {
+        "logistic": 0.657285,
+        "micro_price": 0.655344,
+        "network": 0.657164,
+        "network_classifier": 0.675869,
+        "ridge": 0.65714,
+        "tree": 0.655207,
+        "tree_classifier": 0.67759
+      },
+      "auc_ci": {
+        "logistic": [
+          0.645492,
+          0.671016
+        ],
+        "micro_price": [
+          0.643938,
+          0.668705
+        ],
+        "network": [
+          0.645548,
+          0.670547
+        ],
+        "network_classifier": [
+          0.663436,
+          0.689695
+        ],
+        "ridge": [
+          0.645421,
+          0.6707
+        ],
+        "tree": [
+          0.643546,
+          0.668662
+        ],
+        "tree_classifier": [
+          0.665295,
+          0.690953
+        ]
+      },
+      "chosen": {
+        "network": {
+          "direction": {
+            "alpha": 0.01,
+            "hidden": 64
+          },
+          "regression": {
+            "alpha": 0.01,
+            "hidden": 16
+          }
+        },
+        "tree": {
+          "direction": {
+            "learning_rate": 0.05,
+            "max_iter": 100,
+            "max_leaf_nodes": 15
+          },
+          "regression": {
+            "learning_rate": 0.05,
+            "max_iter": 100,
+            "max_leaf_nodes": 15
+          }
+        }
+      },
+      "descriptive": {
+        "auc_difference_network_minus_logistic": {
+          "boot_se": 0.00140605,
+          "ci": [
+            0.0160082,
+            0.0214794
+          ],
+          "mean": 0.0185837,
+          "p_value": 7.00452e-40,
+          "z": 13.217
+        },
+        "auc_difference_tree_minus_logistic": {
+          "boot_se": 0.00133845,
+          "ci": [
+            0.0178539,
+            0.0230475
+          ],
+          "mean": 0.0203048,
+          "p_value": 5.54929e-52,
+          "z": 15.1705
+        },
+        "mse_difference_network_minus_ridge": {
+          "boot_se": 92.9423,
+          "ci": [
+            3.72144,
+            335.753
+          ],
+          "mean": 123.925,
+          "p_value": 0.182416,
+          "z": 1.33335
+        },
+        "mse_difference_tree_minus_ridge": {
+          "boot_se": 11.6803,
+          "ci": [
+            -40.6906,
+            1.65133
+          ],
+          "mean": -13.7226,
+          "p_value": 0.240058,
+          "z": -1.17484
+        }
+      },
+      "log_loss": {
+        "logistic": 0.657759,
+        "network": 0.642004,
+        "tree": 0.640342
+      },
+      "mse": {
+        "micro_price": 764.636,
+        "network": 885.186,
+        "ridge": 761.261,
+        "tree": 747.539
+      },
+      "n_fit": 344456,
+      "n_test": 500417,
+      "n_test_moved": 305048,
+      "n_validation": 170599,
+      "skill": {
+        "micro_price": 0.00110049,
+        "network": -0.156384,
+        "ridge": 0.00550835,
+        "tree": 0.0234351
+      },
+      "skill_ci": {
+        "micro_price": [
+          0.000955663,
+          0.00127162
+        ],
+        "network": [
+          -0.482206,
+          0.0212479
+        ],
+        "ridge": [
+          -0.0308935,
+          0.0275905
+        ],
+        "tree": [
+          0.0166843,
+          0.030622
+        ]
+      },
+      "tests": {
+        "auc_difference_network_minus_micro": {
+          "boot_se": 0.00142269,
+          "ci": [
+            0.0178828,
+            0.0234277
+          ],
+          "favours_model": true,
+          "holm_reject": true,
+          "mean": 0.0205245,
+          "p_value": 3.52428e-47,
+          "z": 14.4265
+        },
+        "auc_difference_tree_minus_micro": {
+          "boot_se": 0.00134248,
+          "ci": [
+            0.019857,
+            0.0250677
+          ],
+          "favours_model": true,
+          "holm_reject": true,
+          "mean": 0.0222456,
+          "p_value": 1.1397e-61,
+          "z": 16.5704
+        },
+        "mse_difference_network_minus_micro": {
+          "boot_se": 104.844,
+          "ci": [
+            -15.6786,
+            359.675
+          ],
+          "favours_model": false,
+          "holm_reject": false,
+          "mean": 120.551,
+          "p_value": 0.25022,
+          "z": 1.14981
+        },
+        "mse_difference_tree_minus_micro": {
+          "boot_se": 2.62787,
+          "ci": [
+            -22.3013,
+            -12.3093
+          ],
+          "favours_model": true,
+          "holm_reject": true,
+          "mean": -17.0967,
+          "p_value": 7.7222e-11,
+          "z": -6.50591
+        }
+      },
+      "tree_permutation_mse_increase": {
+        "imbalance": 0.00969494,
+        "last_mid_change": 7.16265e-05,
+        "log_ask_size": 0.00236757,
+        "log_bid_size": 0.000119764,
+        "log_time_since_change": -0.000391931,
+        "micro_adj": -0.000994036,
+        "micro_all_moves_adj": -0.000986881,
+        "mid_var_60s": 0.00367891,
+        "ofi_10s": 0.000442685,
+        "ofi_1s": 0.000718231,
+        "ofi_60s": -0.000278894,
+        "spread_ticks": 0.000475212,
+        "weighted_mid_adj": 0.00454051
+      },
+      "validation_curves": {
+        "network": {
+          "direction_log_loss": [
+            0.571414,
+            0.571491,
+            0.569486,
+            0.569414
+          ],
+          "regression_mse": [
+            809.255,
+            809.174,
+            814.677,
+            814.356
+          ]
+        },
+        "tree": {
+          "direction_log_loss": [
+            0.569235,
+            0.570677,
+            0.571305,
+            0.576504,
+            0.569706,
+            0.574077,
+            0.575106,
+            0.586642
+          ],
+          "regression_mse": [
+            803.388,
+            806.159,
+            805.559,
+            812.707,
+            804.6,
+            810.093,
+            810.138,
+            824.563
+          ]
+        }
+      }
+    },
+    "60": {
+      "auc": {
+        "logistic": 0.57517,
+        "micro_price": 0.575182,
+        "network": 0.575935,
+        "network_classifier": 0.583455,
+        "ridge": 0.573951,
+        "tree": 0.574761,
+        "tree_classifier": 0.582638
+      },
+      "auc_ci": {
+        "logistic": [
+          0.566669,
+          0.584451
+        ],
+        "micro_price": [
+          0.567,
+          0.58414
+        ],
+        "network": [
+          0.567516,
+          0.584728
+        ],
+        "network_classifier": [
+          0.573853,
+          0.593462
+        ],
+        "ridge": [
+          0.565316,
+          0.582736
+        ],
+        "tree": [
+          0.565602,
+          0.583905
+        ],
+        "tree_classifier": [
+          0.573743,
+          0.592465
+        ]
+      },
+      "chosen": {
+        "network": {
+          "direction": {
+            "alpha": 0.01,
+            "hidden": 16
+          },
+          "regression": {
+            "alpha": 0.0001,
+            "hidden": 16
+          }
+        },
+        "tree": {
+          "direction": {
+            "learning_rate": 0.05,
+            "max_iter": 100,
+            "max_leaf_nodes": 15
+          },
+          "regression": {
+            "learning_rate": 0.05,
+            "max_iter": 100,
+            "max_leaf_nodes": 15
+          }
+        }
+      },
+      "descriptive": {
+        "auc_difference_network_minus_logistic": {
+          "boot_se": 0.00152642,
+          "ci": [
+            0.00549035,
+            0.0113406
+          ],
+          "mean": 0.00828457,
+          "p_value": 5.71696e-08,
+          "z": 5.42744
+        },
+        "auc_difference_tree_minus_logistic": {
+          "boot_se": 0.00168641,
+          "ci": [
+            0.00421028,
+            0.0106174
+          ],
+          "mean": 0.00746738,
+          "p_value": 9.51162e-06,
+          "z": 4.42799
+        },
+        "mse_difference_network_minus_ridge": {
+          "boot_se": 15.5878,
+          "ci": [
+            21.9777,
+            86.7326
+          ],
+          "mean": 52.0916,
+          "p_value": 0.000832291,
+          "z": 3.34183
+        },
+        "mse_difference_tree_minus_ridge": {
+          "boot_se": 28.0224,
+          "ci": [
+            -49.53,
+            61.0719
+          ],
+          "mean": 16.2066,
+          "p_value": 0.56303,
+          "z": 0.578347
+        }
+      },
+      "log_loss": {
+        "logistic": 0.684965,
+        "network": 0.682699,
+        "tree": 0.684711
+      },
+      "mse": {
+        "micro_price": 4786.18,
+        "network": 4842.28,
+        "ridge": 4790.19,
+        "tree": 4806.4
+      },
+      "n_fit": 343656,
+      "n_test": 495033,
+      "n_test_moved": 439530,
+      "n_validation": 169089,
+      "skill": {
+        "micro_price": 0.000262152,
+        "network": -0.011458,
+        "ridge": -0.00057706,
+        "tree": -0.00396231
+      },
+      "skill_ci": {
+        "micro_price": [
+          0.000219047,
+          0.000308833
+        ],
+        "network": [
+          -0.0249417,
+          -0.00190245
+        ],
+        "ridge": [
+          -0.0150143,
+          0.00841691
+        ],
+        "tree": [
+          -0.010956,
+          0.00280972
+        ]
+      },
+      "tests": {
+        "auc_difference_network_minus_micro": {
+          "boot_se": 0.00172297,
+          "ci": [
+            0.00508398,
+            0.0114974
+          ],
+          "favours_model": true,
+          "holm_reject": true,
+          "mean": 0.00827263,
+          "p_value": 1.5757e-06,
+          "z": 4.80139
+        },
+        "auc_difference_tree_minus_micro": {
+          "boot_se": 0.00192404,
+          "ci": [
+            0.00376429,
+            0.011152
+          ],
+          "favours_model": true,
+          "holm_reject": true,
+          "mean": 0.00745545,
+          "p_value": 0.000106675,
+          "z": 3.87489
+        },
+        "mse_difference_network_minus_micro": {
+          "boot_se": 28.8439,
+          "ci": [
+            10.3947,
+            120.306
+          ],
+          "favours_model": false,
+          "holm_reject": false,
+          "mean": 56.1093,
+          "p_value": 0.0517425,
+          "z": 1.94527
+        },
+        "mse_difference_tree_minus_micro": {
+          "boot_se": 16.8666,
+          "ci": [
+            -10.6884,
+            56.2683
+          ],
+          "favours_model": false,
+          "holm_reject": false,
+          "mean": 20.2243,
+          "p_value": 0.2305,
+          "z": 1.19907
+        }
+      },
+      "tree_permutation_mse_increase": {
+        "imbalance": -0.000720633,
+        "last_mid_change": -0.000600155,
+        "log_ask_size": 0.00104789,
+        "log_bid_size": -9.55656e-05,
+        "log_time_since_change": -7.86033e-05,
+        "micro_adj": 0.0,
+        "micro_all_moves_adj": -0.000605853,
+        "mid_var_60s": -0.00364675,
+        "ofi_10s": -0.000334407,
+        "ofi_1s": -0.000571141,
+        "ofi_60s": -0.00269496,
+        "spread_ticks": -8.30005e-06,
+        "weighted_mid_adj": 0.00844795
+      },
+      "validation_curves": {
+        "network": {
+          "direction_log_loss": [
+            0.676121,
+            0.675545,
+            0.677847,
+            0.677763
+          ],
+          "regression_mse": [
+            5648.28,
+            5648.73,
+            5728.24,
+            5728.16
+          ]
+        },
+        "tree": {
+          "direction_log_loss": [
+            0.675335,
+            0.68233,
+            0.681552,
+            0.69699,
+            0.678808,
+            0.690877,
+            0.692258,
+            0.718563
+          ],
+          "regression_mse": [
+            5636.85,
+            5682.29,
+            5677.52,
+            5778.75,
+            5669.57,
+            5745.14,
+            5743.05,
+            5918.96
+          ]
+        }
+      }
+    }
+  },
+  "network_convergence_warnings": 20,
+  "network_epochs": 50,
+  "network_grid": [
+    {
+      "alpha": 0.0001,
+      "hidden": 16
+    },
+    {
+      "alpha": 0.01,
+      "hidden": 16
+    },
+    {
+      "alpha": 0.0001,
+      "hidden": 64
+    },
+    {
+      "alpha": 0.01,
+      "hidden": 64
+    }
+  ],
+  "test_days": [
+    "2026-06-01",
+    "2026-07-01",
+    "2026-08-01",
+    "2026-09-01",
+    "2026-10-01",
+    "2026-11-01"
+  ],
+  "tree_grid": [
+    {
+      "learning_rate": 0.05,
+      "max_iter": 100,
+      "max_leaf_nodes": 15
+    },
+    {
+      "learning_rate": 0.05,
+      "max_iter": 300,
+      "max_leaf_nodes": 15
+    },
+    {
+      "learning_rate": 0.05,
+      "max_iter": 100,
+      "max_leaf_nodes": 63
+    },
+    {
+      "learning_rate": 0.05,
+      "max_iter": 300,
+      "max_leaf_nodes": 63
+    },
+    {
+      "learning_rate": 0.1,
+      "max_iter": 100,
+      "max_leaf_nodes": 15
+    },
+    {
+      "learning_rate": 0.1,
+      "max_iter": 300,
+      "max_leaf_nodes": 15
+    },
+    {
+      "learning_rate": 0.1,
+      "max_iter": 100,
+      "max_leaf_nodes": 63
+    },
+    {
+      "learning_rate": 0.1,
+      "max_iter": 300,
+      "max_leaf_nodes": 63
+    }
+  ],
+  "validation_days": [
+    "2026-04-01",
+    "2026-05-01"
+  ]
+}

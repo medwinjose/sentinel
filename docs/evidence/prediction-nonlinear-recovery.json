@@ -1,0 +1,28 @@
+{
+  "direction_passes": true,
+  "noise_replications": 50,
+  "noise_target": {
+    "network": {
+      "false_wins_at_most_5": true,
+      "skill_interval_above_0": 0,
+      "skill_interval_below_0": 50,
+      "skill_interval_contains_0": 0
+    },
+    "tree": {
+      "false_wins_at_most_5": true,
+      "skill_interval_above_0": 0,
+      "skill_interval_below_0": 46,
+      "skill_interval_contains_0": 4
+    }
+  },
+  "nonlinear_direction_beats_logistic": {
+    "network": 20,
+    "tree": 20
+  },
+  "nonlinear_regression_beats_ridge": {
+    "network": 20,
+    "tree": 20
+  },
+  "regression_passes": true,
+  "replications": 20
+}

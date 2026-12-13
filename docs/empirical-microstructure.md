@@ -455,11 +455,18 @@ change. It is linear in the signs, with size entering only through the separate 
 python -m sentinel_analysis.empirical.prediction \
     --processed data/processed/tardis/deribit --out docs/evidence/prediction.json
 python -m sentinel_analysis.empirical.prediction --recovery --out docs/evidence/prediction-recovery.json
+python -m sentinel_analysis.empirical.prediction_ml \
+    --processed data/processed/tardis/deribit --out docs/evidence/prediction-nonlinear.json
+python -m sentinel_analysis.empirical.prediction_ml \
+    --recovery --out docs/evidence/prediction-nonlinear-recovery.json
 python -m sentinel_analysis.empirical.plot_prediction \
-    --json docs/evidence/prediction.json --out docs/figures/prediction-skill.svg
+    --json docs/evidence/prediction.json \
+    --nonlinear docs/evidence/prediction-nonlinear.json --out docs/figures/prediction-skill.svg
 ```
 
-The benchmark takes about two and a half minutes and two runs give byte-identical files.
+The linear benchmark takes about two and a half minutes, the trees and the network about 25
+minutes (they need the optional extra `ml`, `pip install -e ".[ml]"`, which installs
+scikit-learn); two runs of each give byte-identical files.
 
 **Design, fixed before any fit.** At whole-second start times s whose window [s − 60 s, s + h]
 lies inside one segment, the target is the mid change over the next h seconds (h = 1, 10,
@@ -477,8 +484,8 @@ chosen model is refitted on the first six days.
 Models: the mid (no change), the weighted mid, both micro-prices, the linear order-flow
 forecast of the section above, a ridge regression of the mid change on the standardised
 features, and a ridge-penalised logistic regression of its direction; each penalty is chosen
-from eight values by validation error. Gradient-boosted trees and a small neural network are
-planned; they need libraries that are not dependencies of the package today. Scores: skill in
+from eight values by validation error. Gradient-boosted trees and a network with one hidden
+layer are fitted in the same way; they are described in their own part below. Scores: skill in
 mean squared error against no change, and the area under the ROC curve (AUC) for the
 direction, each model's forecast taken as its score. Intervals: block bootstrap over 30-minute
 blocks of the test days, 1,000 resamples. Two comparisons per horizon were fixed in advance,
@@ -530,6 +537,58 @@ little out of sample).
 
 The micro-price here is fitted on four days, not six, and its start times need a 60 s
 look-back, so its skill differs slightly from the section above (0.38 % against 0.47 % at 1 s).
+
+### Gradient-boosted trees and a network
+
+**Design, fixed before any fit** (after the linear results above were known, before any tree or
+network was fitted). Same features, sets and scoring. Trees: scikit-learn's histogram gradient
+boosting, a regressor for the mid change and a classifier for its direction, with the learning
+rate (0.05, 0.1), the number of leaves (15, 63) and the number of trees (100, 300) chosen on the
+validation days; at least 100 rows per leaf; no early stopping, because scikit-learn's would draw
+its stopping set at random from the fitting rows. Network: one hidden layer of ReLU units, Adam,
+50 epochs, with the width (16, 64) and the L2 penalty (10⁻⁴, 10⁻²) chosen on validation; features
+standardised on the fitting rows. Twelve comparisons were fixed in advance, a family of their own
+with Holm's correction over the twelve (the six linear comparisons above are not re-opened): at
+each horizon, each regressor's MSE and each classifier's AUC against the micro-price's.
+
+**Checks on simulated data** (`prediction-nonlinear-recovery.json`): with a target
+sin(2x₁) + x₂x₃ plus noise, both regressors beat the ridge regression out of sample in 20 of 20
+replications, and both classifiers beat the logistic regression in 20 of 20; with a target of pure
+noise, no skill interval of either model lies above zero in 50 replications (they lie below zero
+in 46 and 50).
+
+| h | tree, MSE skill | network, MSE skill | tree classifier, AUC | network classifier, AUC | logistic, AUC |
+|---|---|---|---|---|---|
+| 1 s | −0.01 % [−2.54, 2.33] | −110.8 % [−298.8, 2.88] | 0.788 [0.769, 0.810] | 0.786 [0.767, 0.808] | 0.765 |
+| 10 s | 2.34 % [1.67, 3.06] | −15.6 % [−48.2, 2.12] | 0.678 [0.665, 0.691] | 0.676 [0.663, 0.690] | 0.657 |
+| 60 s | −0.40 % [−1.10, 0.28] | −1.15 % [−2.49, −0.19] | 0.583 [0.574, 0.592] | 0.583 [0.574, 0.593] | 0.575 |
+
+The figure above shows them too; in its AUC panel each family is shown by its classifier.
+
+- **Direction: both classifiers rank it better than the micro-price at every horizon** (Holm
+  rejects all six): the trees by 0.030 [0.026, 0.034], 0.022 [0.020, 0.025] and 0.0075 [0.0038,
+  0.0112] in AUC at 1, 10 and 60 s, the network by 0.028 [0.025, 0.032], 0.021 [0.018, 0.023]
+  and 0.0083 [0.0051, 0.0115]. Both also rank it better than the logistic regression
+  (descriptive: by 0.024 and 0.022 at 1 s). Their log-loss is 0.558 (trees) and 0.554 (network)
+  at 1 s, against 0.598 for the logistic regression and 0.693 for the share of up moves. These
+  are the largest gains in the benchmark, and they show that the direction depends on the
+  features in a way no linear score captures.
+- **Size: only the trees at 10 s beat the micro-price in MSE** (by 17.1 ticks² [12.3, 22.3]; Holm
+  rejects), with a skill of 2.3 %, about the all-moves micro-price's (2.1 %). Elsewhere no
+  regressor has a supported advantage. The network's regression is worse than predicting no
+  change at every horizon. At 60 s its difference from the micro-price has a percentile interval
+  above zero ([10.4, 120.3] ticks²) while the normal test gives p = 0.052, so Holm does not reject
+  it; the interval is the better description here.
+- **Why the network's regression fails at 1 s** (traced after the results, not part of the
+  design): refitted with its chosen setting, it predicts moves larger than 10 ticks on 1.5 % of
+  the test starts, mostly with a spread above two ticks. Those rows carry 58 % of its squared
+  error but only 9 % of the squared mid change. On the 97.8 % of starts with a spread of one or
+  two ticks its mean squared error is 57.3 ticks², against 59.3 for no change. It is the failure
+  of the ridge regression and the weighted mid above, larger.
+- The chosen trees are mostly the smallest in the grid (learning rate 0.05, 15 leaves, 100
+  trees). For the networks, 20 of the 30 fits reached the 50-epoch limit before their training
+  loss had settled. Shuffling one feature raises the trees' test MSE by at most 1.4 % (the squared
+  mid changes over the last 60 s at 1 s; the imbalance, by 1.0 %, at 10 s).
 
 What this benchmark is not: a trading signal. The skills are fractions of a percent of the
 variance of the mid change, measured on one instrument over six days; no cost, latency or queue

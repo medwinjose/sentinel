@@ -98,7 +98,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 193 Rust tests and 146 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 193 Rust tests and 152 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -179,7 +179,7 @@ The Python package and the documentation check, from `sentinel/engine` on Linux 
 cd ../analysis
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,ml]"
 python -m pytest
 cd ..
 bash scripts/check-docs.sh
@@ -187,7 +187,9 @@ bash scripts/check-docs.sh
 
 On Windows (PowerShell), create the environment with `python -m venv .venv` and run
 `.venv\Scripts\python.exe` in place of `python`. The Python tests of the engine interface load
-the library that `cargo build --workspace` builds, and are skipped if it is missing. One Python test requests public market data
+the library that `cargo build --workspace` builds, and are skipped if it is missing; the tests of
+the gradient-boosted trees and the network need the extra `ml` (scikit-learn) and are skipped
+without it. One Python test requests public market data
 from Binance and falls back to synthetic data if the request fails.
 
 ## Research status and roadmap
