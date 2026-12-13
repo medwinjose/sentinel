@@ -244,6 +244,10 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- Protocol version 2: the server's logout carries a leader port after its reason, and reason 8
+  (not the leader) tells a client which node of a replicated cluster to log on to;
+  `ServerMsg::Logout` gains `leader_port`. Version 1 frames are rejected; the market-data feed
+  carries the same version number.
 - The write-ahead log's format is version 2 (`SNTLWAL2`): each record carries the term in which
   it was created (0 for a single gateway), and a record with client id 0 and no request is a
   no-op; `wal::Record` gains `term` and its `request` is optional. Version 1 logs are not read.

@@ -62,7 +62,10 @@ fn logged_on(g: &mut Gateway, conn: u64, client: u32) {
 }
 
 fn logout(reason: LogoutReason) -> ServerMsg {
-    ServerMsg::Logout { reason }
+    ServerMsg::Logout {
+        reason,
+        leader_port: 0,
+    }
 }
 
 #[test]

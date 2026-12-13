@@ -469,7 +469,8 @@ fn a_sequence_gap_over_tcp_ends_the_session() {
     assert_eq!(
         a.recv(T).expect("recv"),
         Some(ServerMsg::Logout {
-            reason: LogoutReason::SequenceGap
+            reason: LogoutReason::SequenceGap,
+            leader_port: 0,
         })
     );
     assert!(a.recv(T).is_err(), "connection closed");

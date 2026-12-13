@@ -138,7 +138,7 @@ impl Client {
                     }
                     return Ok(());
                 }
-                Some(ServerMsg::Logout { reason }) => {
+                Some(ServerMsg::Logout { reason, .. }) => {
                     return Err(protocol_error(format!("logon refused: {reason:?}")))
                 }
                 Some(other) => self.inbox.push_back(other),

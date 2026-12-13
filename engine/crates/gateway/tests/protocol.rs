@@ -23,6 +23,7 @@ fn logout_reason() -> impl Strategy<Value = LogoutReason> {
         Just(LogoutReason::LogonRequired),
         Just(LogoutReason::AlreadyLoggedOn),
         Just(LogoutReason::BadLogon),
+        Just(LogoutReason::NotLeader),
     ]
 }
 
@@ -127,7 +128,10 @@ fn server_msg() -> impl Strategy<Value = ServerMsg> {
             }
         }),
         Just(ServerMsg::Heartbeat),
-        logout_reason().prop_map(|reason| ServerMsg::Logout { reason }),
+        (logout_reason(), any::<u16>()).prop_map(|(reason, leader_port)| ServerMsg::Logout {
+            reason,
+            leader_port
+        }),
     ]
 }
 
@@ -194,12 +198,15 @@ fn malformed_frames_are_named() {
         heartbeat_ms: 1000,
     }
     .encode();
-    let mut bad_version = content(&logon).to_vec();
-    bad_version[0] = 2;
-    assert_eq!(
-        ClientMsg::decode(&bad_version),
-        Err(DecodeError::BadVersion(2))
-    );
+    // Version 1, before the not-the-leader logout, is no longer accepted.
+    for v in [0u8, 1, 3] {
+        let mut bad_version = content(&logon).to_vec();
+        bad_version[0] = v;
+        assert_eq!(
+            ClientMsg::decode(&bad_version),
+            Err(DecodeError::BadVersion(v))
+        );
+    }
     let mut unknown = content(&logon).to_vec();
     unknown[1] = 0x7f;
     assert_eq!(
@@ -223,6 +230,7 @@ fn malformed_frames_are_named() {
     // An undefined reason code.
     let mut logout = ServerMsg::Logout {
         reason: LogoutReason::Timeout,
+        leader_port: 0,
     }
     .encode();
     logout[4] = 99;
@@ -306,11 +314,20 @@ fn layouts_are_fixed() {
             quantity: 5,
         },
     };
-    let mut want = vec![35, 0, 1, 0x02];
+    let mut want = vec![35, 0, 2, 0x02];
     want.extend_from_slice(&7u64.to_le_bytes());
     want.extend_from_slice(&9u64.to_le_bytes());
     want.push(0);
     want.extend_from_slice(&100i64.to_le_bytes());
     want.extend_from_slice(&5u64.to_le_bytes());
     assert_eq!(m.encode(), want);
+    // A logout by a node that is not the leader, naming the leader's port.
+    let m = ServerMsg::Logout {
+        reason: LogoutReason::NotLeader,
+        leader_port: 7002,
+    };
+    let mut want = vec![6, 0, 2, 0x87, 8, 0];
+    want.extend_from_slice(&7002u16.to_le_bytes());
+    assert_eq!(m.encode(), want);
+    assert_eq!(ServerMsg::decode(content(&want)), Ok(m));
 }

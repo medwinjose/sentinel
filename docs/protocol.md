@@ -33,12 +33,14 @@ Every message is one frame: a 2-byte length, then the content. All integers are 
 | Field | Size | Value |
 |---|---|---|
 | length | 2 | bytes of content that follow (version, type and body) |
-| version | 1 | 1 |
+| version | 1 | 2 |
 | type | 1 | message type, below |
 | body | fixed per type | fields below, in order |
 
 A length of 0 or 1 or above 128, an unknown version or type, or a body of the wrong size ends the
-connection with a logout giving the reason `Malformed`. Prices are signed integer ticks;
+connection with a logout giving the reason `Malformed`. Version 2 differs from version 1 only in
+the logout (a fourth byte pair, the leader's port, and reason 8); the market-data feed carries the
+same version number. Version 1 frames are rejected. Prices are signed integer ticks;
 quantities are lots. Side is 0 for a bid and 1 for an ask.
 
 ## Client to server
@@ -62,12 +64,14 @@ quantities are lots. Side is 0 for a bid and 1 for an ask.
 | 0x84 | Fill | 58 | report number u64, client order id u64, exchange order id u64, side u8, price i64, quantity u64, leaves u64, liquidity u8, match id u64 |
 | 0x85 | CancelAck | 24 | report number u64, client order id u64, quantity cancelled u64 |
 | 0x86 | Heartbeat | 0 | |
-| 0x87 | Logout | 2 | reason u16 |
+| 0x87 | Logout | 4 | reason u16, leader port u16 |
 
 Reject reasons: 1 invalid price (below one tick), 2 invalid quantity (zero or above 2^32 − 1),
 3 invalid side, 4 duplicate client order id, 5 unknown client order id. Logout reasons: 1 client
 request, 2 sequence gap, 3 timeout, 4 malformed, 5 logon required, 6 already logged on, 7 bad
-logon.
+logon, 8 not the leader: the server is a node of a replicated cluster that is not its leader, and
+the leader port is the leader's order port on the same host if the node knows it (0 otherwise; 0
+with every other reason).
 
 ## Requests and reports
 

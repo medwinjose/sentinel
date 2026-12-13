@@ -336,7 +336,11 @@ impl Gateway {
 
     /// Sends a logout with its reason and closes the connection.
     fn logout(&mut self, conn: ConnId, reason: LogoutReason, now_ms: u64, out: &mut Vec<Output>) {
-        self.send(conn, &ServerMsg::Logout { reason }, now_ms, out);
+        let msg = ServerMsg::Logout {
+            reason,
+            leader_port: 0,
+        };
+        self.send(conn, &msg, now_ms, out);
         out.push(Output::Close(conn));
         self.on_disconnect(conn);
     }

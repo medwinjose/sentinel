@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// Largest value of the length prefix (version + type + body), in bytes.
 pub const MAX_FRAME: usize = 128;
 
@@ -39,6 +39,9 @@ pub enum LogoutReason {
     LogonRequired = 5,
     AlreadyLoggedOn = 6,
     BadLogon = 7,
+    /// The server is a node of a replicated cluster that is not its leader;
+    /// the logout carries the leader's order port when the node knows it.
+    NotLeader = 8,
 }
 
 impl RejectReason {
@@ -64,6 +67,7 @@ impl LogoutReason {
             5 => Self::LogonRequired,
             6 => Self::AlreadyLoggedOn,
             7 => Self::BadLogon,
+            8 => Self::NotLeader,
             _ => return None,
         })
     }
@@ -155,8 +159,11 @@ pub enum ServerMsg {
         report: Report,
     },
     Heartbeat,
+    /// `leader_port`: with reason `NotLeader`, the leader's order port on
+    /// the same host if known; otherwise 0.
     Logout {
         reason: LogoutReason,
+        leader_port: u16,
     },
 }
 
@@ -402,7 +409,10 @@ impl ServerMsg {
                     .u64(cancelled),
             },
             ServerMsg::Heartbeat => Writer::new(T_S_HEARTBEAT),
-            ServerMsg::Logout { reason } => Writer::new(T_S_LOGOUT).u16(reason as u16),
+            ServerMsg::Logout {
+                reason,
+                leader_port,
+            } => Writer::new(T_S_LOGOUT).u16(reason as u16).u16(leader_port),
         }
         .finish()
     }
@@ -416,7 +426,7 @@ impl ServerMsg {
             T_FILL => 58,
             T_CANCEL_ACK => 24,
             T_S_HEARTBEAT => 0,
-            T_S_LOGOUT => 2,
+            T_S_LOGOUT => 4,
             t => return Err(DecodeError::UnknownType(t)),
         };
         if body.len() != want {
@@ -473,6 +483,7 @@ impl ServerMsg {
                 let code = r.u16();
                 ServerMsg::Logout {
                     reason: LogoutReason::from_code(code).ok_or(DecodeError::BadReason(code))?,
+                    leader_port: r.u16(),
                 }
             }
         })

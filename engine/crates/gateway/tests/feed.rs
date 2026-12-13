@@ -12,7 +12,7 @@ use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side};
 use sentinel_gateway::exchange::Exchange;
 use sentinel_gateway::feed::*;
-use sentinel_gateway::protocol::{content, FrameBuffer, Request, SIDE_ASK, SIDE_BID};
+use sentinel_gateway::protocol::{content, FrameBuffer, Request, SIDE_ASK, SIDE_BID, VERSION};
 
 // ---------------------------------------------------------------------------
 // Codec
@@ -129,7 +129,7 @@ fn feed_layouts_are_fixed() {
     }
     .encode();
     assert_eq!(level.len(), 2 + 2 + 25);
-    assert_eq!(&level[..4], &[27, 0, 1, 0xA2]);
+    assert_eq!(&level[..4], &[27, 0, VERSION, 0xA2]);
     assert_eq!(&level[4..12], &7u64.to_le_bytes());
     assert_eq!(level[12], SIDE_ASK);
     let sizes = [
@@ -159,7 +159,7 @@ fn feed_layouts_are_fixed() {
     for (m, n) in sizes {
         assert_eq!(m.encode().len(), n, "{m:?}");
     }
-    assert_eq!(FeedRequest::Snapshot.encode(), vec![2, 0, 1, 0x21]);
+    assert_eq!(FeedRequest::Snapshot.encode(), vec![2, 0, VERSION, 0x21]);
     assert_eq!(
         FeedRequest::Retransmit { from: 1, to: 2 }.encode().len(),
         4 + 16

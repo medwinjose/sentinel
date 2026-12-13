@@ -13,7 +13,7 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use sentinel_gateway::client::{Client, FeedSubscriber};
 use sentinel_gateway::feed::{book_hash, FeedConfig, FeedMsg, FeedRequest, FeedStats};
-use sentinel_gateway::protocol::{FrameBuffer, Report, Request, ServerMsg};
+use sentinel_gateway::protocol::{FrameBuffer, Report, Request, ServerMsg, VERSION};
 use sentinel_gateway::server::{start, ServerConfig};
 
 const T: Duration = Duration::from_secs(10);
@@ -245,7 +245,7 @@ fn a_malformed_feed_request_closes_the_subscriber() {
     })
     .expect("start");
     let mut s = TcpStream::connect(srv.feed_addr().expect("feed")).expect("connect");
-    s.write_all(&[3, 0, 1, 0x7F, 0]).expect("send");
+    s.write_all(&[3, 0, VERSION, 0x7F, 0]).expect("send");
     s.set_read_timeout(Some(T)).expect("timeout");
     let mut buf = [0u8; 4096];
     let start_t = Instant::now();
