@@ -695,6 +695,34 @@ fn a_rebuild_sends_the_state_then_the_log_after_it() {
     );
 }
 
+/// Two of five replicas differ, each in its own way: both are rebuilt from
+/// a replica that reported the agreed hash, never from the other.
+#[test]
+fn a_rebuild_takes_the_state_of_a_replica_that_agreed() {
+    let mut m = Monitor::new([1, 2, 3, 4, 5]);
+    for (r, hash) in [(1, 9), (2, 8), (3, 7), (4, 7)] {
+        m.on_report(r, FromReplica::Hash { seq: 50, hash });
+    }
+    let (a, e) = m.on_report(5, FromReplica::Hash { seq: 50, hash: 7 });
+    let flagged: Vec<u32> = e
+        .iter()
+        .filter_map(|x| match x {
+            Event::Flagged { replica, .. } => Some(*replica),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(flagged, vec![1, 2]);
+    let sources: Vec<u32> = a
+        .iter()
+        .filter_map(|x| match x {
+            Action::Send(s, ToReplica::StateRequest) => Some(*s),
+            _ => None,
+        })
+        .collect();
+    assert!(!sources.is_empty());
+    assert!(sources.iter().all(|s| [3, 4, 5].contains(s)), "{sources:?}");
+}
+
 #[test]
 fn a_replica_waiting_for_a_state_is_not_sent_the_log_before_it() {
     let mut m = monitor_with_flag();
