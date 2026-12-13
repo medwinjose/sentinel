@@ -65,9 +65,10 @@ current one reaches 64 MiB.
 | 16–19 | CRC-32 of the payload |
 | 20– | payload: the term in which the record was created (u64; 0 for a single gateway), the client id (u32), then the request frame's content as the protocol encodes it (version, type, body with the client's request number), without its length prefix |
 
-A payload with client id 0 and no request frame is a no-op: it changes no state (planned use: the
-first record of a replicated leader's term). The writer can also remove every record after a given one (`Wal::truncate_after`, for
-records a replicated log must replace), remove whole segments whose records a snapshot covers
+A payload with client id 0 and no request frame is a no-op: it changes no state. A replicated
+leader writes one as the first record of its term, which commits the records of earlier terms. The
+writer can also remove every record after a given one (`Wal::truncate_after`, for records a
+replicated log must replace), remove whole segments whose records a snapshot covers
 (`Wal::remove_through`), and restart an empty log at a given number (`Wal::reset`); each leaves the
 segments durable.
 
@@ -109,7 +110,7 @@ together they cannot cross; a trade during the restore means corrupt input, and 
 
 ## How it is checked
 
-`cargo test -p sentinel-gateway --test durability` (16 tests). All file access goes through a
+`cargo test -p sentinel-gateway --test durability` (20 tests). All file access goes through a
 `Storage` trait with two implementations: files in a directory, and files in memory that record
 how many of their bytes are durable and can build the files a crash would leave.
 
@@ -138,6 +139,9 @@ how many of their bytes are durable and can build the files a crash would leave.
   A new server on the same directory starts in that state. A client that had disconnected
   receives the 17 reports it missed and continues with its next request number. When the log
   cannot be written, the client receives no acknowledgement and the server stops with an error.
+- **Replacing and compacting.** A log is truncated after each of its records in turn and keeps
+  exactly the records before, durably; compaction removes only whole segments a snapshot covers;
+  a reset log starts at the number given; a record with the wrong number is not appended.
 - Each of 9 bugs planted in the checksum checks, the sequence check, the torn-tail rule, the
   snapshot checksum, the sync under `always`, the replay start after a snapshot, the snapshot's
   set of used ids, and the order of logging and sending made a test fail.
@@ -175,8 +179,9 @@ cargo build --release -p sentinel-gateway --bin wal_throughput
 
 ## Limits
 
-- Log compaction (removing segments that a snapshot covers) is planned with the replicated
-  sequencer; today the log grows without bound, and recovery reads it from the first record.
+- A single gateway does not compact its log: the log grows without bound, and recovery reads it
+  from the first record. Nodes of the replicated sequencer compact theirs after a snapshot
+  (docs/consensus.md).
 - A snapshot holds every report journal and every used client order id, so it grows with the
   history. It is written by the core thread, which does nothing else meanwhile.
 - The market-data feed's state is not recovered: a restart closes every connection, and feed

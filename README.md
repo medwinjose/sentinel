@@ -295,16 +295,16 @@ Planned:
   previous design, while inserts on a warm book are faster; the cause has not been found.
 - The gateway has no authentication, and its sessions, their reports and the used client order
   ids grow without a bound, in memory and in its snapshots. Without a log directory a restart
-  loses them; with one, the log grows without bound (no compaction yet), and a commit synced
-  on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency has not been measured.
+  loses them; with one, the log grows without bound (a single gateway does not compact it), and
+  a commit synced on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency has
+  not been measured.
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber whose queue stays full under sustained load stays in recovery until the load drops.
 - The replication library runs behind a single sequencer, which is a single point of failure;
   the replicated sequencer removes it but tolerates only nodes that stop, not nodes that lie,
   has fixed members, its leader may not compact its log under a steady stream of requests, and
-  a disk sync longer than the election timeout can start an election with no fault.
-  Replicas are
+  a disk sync longer than the election timeout can start an election with no fault. Replicas are
   compared only every K records, a strict majority decides (three replicas tolerate one fault,
   and two equal faults outvote a correct replica), the replication port has no authentication,
   and a faulty replica is detected but not proven faulty to a third party. Checkpoints hash the
