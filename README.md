@@ -98,7 +98,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 193 Rust tests and 111 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 193 Rust tests and 130 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -210,8 +210,8 @@ Planned:
 2. Empirical market microstructure on licensed market data, and calibration of the simulator to
    it. The pipeline that rebuilds the book is in place, and so are the first estimates
    (order-flow imbalance, price impact, fill intensity, intraday pattern, the micro-price
-   against other short-horizon forecasts of the mid, volatility under microstructure noise, and
-   the clustering of order arrivals):
+   against other short-horizon forecasts of the mid, volatility under microstructure noise, the
+   clustering of order arrivals, and the impact of an order and its decay):
    [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
 3. The exchange as a fault-tolerant service: replicated matching, Byzantine-fault-tolerant
    ordering and deterministic simulation testing. The order-entry gateway, the market-data feed,

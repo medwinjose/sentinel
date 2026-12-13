@@ -1,4 +1,4 @@
-# Empirical microstructure: order-flow imbalance, price impact, fill intensity, the micro-price, volatility and order-flow clustering
+# Empirical microstructure: order flow, price impact, the micro-price, volatility and the clustering and impact of orders
 
 Estimates on twelve days of Deribit BTC-PERPETUAL level-2 data (the first day of each month,
 2025-12-01 to 2026-11-01), rebuilt by the [market-data pipeline](data-pipeline.md). Real market
@@ -365,6 +365,88 @@ computed for N and ρ; the figures below are point estimates.
 
 What this model is not: a model of price moves (it describes when orders arrive, not where the
 price goes), and not a fit of the simulator, whose arrival parameters are still set by hand.
+
+## Trade impact and its decay
+
+```bash
+python -m sentinel_analysis.empirical.impact \
+    --processed data/processed/tardis/deribit --out docs/evidence/impact.json
+python -m sentinel_analysis.empirical.impact --recovery --out docs/evidence/impact-recovery.json
+python -m sentinel_analysis.empirical.plot_impact \
+    --json docs/evidence/impact.json --out docs/figures/impact-response.svg
+```
+
+The estimate takes under a minute and two runs give byte-identical files; the checks on simulated
+data take about three minutes.
+
+**Definitions.** Time is counted in aggressive orders (event time), within one segment of the
+rebuilt book; an order whose touch is stale is left out and starts a new run. The sign ε of an
+order is +1 for a buy and −1 for a sell, taken from the taker side, and m is the mid before the
+order, in ticks. Following Bouchaud, Gefen, Potters and Wyart (2004), Lillo and Farmer (2004) and
+Taranto et al. (2016):
+
+- sign autocorrelation C(ℓ) = ⟨ε_n ε_{n+ℓ}⟩ − ⟨ε⟩², and its exponent γ from a straight-line fit
+  of log C on log ℓ for ℓ from 10 to 1,000;
+- response R(ℓ) = ⟨(m_{n+ℓ} − m_n) ε_n⟩, the average signed mid change ℓ orders after an order;
+- the propagator model m_{n+1} − m_n = G(1) ε_n + Σ_{k≥1} [G(k+1) − G(k)] ε_{n−k} + noise, in which
+  each order moves the mid by G(ℓ) after ℓ orders. G is fitted by least squares with its
+  increments constant on 15 bins of lags, which grow geometrically up to 999, and its decay
+  exponent β is fitted on G as γ is on C.
+
+Training days are the first six, test days the last six; intervals are block-bootstrap
+percentiles over 30-minute pieces (1,000 resamples).
+
+**Checks on simulated data** (criteria written before any run on real data;
+[`docs/evidence/impact-recovery.json`](evidence/impact-recovery.json)). Signs from a model of
+split orders (interleaved runs of one sign with Pareto lengths, exponent 1.5), mid changes from a
+known decaying kernel plus noise; 100 samples of 300,000 orders.
+
+- The binned kernel is unbiased in every bin, the fitted γ is within 0.05 of a fit on 10 million
+  orders, and the 95 % intervals of G(1) and G(100) contained the true value 94 and 96 times.
+- With a decaying kernel, the propagator predicted ten-order mid changes better than the no-decay
+  model in all 100 samples.
+- **The control without decay failed its criterion**: the interval of the out-of-sample
+  difference contained 0 in 73 samples, 88 were required. Traced: when impact does not decay, the
+  propagator's 14 extra coefficients cost precision out of sample, so the difference is negative
+  in 89 of 100 samples (mean −0.00009 in R²) and the interval lies below 0 in 27. It lay above 0
+  in none, also with the training sample resampled as well (24 below, none above): the test never
+  wrongly favoured the propagator.
+
+**Results.** 360,930 orders on the training days and 361,767 on the test days.
+
+- **Order signs are persistent.** C(1) is 0.64 on the training days and 0.44 on the test days,
+  and C decays slowly: γ = 0.50 [0.43, 0.58] on the training days and 0.47 [0.38, 0.72] on the
+  test days, with C(100) = 0.042 [0.031, 0.054] on the test days. Buy orders tend to follow buy
+  orders hundreds of orders apart, as reported for equity markets.
+- **Impact grows very little with size.** By quintile of order size (training days), the mid moves
+  3.2 to 5.7 ticks in the direction of the order, and R(1) grows as size^0.08 [0.07, 0.09]: a
+  hundredfold larger order moves the mid about 1.4 times as far.
+- **The impact of an order decays.** G is 4.7 ticks after one order, peaks at 5.4 after three, and
+  falls to 2.7 [2.4, 2.9] after 100 and 1.2 after 1,000 orders; β = 0.28 [0.25, 0.32]. With
+  γ = 0.50, 2β + γ = 1.06: close to the value 1 at which, in the model of Bouchaud et al., decay
+  offsets the persistence of signs and the price neither trends nor reverts. The rise over the
+  first two orders is not part of that model; the book's updates can arrive after the trades that
+  caused them (see the data properties below), which would delay part of the response by an order
+  or two.
+- **Out of sample, decay matters only at long horizons.** Given the signs that actually occurred,
+  the two models predict the mid change over the next order with R² 0.104 and 0.105 and over ten
+  orders with 0.174 and 0.162; the differences, −0.0006 [−0.0057, 0.0042] and 0.011 [−0.015,
+  0.039], are not significant. Over 100 orders the propagator is better by 0.73 [0.52, 0.98], but
+  both R² are negative there (−0.14 for the propagator, −0.86 without decay): neither predicts the
+  100-order mid change better than a forecast of no change, because the kernel fitted on the
+  training days is larger than the response on the test days. The test passes after Holm's
+  correction at that horizon only.
+- **The response follows from the kernel and the signs** (figure, no criterion). The response on
+  the test days is smaller than on the training days (R(100) 13.0 against 23.4 ticks), and so is
+  the persistence of signs. Combining the training kernel with the test days' sign correlation
+  predicts the test response within its interval from 20 orders on; at shorter lags it is too
+  high by 1.1 to 2.1 ticks (4.6 against 3.0 at one order).
+
+![Sign autocorrelation, response and propagator](figures/impact-response.svg)
+
+What this model is not: a forecast. It describes how the mid responds to the orders that
+occurred, given their signs, and its prediction over 100 orders is worse than predicting no
+change. It is linear in the signs, with size entering only through the separate fit above.
 
 ## Data properties found here
 
