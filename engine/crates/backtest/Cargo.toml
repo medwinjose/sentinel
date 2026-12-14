@@ -1,0 +1,13 @@
+[package]
+name = "sentinel-backtest"
+version = "0.1.0"
+edition = "2021"
+description = "Event-driven backtester: level-2 market data replay with a queue-position fill model"
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1.5.0"

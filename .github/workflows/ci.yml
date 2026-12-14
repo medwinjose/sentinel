@@ -61,9 +61,9 @@ jobs:
     - name: Set up Rust
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Build the engine library
+    - name: Build the engine library and the backtester
       working-directory: ./engine
-      run: cargo build --release -p sentinel-ffi
+      run: cargo build --release -p sentinel-ffi -p sentinel-backtest
 
     - name: Install package
       working-directory: ./analysis

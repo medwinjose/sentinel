@@ -627,6 +627,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sentinel-backtest"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "sentinel-core"
 version = "0.1.0"
 dependencies = [

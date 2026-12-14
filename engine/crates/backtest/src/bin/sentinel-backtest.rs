@@ -1,0 +1,357 @@
+//! Command line of the backtester.
+//!
+//! ```text
+//! sentinel-backtest replay   --l2 FILE --trades FILE [--top-out FILE] [--events-out FILE]
+//! sentinel-backtest run      --l2 FILE --trades FILE [--models back,proportional,front]
+//!                            [--latencies-us 0,10000] [--window-us N] [--qty N]
+//!                            [--max-position N] [--maker-fee-bp X] [--taker-fee-bp X]
+//!                            [--contract inverse|linear]
+//! sentinel-backtest matching --l2 FILE --trades FILE [--windows-ms 0,1,5,10]
+//! ```
+//!
+//! Every command also takes `--decompress "PROGRAM ARGS"` (default `gzip -dc`) for `.gz`
+//! input. Output is `key=value` text, one line per configuration.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use sentinel_backtest::book::{AggressiveEvent, TopRow};
+use sentinel_backtest::sim::{CancelModel, Contract, SimConfig, Simulator};
+use sentinel_backtest::strategy::{Idle, JoinTouch};
+use sentinel_backtest::tardis::{L2Reader, Merged, Source, TradeReader};
+use sentinel_backtest::Driver;
+
+type Res<T> = Result<T, String>;
+
+struct Args {
+    cmd: String,
+    opts: BTreeMap<String, String>,
+}
+
+fn parse_args() -> Res<Args> {
+    let mut it = std::env::args().skip(1);
+    let cmd = it
+        .next()
+        .ok_or("usage: sentinel-backtest replay|run|matching [options]")?;
+    let mut opts = BTreeMap::new();
+    while let Some(k) = it.next() {
+        let key = k
+            .strip_prefix("--")
+            .ok_or_else(|| format!("unexpected argument {k:?}"))?;
+        let v = it.next().ok_or_else(|| format!("--{key} needs a value"))?;
+        opts.insert(key.to_string(), v);
+    }
+    Ok(Args { cmd, opts })
+}
+
+impl Args {
+    fn get(&self, k: &str) -> Option<&str> {
+        self.opts.get(k).map(String::as_str)
+    }
+    fn need(&self, k: &str) -> Res<&str> {
+        self.get(k).ok_or_else(|| format!("--{k} is required"))
+    }
+    fn int(&self, k: &str, default: i64) -> Res<i64> {
+        self.get(k).map_or(Ok(default), |v| {
+            v.parse().map_err(|_| format!("--{k}: not an integer"))
+        })
+    }
+    fn float(&self, k: &str, default: f64) -> Res<f64> {
+        self.get(k).map_or(Ok(default), |v| {
+            v.parse().map_err(|_| format!("--{k}: not a number"))
+        })
+    }
+    fn list(&self, k: &str, default: &str) -> Vec<String> {
+        self.get(k)
+            .unwrap_or(default)
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+    fn check_known(&self, known: &[&str]) -> Res<()> {
+        for k in self.opts.keys() {
+            if !known.contains(&k.as_str()) && k != "decompress" {
+                return Err(format!("unknown option --{k}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn open_stream(a: &Args) -> Res<Merged> {
+    let decompress: Vec<String> = a
+        .get("decompress")
+        .unwrap_or("gzip -dc")
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let l2 = Source::open(&PathBuf::from(a.need("l2")?), &decompress).map_err(|e| e.to_string())?;
+    let tr =
+        Source::open(&PathBuf::from(a.need("trades")?), &decompress).map_err(|e| e.to_string())?;
+    let l2 = L2Reader::new(l2).map_err(|e| format!("l2: {e}"))?;
+    let tr = TradeReader::new(tr).map_err(|e| format!("trades: {e}"))?;
+    Merged::new(l2, tr).map_err(|e| e.to_string())
+}
+
+fn drive(
+    stream: &mut Merged,
+    d: &mut Driver,
+    mut sink: impl FnMut(&mut Driver) -> Res<()>,
+) -> Res<()> {
+    let mut n: u64 = 0;
+    while let Some(e) = stream.next_event().map_err(|e| e.to_string())? {
+        d.handle(&e);
+        n += 1;
+        if n.is_multiple_of(1_000_000) {
+            sink(d)?;
+        }
+    }
+    d.finish();
+    sink(d)
+}
+
+fn write_i64s(w: &mut impl Write, vals: &[i64]) -> Res<()> {
+    for v in vals {
+        w.write_all(&v.to_le_bytes()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn top_fields(t: &TopRow) -> [i64; 7] {
+    let (bp, bs, ap, asz) = t.top;
+    [t.local_ts, t.ts, bp, bs, ap, asz, t.segment]
+}
+
+fn event_fields(e: &AggressiveEvent) -> [i64; 10] {
+    [
+        e.ts,
+        e.local_ts,
+        i64::from(e.buy),
+        e.n_trades,
+        e.size,
+        e.first_id,
+        e.last_id,
+        e.first_price_e2,
+        e.last_price_e2,
+        i64::from(e.last_id - e.first_id + 1 == e.n_trades),
+    ]
+}
+
+fn create(path: Option<&str>) -> Res<Option<BufWriter<File>>> {
+    path.map(|p| {
+        File::create(p)
+            .map(BufWriter::new)
+            .map_err(|e| format!("{p}: {e}"))
+    })
+    .transpose()
+}
+
+/// FNV-1a over little-endian i64 values.
+struct Fnv(u64);
+impl Fnv {
+    fn add(&mut self, vals: &[i64]) {
+        for v in vals {
+            for b in v.to_le_bytes() {
+                self.0 ^= u64::from(b);
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
+}
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn cmd_replay(a: &Args) -> Res<()> {
+    a.check_known(&["l2", "trades", "top-out", "events-out"])?;
+    let mut stream = open_stream(a)?;
+    let mut top_w = create(a.get("top-out"))?;
+    let mut ev_w = create(a.get("events-out"))?;
+    let (mut top_n, mut ev_n) = (0u64, 0u64);
+    let (mut top_h, mut ev_h) = (Fnv(FNV_START), Fnv(FNV_START));
+    let mut d = Driver::new(Vec::new());
+    drive(&mut stream, &mut d, |d| {
+        for t in d.top_rows.drain(..) {
+            let f = top_fields(&t);
+            top_h.add(&f);
+            top_n += 1;
+            if let Some(w) = &mut top_w {
+                write_i64s(w, &f)?;
+            }
+        }
+        for e in d.events.drain(..) {
+            let f = event_fields(&e);
+            ev_h.add(&f);
+            ev_n += 1;
+            if let Some(w) = &mut ev_w {
+                write_i64s(w, &f)?;
+            }
+        }
+        Ok(())
+    })?;
+    for w in [&mut top_w, &mut ev_w].into_iter().flatten() {
+        w.flush().map_err(|e| e.to_string())?;
+    }
+    let c = &d.replay.counters;
+    println!(
+        "rows={} snapshot_rows={} groups={} snapshot_blocks={} crossed_groups={} off_grid_prices={} unknown_sides={} negative_amounts={} deletes_of_absent_level={} trades={} events={} touch_rows={} touch_fnv={:016x} events_fnv={:016x}",
+        c.rows, c.snapshot_rows, c.groups, c.snapshot_blocks, c.crossed_groups, c.off_grid_prices,
+        c.unknown_sides, c.negative_amounts, c.deletes_of_absent_level, d.trades, ev_n, top_n,
+        top_h.0, ev_h.0
+    );
+    Ok(())
+}
+
+fn model(name: &str) -> Res<CancelModel> {
+    match name {
+        "back" => Ok(CancelModel::Back),
+        "proportional" => Ok(CancelModel::Proportional),
+        "front" => Ok(CancelModel::Front),
+        _ => Err(format!("unknown cancel model {name:?}")),
+    }
+}
+
+/// Default matching window (microseconds), chosen by the rule in docs/backtester.md.
+const DEFAULT_WINDOW_US: i64 = 1_000_000;
+
+fn cmd_run(a: &Args) -> Res<()> {
+    a.check_known(&[
+        "l2",
+        "trades",
+        "models",
+        "latencies-us",
+        "window-us",
+        "qty",
+        "max-position",
+        "maker-fee-bp",
+        "taker-fee-bp",
+        "contract",
+        "strategy",
+    ])?;
+    let contract = match a.get("contract").unwrap_or("inverse") {
+        "inverse" => Contract::Inverse,
+        "linear" => Contract::Linear,
+        c => return Err(format!("unknown contract {c:?}")),
+    };
+    let window_us = a.int("window-us", DEFAULT_WINDOW_US)?;
+    let qty = a.int("qty", 100)?;
+    let max_position = a.int("max-position", 1_000)?;
+    let maker_fee_bp = a.float("maker-fee-bp", 0.0)?;
+    let taker_fee_bp = a.float("taker-fee-bp", 0.0)?;
+    let strategy = a.get("strategy").unwrap_or("join-touch").to_string();
+    let mut sims = Vec::new();
+    let mut labels = Vec::new();
+    for m in a.list("models", "back,proportional,front") {
+        for l in a.list("latencies-us", "0") {
+            let latency_us: i64 = l.parse().map_err(|_| format!("bad latency {l:?}"))?;
+            let cfg = SimConfig {
+                latency_us,
+                window_us,
+                cancel_model: model(&m)?,
+                maker_fee_bp,
+                taker_fee_bp,
+                contract,
+            };
+            let strat: Box<dyn sentinel_backtest::sim::Strategy> = match strategy.as_str() {
+                "join-touch" => Box::new(JoinTouch::new(qty, max_position)),
+                "idle" => Box::new(Idle),
+                s => return Err(format!("unknown strategy {s:?}")),
+            };
+            sims.push(Simulator::new(cfg, strat));
+            labels.push(format!(
+                "strategy={strategy} model={m} latency_us={latency_us} window_us={window_us} qty={qty} max_position={max_position} maker_fee_bp={maker_fee_bp} taker_fee_bp={taker_fee_bp}"
+            ));
+        }
+    }
+    let mut stream = open_stream(a)?;
+    let mut d = Driver::new(sims);
+    let mut touch_h = Fnv(FNV_START);
+    let mut top_n = 0u64;
+    drive(&mut stream, &mut d, |d| {
+        for t in d.top_rows.drain(..) {
+            touch_h.add(&top_fields(&t));
+            top_n += 1;
+        }
+        d.events.clear();
+        Ok(())
+    })?;
+    let mark = {
+        let (bp, _, ap, _) = d.replay.book.top();
+        (bp > 0 && ap > 0).then_some(bp + ap)
+    };
+    for (s, label) in d.sims.iter().zip(&labels) {
+        let acc = &s.account;
+        // Mark at the final mid: the sum of the best bid and ask in half-units is four times it.
+        let equity = mark.map(|m2x2| {
+            let m = m2x2 as f64 / 4.0;
+            match s.cfg.contract {
+                Contract::Linear => acc.cash + acc.position as f64 * m,
+                Contract::Inverse => acc.cash - acc.position as f64 / m,
+            }
+        });
+        let c = &s.counts;
+        println!(
+            "{label} touch_rows={top_n} touch_fnv={:016x} placed={} accepted={} rejected={} cancelled={} resync_cancelled={} cancel_rejected={} maker_fills={} maker_qty={} taker_fills={} taker_qty={} bought={} sold={} position={} max_abs_position={} cash={:e} fees={:e} equity_at_last_mid={}",
+            touch_h.0,
+            c.placed, c.accepted, c.rejected, c.cancelled, c.resync_cancelled, c.cancel_rejected,
+            acc.maker_fills, acc.maker_qty, acc.taker_fills, acc.taker_qty, acc.bought_qty,
+            acc.sold_qty, acc.position, acc.max_abs_position, acc.cash, acc.fees,
+            equity.map_or("none".to_string(), |e| format!("{e:e}"))
+        );
+    }
+    Ok(())
+}
+
+fn cmd_matching(a: &Args) -> Res<()> {
+    a.check_known(&["l2", "trades", "windows-ms"])?;
+    let mut sims = Vec::new();
+    let mut windows = Vec::new();
+    for w in a.list("windows-ms", "0,1,5,10,25,50,100,250,1000") {
+        let ms: i64 = w.parse().map_err(|_| format!("bad window {w:?}"))?;
+        windows.push(ms);
+        let cfg = SimConfig {
+            window_us: ms * 1_000,
+            ..SimConfig::default()
+        };
+        sims.push(Simulator::new(cfg, Box::new(Idle)));
+    }
+    let mut stream = open_stream(a)?;
+    let mut d = Driver::new(sims);
+    drive(&mut stream, &mut d, |d| {
+        d.top_rows.clear();
+        d.events.clear();
+        Ok(())
+    })?;
+    for (s, ms) in d.sims.iter().zip(&windows) {
+        let m = &s.match_stats;
+        println!(
+            "window_ms={ms} trade_qty_at_touch={} matched_qty_at_touch={} share={:.6}",
+            m.trade_qty_at_touch,
+            m.matched_qty_at_touch,
+            if m.trade_qty_at_touch > 0 {
+                m.matched_qty_at_touch as f64 / m.trade_qty_at_touch as f64
+            } else {
+                0.0
+            }
+        );
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let res = parse_args().and_then(|a| match a.cmd.as_str() {
+        "replay" => cmd_replay(&a),
+        "run" => cmd_run(&a),
+        "matching" => cmd_matching(&a),
+        c => Err(format!("unknown command {c:?}")),
+    });
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("sentinel-backtest: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

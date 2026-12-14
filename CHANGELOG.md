@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- An event-driven backtester (`engine/crates/backtest`, standard library only): replays a day of
+  Tardis.dev `incremental_book_L2` and `trades` files at full depth with the Python pipeline's
+  rules, merged in receive order; a strategy interface (book, trades, reports of own orders;
+  limit, post-only and immediate-or-cancel orders, cancels) with latency; a queue-position fill
+  model (join at the back, trades at and through the price, crossing depth, decreases matched
+  with trades within a window, three cancel models, cancellation of own orders at a feed gap)
+  and maker and taker fees for linear and inverse contracts. `sentinel-backtest` has `replay`,
+  `run` and `matching` commands; `sentinel_analysis.data.replay_check` compares the replay with
+  the pipeline and `sentinel_analysis.backtest` runs the example strategy over every day.
+  Described in `docs/backtester.md`; results in `docs/evidence/backtest-replay.json` and
+  `docs/evidence/backtest-join-touch.json`.
 - TLA+ specifications of the replicated sequencer (`spec/Sequencer.tla`: elections, log
   consistency, commit by a durable majority in the leader's term, held outputs, crashes, message
   loss and duplication, two sync policies) and of the replicas' divergence check
