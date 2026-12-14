@@ -7,6 +7,7 @@
 //!                            [--max-position N] [--maker-fee-bp X] [--taker-fee-bp X]
 //!                            [--contract inverse|linear]
 //! sentinel-backtest matching --l2 FILE --trades FILE [--windows-ms 0,1,5,10]
+//! sentinel-backtest depth    --l2 FILE --trades FILE [--interval-us 100000] [--series-out FILE]
 //! ```
 //!
 //! Every command also takes `--decompress "PROGRAM ARGS"` (default `gzip -dc`) for `.gz`
@@ -19,6 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use sentinel_backtest::book::{AggressiveEvent, TopRow};
+use sentinel_backtest::depth::{self, DepthSampler};
 use sentinel_backtest::sim::{CancelModel, Contract, SimConfig, Simulator};
 use sentinel_backtest::strategy::{Idle, JoinTouch};
 use sentinel_backtest::tardis::{L2Reader, Merged, Source, TradeReader};
@@ -340,11 +342,70 @@ fn cmd_matching(a: &Args) -> Res<()> {
     Ok(())
 }
 
+fn joined<T: std::fmt::Display>(v: impl IntoIterator<Item = T>) -> String {
+    v.into_iter()
+        .map(|x| x.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Full-depth statistics of one day (`depth` module); one `key=value` per line. With
+/// `--series-out`, the kept samples as little-endian (receive time µs i64, segment i64, mid
+/// ticks f64, imbalance f64).
+fn cmd_depth(a: &Args) -> Res<()> {
+    a.check_known(&["l2", "trades", "interval-us", "series-out"])?;
+    let mut stream = open_stream(a)?;
+    let mut d = Driver::new(Vec::new());
+    let mut s = DepthSampler::new(a.int("interval-us", 100_000)?);
+    depth::run(&mut stream, &mut d, &mut s).map_err(|e| e.to_string())?;
+    if let Some(mut w) = create(a.get("series-out"))? {
+        for p in &s.series {
+            for b in [
+                p.local_ts.to_le_bytes(),
+                p.segment.to_le_bytes(),
+                p.mid.to_le_bytes(),
+                p.imbalance.to_le_bytes(),
+            ] {
+                w.write_all(&b).map_err(|e| e.to_string())?;
+            }
+        }
+        w.flush().map_err(|e| e.to_string())?;
+    }
+    let st = &s.stats;
+    let pairs = |m: &BTreeMap<i64, u64>| joined(m.iter().map(|(k, v)| format!("{k}:{v}")));
+    println!("interval_us={}", s.interval_us);
+    println!("samples={}", st.samples);
+    println!("dropped_samples={}", st.dropped_samples);
+    println!("bid_depth={}", joined(&st.bid_depth));
+    println!("ask_depth={}", joined(&st.ask_depth));
+    println!("side_samples={}", st.side_samples);
+    println!("next_level_found={}", st.next_level_found);
+    println!("gap_sum={}", st.gap_sum);
+    println!("spread_counts={}", joined(&st.spread_counts));
+    println!(
+        "increases_by_distance={}",
+        joined(&st.increases_by_distance)
+    );
+    println!("increases_beyond={}", st.increases_beyond);
+    println!("increases_inside={}", st.increases_inside);
+    println!("increases_unreferenced={}", st.increases_unreferenced);
+    println!("increase_sizes={}", pairs(&st.increase_sizes));
+    println!("decreased_within={}", st.decreased_within);
+    println!("traded={}", st.traded);
+    println!("aggressive_orders={}", st.aggressive_orders);
+    println!("aggressive_buys={}", st.aggressive_buys);
+    println!("aggressive_sizes={}", pairs(&st.aggressive_sizes));
+    println!("imbalance_regression={}", joined(st.imbalance_regression));
+    println!("trades={}", d.trades);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let res = parse_args().and_then(|a| match a.cmd.as_str() {
         "replay" => cmd_replay(&a),
         "run" => cmd_run(&a),
         "matching" => cmd_matching(&a),
+        "depth" => cmd_depth(&a),
         c => Err(format!("unknown command {c:?}")),
     });
     match res {

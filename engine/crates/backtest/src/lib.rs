@@ -7,6 +7,7 @@
 //! orders (`sim`). Own orders never change the replayed data.
 
 pub mod book;
+pub mod depth;
 pub mod sim;
 pub mod strategy;
 pub mod tardis;
@@ -26,6 +27,10 @@ pub struct Driver {
     pub events: Vec<AggressiveEvent>,
     pub trades: u64,
     changes: Vec<Change>,
+    /// When true, every change given to the simulators is also kept here with its receive
+    /// time, for a reader other than a simulator (drain it after each event).
+    pub record_changes: bool,
+    pub recorded: Vec<(i64, Change)>,
 }
 
 impl Driver {
@@ -38,11 +43,19 @@ impl Driver {
             events: Vec::new(),
             trades: 0,
             changes: Vec::new(),
+            record_changes: false,
+            recorded: Vec::new(),
         }
     }
 
     pub fn handle(&mut self, e: &Event) {
-        let now = e.local_ts();
+        self.advance(e.local_ts());
+        self.apply(e);
+    }
+
+    /// Closes the open message group if it is older than `now` and moves the simulators'
+    /// clocks to `now`. Afterwards the book holds every event received before `now`.
+    pub fn advance(&mut self, now: i64) {
         if let Some(open) = self.replay.open_group() {
             if now > open {
                 self.close_group(open);
@@ -51,6 +64,11 @@ impl Driver {
         for s in &mut self.sims {
             s.advance_to(now, &self.replay.book);
         }
+    }
+
+    /// Applies one event after [`advance`](Self::advance) to its receive time.
+    pub fn apply(&mut self, e: &Event) {
+        let now = e.local_ts();
         match e {
             Event::Book(row) => {
                 self.replay
@@ -93,6 +111,9 @@ impl Driver {
     }
 
     fn dispatch_changes(&mut self, now: i64) {
+        if self.record_changes {
+            self.recorded.extend(self.changes.iter().map(|&c| (now, c)));
+        }
         for c in self.changes.drain(..) {
             for s in &mut self.sims {
                 match c {

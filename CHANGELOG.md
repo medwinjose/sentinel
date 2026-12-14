@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `sentinel-backtest depth`: a full-depth replay that reports mean depth by distance from the
+  best prices, the distance to the next level, the spread, quantity increases and decreases by
+  distance with their sizes, and aggressive orders with the order imbalance before each, from
+  samples every 0.1 s (`--series-out` writes the mid and imbalance series).
 - A queue-reactive model of the touch (`sentinel_analysis.empirical.queue_reactive`): classifies
   each change of the Deribit best bid and ask as an insertion, cancellation, market order,
   depletion or inside insertion, estimates state-dependent rates with Poisson intervals in units

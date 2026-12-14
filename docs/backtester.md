@@ -127,6 +127,12 @@ target/release/sentinel-backtest run --l2 ... --trades ... --models back,proport
     --latencies-us 0,10000 --qty 100 --max-position 1000
 ```
 
+`depth` replays a day at full depth and prints the book's statistics within 20 ticks of the best
+prices: mean depth by distance, the distance to the next level, the spread, quantity increases
+by distance with their sizes, decreases, and aggressive orders with the imbalance before each
+(`--series-out` also writes the mid and imbalance of every 0.1 s sample). Samples in a feed gap
+or with an empty side are dropped.
+
 `run` feeds every combination of cancel model and latency from one pass over the data, one
 simulated exchange each, and prints one line per combination. From `analysis/`:
 `python -m sentinel_analysis.data.replay_check` compares the replay with the pipeline's outputs
