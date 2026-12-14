@@ -41,8 +41,10 @@ addresses are refused, as for the gateway).
 ## How it is checked
 
 `engine/crates/gateway/tests/replication.rs`, run by `cargo test -p sentinel-gateway --test replication`
-from `engine/`. Request streams are seeded: four clients send 5,000 new orders, cancels and
-replaces, some invalid; checkpoints every 50 records.
+from `engine/`. The voting and rebuilding rules are also specified in TLA+ (`spec/Divergence.tla`,
+[formal-verification.md](formal-verification.md#the-replication-protocol)). Request streams are
+seeded: four clients send 5,000 new orders, cancels and replaces, some invalid; checkpoints every
+50 records.
 
 - **Agreement.** In 20 runs each with 1, 3 and 5 replicas, every checkpoint is decided by all
   replicas with the hash of a single gateway that applied the same requests directly, and at
@@ -54,7 +56,8 @@ replaces, some invalid; checkpoints every 50 records.
   state. A fault that changes no state cannot be seen, so the tests use faults that change it
   before the next checkpoint. Five replicas catch two faulty ones. With three replicas, two faults
   that disagree with each other give no majority, and nothing is flagged or rebuilt; two faults
-  that agree outvote the honest replica, which is then flagged (a test states this limit).
+  that agree outvote the honest replica, which is then flagged (a test states this limit). When
+  two of five replicas are wrong in different ways, both are rebuilt from replicas that agreed.
 - **Damaged frames.** Every one of the 17,960 single-bit flips of a frame of 40 records is
   rejected and the frame is asked for again; a frame that overlaps records already applied has
   them skipped. In 20 runs with 1 % of frames damaged at random (1,015
@@ -69,7 +72,9 @@ replaces, some invalid; checkpoints every 50 records.
   log after the state, frame checksums not checked, gaps not detected, records already applied
   not skipped (two ways), records sent after a failed commit, the installed state's hash not
   compared, a damaged state not resent, the log sent to a replica that is waiting for a state, and
-  a replay accepted at its first matching checkpoint.
+  a replay accepted at its first matching checkpoint. A thirteenth, a rebuild from a replica that
+  did not agree, left every test passing (the runs still ended with the correct state); the test
+  of rebuilds from replicas that agreed was added for it and fails on it.
 
 ## Measurements
 

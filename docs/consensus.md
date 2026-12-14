@@ -45,16 +45,20 @@ and the index where the log starts are kept in one file written atomically.
 ## How it is checked
 
 `engine/crates/gateway/tests/consensus.rs`, run by `cargo test -p sentinel-gateway --test consensus`
-from `engine/`, holds 14 tests: one vote per term kept across a restart; no vote for a log that
-is less up to date; messages of an older term refused; a late copy of an append that does not
-remove later records; a commit only with a majority of five; a leader that loses its leadership,
-rolls back and sends nothing uncommitted; redirection to the leader; message encoding and damaged
-messages; clusters of 1, 3 and 5 nodes without faults; seeded runs with faults; exact replay from a
-seed; every sync policy; a node that restarts after a crash at every point of 60 records with
-snapshots and compaction; and the timer's sync interval. `tests/consensus_tcp.rs` starts three
-nodes on loopback TCP with their logs in temporary directories, stops the leader and checks that
-another node takes over with every answered request committed and answers the client after it
-reconnects (20 of 20 runs passed when run in parallel).
+from `engine/`, holds 16 tests: one vote per term kept across a restart; no vote for a log that is
+less up to date; messages of an older term refused; a late copy of an append that does not remove
+later records; a commit only with a majority of five; no commit of an earlier term's record by
+counting the nodes that hold it; a follower that commits only records it has matched with the
+leader; a leader that loses its leadership, rolls back and sends nothing uncommitted; redirection
+to the leader; message encoding and damaged messages; clusters of 1, 3 and 5 nodes without faults;
+seeded runs with faults; exact replay from a seed; every sync policy; a node that restarts after a
+crash at every point of 60 records with snapshots and compaction; and the timer's sync interval.
+`tests/consensus_tcp.rs` starts three nodes on loopback TCP with their logs in temporary
+directories, stops the leader and checks that another node takes over with every answered request
+committed and answers the client after it reconnects (20 of 20 runs passed when run in parallel).
+
+The protocol is also specified in TLA+ (`spec/Sequencer.tla`) and model-checked on small models
+([formal-verification.md](formal-verification.md#the-replication-protocol)).
 
 **The fault campaign.** `consensus_campaign` runs the simulation for a range of seeds. In each run
 four clients send 500 requests each: new orders at eleven prices, and cancels of acknowledged

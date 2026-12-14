@@ -1,11 +1,12 @@
-# Formal verification of the order book
+# Formal verification
 
 The order book's behaviour, as its callers see it, is specified in TLA+ and model-checked with
 TLC on a bounded model. Behaviours generated from the specification are replayed through the
 Rust order book in its tests, so the specification and the implementation are checked against
 each other. Separately, the Rust code of the book's queues and of matching within a price level
 is checked by bounded proofs with the Kani model checker
-([below](#bounded-proofs-on-the-rust-code-kani)).
+([below](#bounded-proofs-on-the-rust-code-kani)). The replicated sequencer and the replicas'
+divergence check have specifications of their own ([below](#the-replication-protocol)).
 
 ## Files
 
@@ -13,6 +14,8 @@ is checked by bounded proofs with the Kani model checker
 |---|---|
 | [`spec/OrderBook.tla`](../spec/OrderBook.tla) | The specification: one step per call of `add_limit_order` or `cancel_order`, the invariants and the step properties below, and a constant `Bug` that plants a known error. |
 | [`spec/MC.cfg`](../spec/MC.cfg) | The standard bounded model, for running TLC by hand. |
+| [`spec/Sequencer.tla`](../spec/Sequencer.tla) | The replicated sequencer: elections, log replication, commit, durability and held outputs ([below](#the-replication-protocol)). |
+| [`spec/Divergence.tla`](../spec/Divergence.tla) | The replicas' divergence check: checkpoint votes, flags and rebuilds ([below](#the-replication-protocol)). |
 | [`spec/check.py`](../spec/check.py) | Runs every check below against its expected outcome, and exports behaviours for the replay test. |
 | [`spec/traces.jsonl`](../spec/traces.jsonl) | 400 behaviours exported from TLC's simulation mode, committed. |
 | [`engine/crates/core/tests/spec_conformance.rs`](../engine/crates/core/tests/spec_conformance.rs) | Replays them through `OrderBook`. Runs with the other Rust tests and in CI. |
@@ -108,7 +111,7 @@ TLC needs Java 11 or later and the TLA+ tools (`tla2tools.jar`, TLC 2.19 here), 
 included in this repository.
 
 ```bash
-python spec/check.py --tla2tools /path/to/tla2tools.jar                 # every check
+python spec/check.py --tla2tools /path/to/tla2tools.jar                 # every check (hours: it includes the replication checks)
 python spec/check.py --tla2tools /path/to/tla2tools.jar lifo            # one check
 python spec/check.py --tla2tools /path/to/tla2tools.jar --export-traces spec/traces.jsonl
 cd engine && cargo test -p sentinel-core --test spec_conformance       # the replay
@@ -123,6 +126,179 @@ cd engine && cargo test -p sentinel-core --test spec_conformance       # the rep
   by hand.
 - The replay covers the behaviours exported, not every behaviour of the book. The differential and
   property tests cover longer and larger runs.
+
+## The replication protocol
+
+Two further specifications cover the replicated exchange: `spec/Sequencer.tla`, the replicated
+sequencer with leader failover ([consensus.md](consensus.md)), and `spec/Divergence.tla`, the
+replicas' divergence check ([replication.md](replication.md)). `spec/check.py` runs their checks
+with the order book's.
+
+### What is modelled
+
+**The sequencer.** Nodes, terms, votes, logs of (term, request) records, the length of each log
+that is durable, commit indices, and the client outputs a node holds and releases, as the node
+in `consensus.rs` handles them: the term and the vote survive a crash and a crash keeps only the
+durable part of the log; a message of a higher term makes the receiver adopt it and follow; a
+vote needs a log at least as up to date; an append carries the previous index and term, records
+and the leader's commit index; a follower acknowledges only records it holds durably and has
+matched with the leader; a new leader writes a no-op of its term; the leader commits the highest
+record of its own term that a majority holds durably; outputs wait for their record's commit and
+are dropped when the node leaves leadership. With policy `always` an appended record is durable at
+once; with `batched` only after a sync step. The network is a set of messages, delivered in any
+order; a loss and a second delivery are fault actions with bounded counts, as are crashes.
+
+Not modelled: snapshots, compaction and snapshot install; the gateway's state (a log prefix
+stands for it); client sessions beyond a request's identity (a leader appends a request only if
+its log does not hold it, which the gateway's sequence numbers ensure); the append window (a
+leader may send any number of its records); the rejection hint that skips a whole term (the
+specification resumes one record back, which reaches the same place more slowly).
+
+**The divergence check.** Replicas apply the committed log and report a hash every K records; a
+checkpoint is decided when every voting replica has reported; a hash held by a strict majority of
+the voters is agreed, and every voter with another hash is flagged and rebuilt from a replica that
+reported the agreed hash; without a strict majority nobody is flagged. A replica's state is the
+number of records it applied and the fault it carries, so two replicas with the same fault at the
+same point report the same hash. Not modelled: crashes and replay, damaged frames, and a state
+transfer in several messages.
+
+### Properties and the Rust tests that check them
+
+| Property | Statement | Rust tests |
+|---|---|---|
+| `ElectionSafety` | At most one leader in a term. | `a_node_grants_one_vote_per_term_and_keeps_it_across_a_restart`; the fault campaign (one leader per term, read after every event) |
+| `LogMatching` | Two logs with a record of one term at one index agree up to it. | `a_late_copy_of_an_append_does_not_remove_later_records`; the campaign |
+| `CommittedAgree` | No two nodes commit different records at one index. | `a_follower_commits_only_records_it_has_matched_with_the_leader`; the campaign (checked while it runs) |
+| `LeaderCompleteness` | A leader holds every record committed in its term or before. | `a_vote_needs_a_log_at_least_as_up_to_date`, `a_leader_does_not_commit_a_record_of_an_earlier_term_by_counting_copies`; the campaign |
+| `CommittedOnDurableMajority` | Every committed record is durable on a majority. | `a_record_commits_only_with_a_majority`, `the_timer_syncs_unsynced_records_at_most_once_per_interval`; the campaign's crashes at each phase of a commit |
+| `OutputsCommitted` | A client receives an output only for a committed record. | `a_record_commits_only_with_a_majority`, `a_leader_that_loses_its_leadership_rolls_back_and_sends_nothing_uncommitted`; the campaign |
+| `NoDuplicateRequest` | A request is logged at most once. | `sequence_numbers_duplicates_and_gaps` (sessions); the campaign (each request applied once) |
+| `CommitWithinLog`, `CommittedPrefixMatches` | A node's records up to its commit index are the committed ones. | the campaign's final check (every node's state equals one gateway applying the committed records) |
+| `LeaderProgress` (liveness) | A record of a leader's term is committed, or the leader leaves the term. | `clusters_with_faults_keep_every_property`; the campaign (pending requests answered after the faults stop) |
+| `OutputsReleased` (liveness) | A held output is released, or its node leaves leadership. | the campaign (each client receives its reports) |
+
+| Property (divergence) | Statement | Rust tests |
+|---|---|---|
+| `NoFalseFlag` | No replica is flagged for a correct hash. | `a_replica_that_misapplies_a_request_is_flagged_at_the_next_checkpoint`, `five_replicas_catch_two_faulty_ones` |
+| `Detection` | A replica that reported a wrong hash at a checkpoint agreed on the correct one is flagged there. | the same two tests |
+| `NoMajorityNoFlag` | Without a strict majority nobody is flagged. | `without_a_majority_nothing_is_flagged_or_rebuilt` |
+| `RebuiltFromAgreed` | A rebuild copies a replica that reported the agreed hash. | `a_rebuild_sends_the_state_then_the_log_after_it` and the faulty-replica tests (every replica ends with the reference state) |
+| `AgreedCorrect` | An agreed hash is the correct one. | `a_replica_that_misapplies_a_request_is_flagged_at_the_next_checkpoint` |
+
+### Results
+
+**The sequencer, standard model.** Three nodes, one client request, terms up to 3, logs of up to
+3 records, at most one crash, one lost and one duplicated message, at most 2 messages in flight
+(the bound `NetworkBound`), policy `always`. TLC 2.19 explored every reachable state with 12
+workers on one laptop in 52 min 56 s and found no violation of any invariant:
+
+```
+Model checking completed. No error has been found.
+771882615 states generated, 96772750 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 55.
+```
+
+TLC estimated the probability that a fingerprint collision left a state unchecked at 0.0035
+(optimistic) and 0.0032 (from the fingerprints it saw). Larger models were tried first and did
+not finish within 60 minutes, and are not claimed: with up to 3 messages in flight (131 million
+distinct states explored, no violation), and with two requests and logs of up to 4 records (96
+million, no violation).
+
+With policy `batched` (a record is durable only after a sync step) the search is larger and did
+not finish: on the standard model it stopped at its 120-minute limit after 237 million distinct
+states, and with terms up to 2 at its 60-minute limit after 117 million, both with no violation.
+Policy `batched` is therefore not checked exhaustively; the bug that acknowledges records before
+they are synced is still found (below).
+
+**Liveness.** Two properties, under weak fairness of the leader's sends, message delivery and
+syncs (elections, crashes, losses, duplicates and client requests are not assumed to happen):
+`LeaderProgress`, a record of a leader's term is committed or the leader leaves its term, and
+`OutputsReleased`, a held output is released or its node leaves leadership. They could not be
+checked on the model planned for them (terms up to 2, logs up to 3, the standard faults): TLC ran
+out of memory after 49 minutes. The smaller model fixed in advance as the fallback (logs up to 2)
+did not finish within 60 minutes either (2.3 million distinct states, no violation found). On a
+still smaller model chosen after that, without crashes or duplicated messages but with one lost
+message, both properties hold: TLC checked all of it in 29 min 55 s (1,348,636 distinct states, no
+violation). A leader that does not send again after a rejected append is caught on the fallback
+model: TLC reports a violated liveness property with a cycle in which a lagging follower rejects
+every append and the leader's record of its term is never committed while it stays leader, which
+`LeaderProgress` forbids (TLC does not name the property); on the smaller model the same bug is
+reported in 17 minutes. TLC warns that a state constraint such as `NetworkBound` can hide or
+invent liveness violations, because a behaviour cut off by the bound looks as if it stopped; the
+liveness results hold for the bounded model in that sense only.
+
+**Random simulation.** TLC's simulation mode ran random behaviours of up to 60 steps on a
+larger model (5 nodes, 2 requests, terms and logs up to 5, two crashes, two lost and two
+duplicated messages, up to 8 messages in flight) for 30 minutes per policy and found no
+violation in 684 million states (`always`) and 690 million (`batched`). This samples the larger
+model; it does not cover it.
+
+**The divergence check.** Three replicas, a log of 6 records, a checkpoint every 2, at most one
+faulty replica: complete, 5,296 distinct states, no violation. Five replicas with at most two
+faulty ones and two kinds of fault: complete, 8,486,616 distinct states, no violation (129 s).
+With three replicas and two faulty ones that fail the same way, TLC reports a violation of
+`NoFalseFlag`, as expected: the two outvote the honest replica, the limit stated in
+[replication.md](replication.md).
+
+### Planted bugs
+
+Each check sets `Bug` and must make TLC report a violation; the property it reported is listed.
+Each bug was also planted in the Rust code, and the test named in the last column fails on it.
+
+| Check | Bug planted | Reported by TLC | Rust test that fails on the same bug |
+|---|---|---|---|
+| `seq-vote-twice` | A node grants a second vote in one term. | `ElectionSafety` | `a_node_grants_one_vote_per_term_and_keeps_it_across_a_restart` |
+| `seq-stale-vote` | A node votes for a candidate whose log is not up to date. | `LeaderCompleteness` | `a_vote_needs_a_log_at_least_as_up_to_date` |
+| `seq-no-majority` | A leader commits a record that it alone holds. | `CommittedOnDurableMajority` | `a_record_commits_only_with_a_majority` |
+| `seq-any-term` | A leader commits a record of an earlier term once a majority holds it (terms up to 4). | `LeaderCompleteness` | `a_leader_does_not_commit_a_record_of_an_earlier_term_by_counting_copies` |
+| `seq-truncate-late` | A late copy of an append removes the records after it. | `CommittedOnDurableMajority` | `a_late_copy_of_an_append_does_not_remove_later_records` |
+| `seq-older-term` | A message of an older term is accepted. | `CommittedOnDurableMajority` | `a_message_of_an_older_term_is_refused` |
+| `seq-output-early` | An output leaves before its record commits. | `OutputsCommitted` | `a_record_commits_only_with_a_majority` |
+| `seq-no-rollback` | A node that loses its leadership keeps its held outputs. | `OutputsCommitted` | `a_leader_that_loses_its_leadership_rolls_back_and_sends_nothing_uncommitted` |
+| `seq-ack-not-durable` | A follower acknowledges records it has not synced (policy `batched`). | `CommittedOnDurableMajority` | `the_timer_syncs_unsynced_records_at_most_once_per_interval` |
+| `seq-vote-lost` | A crash loses the vote of the current term. | `ElectionSafety` | `a_node_grants_one_vote_per_term_and_keeps_it_across_a_restart` |
+| `seq-commit-beyond` | A follower commits records after the end of the append it matched. | `CommittedAgree` | `a_follower_commits_only_records_it_has_matched_with_the_leader` |
+| `seq-no-dedup` | A leader logs a request its log already holds. | `NoDuplicateRequest` | `sequence_numbers_duplicates_and_gaps` (sessions) |
+| `seq-live-no-retry` | A leader does not send again after a rejected append. | a liveness property (the cycle `LeaderProgress` forbids) | `clusters_with_faults_keep_every_property` |
+| `div-plurality` | A hash held by more replicas than any other, but not by a majority, is agreed. | `NoFalseFlag` | `without_a_majority_nothing_is_flagged_or_rebuilt` |
+| `div-no-flag` | A replica that reported another hash is not flagged. | `Detection` | `a_replica_that_misapplies_a_request_is_flagged_at_the_next_checkpoint` |
+| `div-any-source` | A flagged replica is rebuilt from any replica (five replicas). | `RebuiltFromAgreed` | `a_rebuild_takes_the_state_of_a_replica_that_agreed` |
+
+Three of these bugs were not caught by any Rust test before the specification was written: the
+commit of an earlier term's record, a follower committing beyond what it matched (the fault
+campaign caught it in 2 of 120 runs), and a rebuild from a replica that did not agree (every
+run of the replication tests still ended with the correct state). The
+three tests named for them were added for that reason, and each fails on its bug.
+
+### Commands
+
+```bash
+python spec/check.py --tla2tools /path/to/tla2tools.jar seq-standard     # one check
+```
+
+The replication checks are named `seq-…` and `div-…`. Running every check leaves out
+`seq-batched` and `seq-live`, which did not finish on the laptop; they run when named.
+
+### Limits
+
+- The models are small: three nodes (five for the divergence check), one client request, three
+  terms, logs of three records, one fault of each kind and at most two messages in flight. A
+  protocol error that needs more than this is not seen by the exhaustive checks; the random
+  simulation explores larger bounds without covering them.
+- Snapshots, compaction and snapshot install, the append window, the gateway's state and client
+  sessions are not in the specification. The Rust tests and the seeded fault campaign of
+  [consensus.md](consensus.md) cover them.
+- Liveness is established only on the smallest model (`seq-live-one-loss`: no crashes or
+  duplicated messages, one lost message, logs of two records, two terms), and only under weak
+  fairness of the steps named above; whether an election
+  ends with a leader depends on timing, which the specification does not have, and is measured
+  by the fault campaign instead.
+- The divergence check's replica state is a count and a fault label, not the gateway's state, so
+  the check covers the voting and rebuilding rules, not the hashing. Before the first checkpoint
+  has been decided, the monitor rebuilds a rejoining replica from any live replica (no replica
+  has agreed yet); the specification has no rebuild before a decided checkpoint.
+- TLC does not run in CI. The whole set of checks takes several hours on one laptop and is run by
+  hand when the specifications change.
 
 ## Bounded proofs on the Rust code (Kani)
 

@@ -83,8 +83,9 @@ starts neither yet. The simulation does not use the gateway yet.
 - [docs/benchmarks.md](docs/benchmarks.md): latency and throughput of the order book.
 - [docs/data-pipeline.md](docs/data-pipeline.md): rebuilding the book and the aggressive-order
   events from level-2 data, and its checks.
-- [docs/formal-verification.md](docs/formal-verification.md): the TLA+ specification of the order
-  book, how it is checked against the code, and the Kani proofs on the Rust code.
+- [docs/formal-verification.md](docs/formal-verification.md): the TLA+ specifications of the order
+  book, the replicated sequencer and the divergence check, how they are checked against the code,
+  and the Kani proofs on the Rust code.
 - [docs/python-interface.md](docs/python-interface.md): calling the order book and the simulation
   runner from Python.
 - [docs/protocol.md](docs/protocol.md): the order-entry gateway and the market-data feed, their
@@ -102,7 +103,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 212 Rust tests and 152 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 215 Rust tests and 152 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -116,8 +117,13 @@ Results: planned.
   model-checked with TLC on a bounded model: no crossed book, conservation of quantity,
   price-time priority, fills at the resting price attributed to both owners, exact cancels.
   Each of 8 bugs planted in the specification is caught by its property, and 400 behaviours
-  generated from it replay through the Rust book with the same results
-  ([details](docs/formal-verification.md)).
+  generated from it replay through the Rust book with the same results. The replicated
+  sequencer and the replicas' divergence check are specified too (`spec/Sequencer.tla`,
+  `spec/Divergence.tla`): TLC checks every state of small models for one leader per term,
+  agreement on committed records, committed records durable on a majority and outputs only after
+  commit, and each of 16 planted protocol bugs is reported by TLC and fails a Rust test. The
+  check with batched syncs and the liveness checks did not finish on these models; liveness is
+  shown only on a smaller one ([details](docs/formal-verification.md)).
 - **Bounded proofs.** The Kani model checker proves, for all inputs within stated bounds, that a
   price level's queue stays a well-formed list in arrival order, that freed slots are reused, and
   that matching within a level fills in time priority, conserves quantity and attributes every
@@ -234,8 +240,8 @@ Planned:
    the write-ahead log and replicas with divergence checks are in place
    ([docs/protocol.md](docs/protocol.md), [docs/durability.md](docs/durability.md),
    [docs/replication.md](docs/replication.md)), and a replicated sequencer with leader failover
-   ([docs/consensus.md](docs/consensus.md)); a TLA+ specification of the replication protocol is
-   next.
+   ([docs/consensus.md](docs/consensus.md)), both specified in TLA+
+   ([docs/formal-verification.md](docs/formal-verification.md)).
 4. Market-making and execution research on a backtester with queue position.
 5. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
    an adaptive spoofer.
