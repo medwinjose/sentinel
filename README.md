@@ -73,8 +73,11 @@ report of it, and rebuilds its state after a restart from a snapshot and the log
 replication library sends that log to replicas of the gateway state, compares their state
 hashes at checkpoints, and flags and rebuilds a replica that disagrees with the majority. A
 cluster of 3 or 5 gateways, each with its own log, keeps one order of requests through crashes,
-partitions and lost messages, and elects a new leader when the leader fails. The gateway binary
-starts neither yet. The simulation does not use the gateway yet. A backtester
+partitions and lost messages, and elects a new leader when the leader fails. A separate crate
+(`sentinel-bft`) orders requests among 3f + 1 replicas of the gateway state while up to f of them
+behave arbitrarily: every message is signed, and a replica whose fault leaves evidence that
+anyone can check is excluded; it runs only in a seeded simulation so far. The gateway binary
+starts none of these yet. The simulation does not use the gateway yet. A backtester
 (`sentinel-backtest`) replays the licensed level-2 data at full depth and fills a strategy's
 orders by a stated queue-position model.
 
@@ -98,6 +101,8 @@ orders by a stated queue-position model.
   rebuilding a faulty or restarted replica, and their throughput and recovery time.
 - [docs/consensus.md](docs/consensus.md): the replicated sequencer with leader election, its
   fault campaign, failover time and throughput.
+- [docs/bft.md](docs/bft.md): ordering that tolerates replicas that lie, the evidence that
+  excludes them, its fault campaign and its cost against the crash-tolerant sequencer.
 - [docs/backtester.md](docs/backtester.md): replaying level-2 data, the queue-position fill
   model, its checks, and what a replay cannot show.
 
@@ -107,7 +112,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 244 Rust tests and 177 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 259 Rust tests and 177 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -167,6 +172,15 @@ Results: planned.
   tests and campaign runs fail. On loopback TCP on one laptop, a new leader committed a median of
   222 ms (3 nodes) and 218 ms (5 nodes) after the leader was stopped, in 50 runs each
   ([details](docs/consensus.md)).
+- **Byzantine faults.** In 180 seeded simulated runs with 4 replicas and 90 with 7 (600 signed
+  requests each, lost, duplicated and reordered messages, one replica cut off for a while), up to
+  f replicas were silent, equivocated, forged client requests or signatures, corrupted their
+  state, sent a bad new view, reordered requests or signed conflicting checkpoints. In every run
+  no two correct replicas executed different batches, every correct replica's state equalled a
+  reference applying the agreed batches, every client result was correct and every request was
+  answered; every replica whose fault left evidence was excluded by every correct replica on a
+  proof that checks, and no correct replica was excluded. Each of 11 bugs planted in the protocol
+  made a test fail ([details](docs/bft.md)).
 - **Backtester.** Its replay of the 12 days of Deribit data gives the same best bid and ask,
   segments and aggressive-order events as the Python pipeline, row by row, and so does every one
   of 24 generated days. Each fill rule has a test with fills computed by hand; on 1,000 random
@@ -245,13 +259,15 @@ Planned:
    clustering of order arrivals, the impact of an order and its decay, and an out-of-sample
    benchmark of mid-price predictors):
    [docs/empirical-microstructure.md](docs/empirical-microstructure.md).
-3. The exchange as a fault-tolerant service: replicated matching, Byzantine-fault-tolerant
-   ordering and deterministic simulation testing. The order-entry gateway, the market-data feed,
+3. The exchange as a fault-tolerant service. The order-entry gateway, the market-data feed,
    the write-ahead log and replicas with divergence checks are in place
    ([docs/protocol.md](docs/protocol.md), [docs/durability.md](docs/durability.md),
    [docs/replication.md](docs/replication.md)), and a replicated sequencer with leader failover
    ([docs/consensus.md](docs/consensus.md)), both specified in TLA+
-   ([docs/formal-verification.md](docs/formal-verification.md)).
+   ([docs/formal-verification.md](docs/formal-verification.md)). Byzantine-fault-tolerant
+   ordering runs in a seeded simulation, without a TLA+ specification ([docs/bft.md](docs/bft.md)).
+   Deterministic simulation testing of the whole exchange, and running the ordering protocol over
+   a network, are planned.
 4. Market-making and execution research. The backtester it needs is in place: it replays the
    level-2 data and fills orders by a stated queue-position model
    ([docs/backtester.md](docs/backtester.md)); the research itself is planned.
@@ -323,6 +339,12 @@ Planned:
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber whose queue stays full under sustained load stays in recovery until the load drops.
+- The Byzantine-fault-tolerant ordering runs only inside a seeded simulation on one thread, with
+  replicas in memory, fixed members and keys derived from the run's seed. Faults that leave no
+  evidence (silence, delay, a consistent reordering) are tolerated but not excluded. In the
+  simulation it sent about 6 to 10 times as many messages between replicas per request as the
+  crash-tolerant sequencer and needed about 190 to 360 times its processor time, mostly
+  signature checks ([details](docs/bft.md#measurements)).
 - The replication library runs behind a single sequencer, which is a single point of failure;
   the replicated sequencer removes it but tolerates only nodes that stop, not nodes that lie,
   has fixed members, its leader may not compact its log under a steady stream of requests, and

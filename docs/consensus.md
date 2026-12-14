@@ -154,8 +154,9 @@ with the longest steps (155 and 164 ms, against 66 ms); that variation was not t
 ## Limits
 
 - The cluster's members are fixed when it starts; there is no change of membership.
-- Nodes are assumed to fail by stopping. A node that lies is not tolerated (planned:
-  Byzantine-fault-tolerant ordering). Messages between nodes carry checksums but are not
+- Nodes are assumed to fail by stopping. A node that lies is not tolerated; the separate
+  Byzantine-fault-tolerant ordering of [bft.md](bft.md) tolerates such nodes, so far in a
+  simulation only. Messages between nodes carry checksums but are not
   authenticated, and the ports have no authentication.
 - A node writes a snapshot only when its applied state equals its committed state. The leader
   applies requests before they commit, so under a steady stream of requests it may not snapshot,
