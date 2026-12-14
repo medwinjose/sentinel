@@ -31,6 +31,8 @@ pub struct InformedTrader {
     next_arrival_time: Option<f64>,
     /// The id of its order still resting in the book, if any.
     resting: Option<u64>,
+    /// Quantile table of order sizes; when set, it replaces the uniform range.
+    size_table: Option<&'static [u64]>,
 }
 
 impl InformedTrader {
@@ -52,7 +54,15 @@ impl InformedTrader {
             next_seq: 0,
             next_arrival_time: None,
             resting: None,
+            size_table: None,
         }
+    }
+
+    /// Draw order sizes from a quantile table ([`table_draw`](crate::action::table_draw))
+    /// instead of the uniform range; one draw either way.
+    pub fn with_size_table(mut self, table: &'static [u64]) -> Self {
+        self.size_table = Some(table);
+        self
     }
 
     /// Time of this agent's next arrival, in seconds.
@@ -105,7 +115,10 @@ impl InformedTrader {
             0
         };
         let observed = fundamental + noise;
-        let quantity = rng.random_range(self.min_qty..=self.max_qty);
+        let quantity = match self.size_table {
+            Some(t) => crate::action::table_draw(t, rng.random()),
+            None => rng.random_range(self.min_qty..=self.max_qty),
+        };
 
         // Its own remainder is cancelled first, so the touch it trades against
         // is that of the other agents.

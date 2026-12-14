@@ -41,9 +41,9 @@ _STATUS = {
 }
 _OK, _EMPTY, _NOT_FOUND = 0, 3, 13
 
-PRESETS = {"standard": 0, "adaptive": 1, "adaptive_vs_mm": 2}
+PRESETS = {"standard": 0, "adaptive": 1, "adaptive_vs_mm": 2, "estimated": 3}
 SPOOFER_MODES = {"preset": 0, "absent": 1, "no_layering": 2}
-_SERIES = {"mids": 0, "ofi": 1, "bid_depth": 2, "ask_depth": 3, "spread_counts": 4}
+_SERIES = {"mids": 0, "ofi": 1, "bid_depth": 2, "ask_depth": 3, "spread_counts": 4, "gap_counts": 5}
 
 
 class Side(enum.IntEnum):
@@ -411,6 +411,7 @@ class SimulationResult:
     bid_depth: np.ndarray
     ask_depth: np.ndarray
     spread_counts: np.ndarray  # two-sided samples by spread, 0 … 50 ticks (last: ≥ 50)
+    gap_counts: np.ndarray  # side-samples, those with a second level, sum of its distance
     cancel_lifetimes_us: dict[int, np.ndarray] = field(default_factory=dict)
 
 
@@ -424,7 +425,7 @@ def run_simulation(
 ) -> SimulationResult:
     """Runs `sim::run` on a preset configuration.
 
-    preset: "standard", "adaptive" or "adaptive_vs_mm" (the Rust
+    preset: "standard", "adaptive", "adaptive_vs_mm" or "estimated" (the Rust
     `SimConfig` constructors). spoofer: "preset", "absent" or "no_layering".
     imbalance_weight: replaces the market maker's ψ when given.
     """

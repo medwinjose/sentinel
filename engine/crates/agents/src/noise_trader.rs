@@ -1,4 +1,6 @@
-use crate::action::{join_ask, join_bid, micros, take_ask, take_bid, AgentAction, IMBALANCE_TICKS};
+use crate::action::{
+    join_ask, join_bid, micros, table_draw, take_ask, take_bid, AgentAction, IMBALANCE_TICKS,
+};
 use crate::hawkes::HawkesSimulator;
 use rand::rngs::StdRng;
 use rand::RngExt;
@@ -50,6 +52,9 @@ pub struct NoiseTrader {
     placement: Option<(Vec<f64>, StdRng)>,
     /// Size range of passive orders; `None`: the same as crossing orders.
     passive_qty: Option<(u64, u64)>,
+    /// Quantile tables of passive and crossing order sizes; when set, they replace the
+    /// uniform ranges.
+    size_tables: Option<(&'static [u64], &'static [u64])>,
 }
 
 impl NoiseTrader {
@@ -76,7 +81,16 @@ impl NoiseTrader {
             resting: HashSet::new(),
             placement: None,
             passive_qty: None,
+            size_tables: None,
         }
+    }
+
+    /// Draw passive and crossing order sizes from quantile tables
+    /// ([`table_draw`](crate::action::table_draw)) instead of uniform ranges. One draw either
+    /// way from the order stream's generator.
+    pub fn with_size_tables(mut self, passive: &'static [u64], crossing: &'static [u64]) -> Self {
+        self.size_tables = Some((passive, crossing));
+        self
     }
 
     /// Place each passive order d ticks behind the best price on its side,
@@ -207,11 +221,19 @@ impl NoiseTrader {
         let is_bid = rng.random_bool(p_bid);
         let side = if is_bid { Side::Bid } else { Side::Ask };
 
-        let (lo, hi) = match self.passive_qty {
-            Some(range) if !crosses_spread => range,
-            _ => (self.min_qty, self.max_qty),
+        let quantity = match self.size_tables {
+            Some((passive, crossing)) => table_draw(
+                if crosses_spread { crossing } else { passive },
+                rng.random(),
+            ),
+            None => {
+                let (lo, hi) = match self.passive_qty {
+                    Some(range) if !crosses_spread => range,
+                    _ => (self.min_qty, self.max_qty),
+                };
+                rng.random_range(lo..=hi)
+            }
         };
-        let quantity = rng.random_range(lo..=hi);
 
         let price = match (is_bid, crosses_spread) {
             (true, true) => take_ask(book, 100_000),
@@ -556,6 +578,35 @@ mod tests {
             }
         }
         assert!(passive > 1_000 && crossing > 200);
+    }
+
+    /// With size tables, passive orders take their sizes from the passive table and
+    /// crossing orders from the crossing table, each a step draw that never reaches the
+    /// last point; the uniform ranges are not used.
+    #[test]
+    fn size_tables_replace_the_ranges() {
+        static PASSIVE: [u64; 3] = [100, 300, 9_999];
+        static CROSSING: [u64; 3] = [1, 7, 9_999];
+        let book = two_sided_book();
+        let mut agent = NoiseTrader::new(HawkesSimulator::new(1.0, 0.5, 1.5), 0.5, 0.2, 10, 50, 1)
+            .with_size_tables(&PASSIVE, &CROSSING);
+        let mut rng = StdRng::seed_from_u64(6);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..2_000 {
+            if let Some(AgentAction::PlaceOrder(o)) = agent.pop_action(&mut rng, &book) {
+                let crosses = matches!(
+                    (o.side, o.price),
+                    (Side::Bid, 100_010) | (Side::Ask, 99_990)
+                );
+                assert!(
+                    if crosses { [1, 7] } else { [100, 300] }.contains(&o.quantity),
+                    "{crosses} {}",
+                    o.quantity
+                );
+                seen.insert(o.quantity);
+            }
+        }
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), vec![1, 7, 100, 300]);
     }
 
     #[test]

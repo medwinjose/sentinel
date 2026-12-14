@@ -39,11 +39,12 @@ pub const SN_DUPLICATE_ORDER_ID: i32 = 12;
 pub const SN_ORDER_NOT_FOUND: i32 = 13;
 pub const SN_PANIC: i32 = 99;
 
-/// Simulation presets: `SimConfig::standard`, `SimConfig::adaptive` and
-/// `SimConfig::adaptive_vs_mm`.
+/// Simulation presets: `SimConfig::standard`, `SimConfig::adaptive`,
+/// `SimConfig::adaptive_vs_mm` and `SimConfig::estimated`.
 pub const SN_PRESET_STANDARD: u32 = 0;
 pub const SN_PRESET_ADAPTIVE: u32 = 1;
 pub const SN_PRESET_ADAPTIVE_VS_MM: u32 = 2;
+pub const SN_PRESET_ESTIMATED: u32 = 3;
 
 /// Spoofer modes: the preset's own setting, no spoofer, or the spoofer
 /// without its layer orders (the control of the threat model).
@@ -59,6 +60,9 @@ pub const SN_SERIES_ASK_DEPTH: u32 = 3;
 /// Number of two-sided samples with a spread of k ticks, k = 0 … 50 (the
 /// last entry counts 50 ticks or more), as floating-point counts.
 pub const SN_SERIES_SPREAD_COUNTS: u32 = 4;
+/// Side-samples with a non-empty side, those with a second level within the
+/// profiled distance, and the sum of that level's distance in ticks.
+pub const SN_SERIES_GAP_COUNTS: u32 = 5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -492,6 +496,7 @@ pub fn config_from(c: &SnSimConfig) -> Result<SimConfig, i32> {
         SN_PRESET_STANDARD => SimConfig::standard(c.seed, steps),
         SN_PRESET_ADAPTIVE => SimConfig::adaptive(c.seed, steps),
         SN_PRESET_ADAPTIVE_VS_MM => SimConfig::adaptive_vs_mm(c.seed, steps),
+        SN_PRESET_ESTIMATED => SimConfig::estimated(c.seed, steps),
         _ => return Err(SN_INVALID_ARGUMENT),
     }
     .with_trust_modifier(c.trust_modifier_strength);
@@ -689,6 +694,15 @@ pub unsafe extern "C" fn sn_sim_series(
             SN_SERIES_ASK_DEPTH => &shape.ask_depth,
             SN_SERIES_SPREAD_COUNTS => {
                 counts = shape.spread_counts.iter().map(|&n| n as f64).collect();
+                &counts
+            }
+            SN_SERIES_GAP_COUNTS => {
+                let found = shape.next_level_found as f64;
+                counts = vec![
+                    shape.side_samples as f64,
+                    found,
+                    shape.mean_next_level_gap * found,
+                ];
                 &counts
             }
             _ => return SN_INVALID_ARGUMENT,

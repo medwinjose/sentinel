@@ -90,6 +90,10 @@ pub struct NoiseSetup {
     /// range when it is (`min_qty`, `max_qty`).
     pub passive_min_qty: u64,
     pub passive_max_qty: u64,
+    /// Quantile tables of passive and crossing order sizes in lots
+    /// ([`crate::action::table_draw`]); when set, they replace the uniform ranges.
+    pub passive_size_table: Option<&'static [u64]>,
+    pub crossing_size_table: Option<&'static [u64]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,6 +106,8 @@ pub struct InformedSetup {
     pub edge: i64,
     pub min_qty: u64,
     pub max_qty: u64,
+    /// Quantile table of order sizes in lots; when set, it replaces the uniform range.
+    pub size_table: Option<&'static [u64]>,
 }
 
 /// The latent fundamental value V.
@@ -208,6 +214,8 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     placement_exponent: DEFAULT_PLACEMENT_EXPONENT,
     passive_min_qty: 10,
     passive_max_qty: 50,
+    passive_size_table: None,
+    crossing_size_table: None,
 };
 
 /// D of the noise trader's passive orders in the standard configuration, in
@@ -235,6 +243,7 @@ pub const DEFAULT_INFORMED: InformedSetup = InformedSetup {
     edge: 2,
     min_qty: 10,
     max_qty: 50,
+    size_table: None,
 };
 
 /// V starts at the seed book's mid and has the market maker's σ² as its
@@ -326,6 +335,38 @@ impl SimConfig {
             },
             fundamental: DEFAULT_FUNDAMENTAL,
         }
+    }
+
+    /// The standard configuration with the values that data identify estimated from Deribit
+    /// BTC-PERPETUAL data ([`crate::estimated`]; one tick 0.5 USD, one lot 10 USD): the noise
+    /// trader's arrival process, crossing probability, order sizes, placement exponent,
+    /// lifetimes and imbalance reaction; the informed trader's order sizes (the crossing
+    /// table); the market maker's ψ, σ² and κ; the fundamental value's σ². Every other value
+    /// is the standard one, set by hand.
+    pub fn estimated(seed: u64, steps: usize) -> Self {
+        use crate::estimated as c;
+        let mut cfg = Self::standard(seed, steps);
+        cfg.noise = Some(NoiseSetup {
+            hawkes: HawkesParams::new(c::NOISE_MU, c::NOISE_ALPHA, c::NOISE_BETA),
+            p_cross_spread: c::NOISE_P_CROSS,
+            imbalance_reaction: c::NOISE_IMBALANCE_REACTION,
+            mean_lifetime: c::NOISE_MEAN_LIFETIME,
+            placement_exponent: c::NOISE_PLACEMENT_EXPONENT,
+            passive_size_table: Some(&c::PASSIVE_SIZES),
+            crossing_size_table: Some(&c::CROSSING_SIZES),
+            ..DEFAULT_NOISE
+        });
+        cfg.informed = Some(InformedSetup {
+            size_table: Some(&c::CROSSING_SIZES),
+            ..DEFAULT_INFORMED
+        });
+        cfg.fundamental.sigma_sq = c::SIGMA_SQ;
+        if let Some(mm) = cfg.mm.as_mut() {
+            mm.sigma_sq = c::SIGMA_SQ;
+            mm.kappa = c::MM_KAPPA;
+            mm.imbalance_weight = c::MM_IMBALANCE_WEIGHT;
+        }
+        cfg
     }
 
     /// The standard configuration with the adaptive spoofer in place of the
@@ -907,6 +948,10 @@ impl Simulation {
                 rng_noise_placement,
             )
             .with_passive_sizes(n.passive_min_qty, n.passive_max_qty);
+            let agent = match (n.passive_size_table, n.crossing_size_table) {
+                (Some(p), Some(x)) => agent.with_size_tables(p, x),
+                _ => agent,
+            };
             (agent, rng_noise)
         });
         let informed = cfg.informed.map(|i| {
@@ -918,6 +963,10 @@ impl Simulation {
                 i.max_qty,
                 INFORMED_ID,
             );
+            let agent = match i.size_table {
+                Some(t) => agent.with_size_table(t),
+                None => agent,
+            };
             (agent, rng_informed)
         });
         let spoofer = cfg.spoofer.map(|s| {

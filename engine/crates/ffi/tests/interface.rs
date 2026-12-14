@@ -30,6 +30,7 @@ fn rust_config(
     let mut cfg = match preset {
         SN_PRESET_STANDARD => SimConfig::standard(seed, steps),
         SN_PRESET_ADAPTIVE => SimConfig::adaptive(seed, steps),
+        SN_PRESET_ESTIMATED => SimConfig::estimated(seed, steps),
         _ => SimConfig::adaptive_vs_mm(seed, steps),
     }
     .with_trust_modifier(strength);
@@ -51,6 +52,7 @@ struct Run {
     ofi: Vec<f64>,
     bid_depth: Vec<f64>,
     spread_counts: Vec<f64>,
+    gap_counts: Vec<f64>,
     lifetimes_noise: Option<Vec<u64>>,
 }
 
@@ -103,6 +105,7 @@ fn run_c(cfg: &SnSimConfig) -> Run {
         ofi: series(sim, SN_SERIES_OFI),
         bid_depth: series(sim, SN_SERIES_BID_DEPTH),
         spread_counts: series(sim, SN_SERIES_SPREAD_COUNTS),
+        gap_counts: series(sim, SN_SERIES_GAP_COUNTS),
         lifetimes_noise,
     };
     unsafe { sn_sim_free(sim) };
@@ -215,6 +218,12 @@ fn assert_same(c: &Run, r: &SimResult) {
         .map(|&n| n as f64)
         .collect();
     assert_eq!(bits(&c.spread_counts), bits(&counts));
+    let s = &r.book_shape;
+    let found = s.next_level_found as f64;
+    assert_eq!(
+        bits(&c.gap_counts),
+        bits(&[s.side_samples as f64, found, s.mean_next_level_gap * found])
+    );
     assert_eq!(
         c.lifetimes_noise,
         r.stats.agent(1).map(|a| a.cancel_lifetimes_us.clone())
@@ -229,6 +238,8 @@ fn runs_through_the_interface_equal_direct_runs() {
         (SN_PRESET_STANDARD, SN_SPOOFER_NO_LAYERING),
         (SN_PRESET_ADAPTIVE, SN_SPOOFER_PRESET),
         (SN_PRESET_ADAPTIVE_VS_MM, SN_SPOOFER_PRESET),
+        (SN_PRESET_ESTIMATED, SN_SPOOFER_PRESET),
+        (SN_PRESET_ESTIMATED, SN_SPOOFER_ABSENT),
     ];
     let mut checked = 0;
     for (preset, mode) in cases {
@@ -241,7 +252,7 @@ fn runs_through_the_interface_equal_direct_runs() {
             }
         }
     }
-    assert_eq!(checked, 30);
+    assert_eq!(checked, 42);
 }
 
 #[test]
@@ -270,7 +281,7 @@ fn imbalance_weight_override_reaches_the_market_maker() {
 fn bad_configurations_are_rejected() {
     let ok = c_config(SN_PRESET_STANDARD, 1, 100, 0.0, SN_SPOOFER_PRESET);
     let bad = [
-        SnSimConfig { preset: 3, ..ok },
+        SnSimConfig { preset: 4, ..ok },
         SnSimConfig { steps: 0, ..ok },
         SnSimConfig {
             trust_modifier_strength: f64::NAN,

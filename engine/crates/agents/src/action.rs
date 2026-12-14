@@ -7,6 +7,17 @@ pub fn micros(seconds: f64) -> u64 {
     (seconds * 1_000_000.0) as u64
 }
 
+/// A size drawn from a quantile table (sizes at 0, 1/(n − 1), …, 1 of a distribution) by one
+/// uniform `u` in [0, 1): the point at or below u, a step. The last point, the largest size,
+/// is never drawn. At least 1; 1 for a table of fewer than two points.
+pub fn table_draw(table: &[u64], u: f64) -> u64 {
+    if table.len() < 2 {
+        return 1;
+    }
+    let i = ((u * (table.len() - 1) as f64) as usize).min(table.len() - 2);
+    table.get(i).copied().unwrap_or(1).max(1)
+}
+
 /// Ticks from each best price within which the agents that react to depth
 /// (the noise trader and the market maker) measure the order imbalance.
 pub const IMBALANCE_TICKS: i64 = 5;
@@ -59,6 +70,19 @@ pub fn take_bid(book: &OrderBook, empty: i64) -> i64 {
 mod tests {
     use super::*;
     use sentinel_core::order::Side;
+
+    #[test]
+    fn table_draw_is_a_step_below_the_last_point() {
+        let t = [1, 3, 10];
+        assert_eq!(table_draw(&t, 0.0), 1);
+        assert_eq!(table_draw(&t, 0.49), 1);
+        assert_eq!(table_draw(&t, 0.5), 3);
+        assert_eq!(table_draw(&t, 1.0 - 1e-12), 3);
+        // u = 1 (outside a draw's range) still stays below the last point.
+        assert_eq!(table_draw(&t, 1.0), 3);
+        assert_eq!(table_draw(&[0, 0], 0.3), 1);
+        assert_eq!(table_draw(&[5], 0.3), 1);
+    }
 
     fn book_with(side: Side, price: i64) -> OrderBook {
         let mut book = OrderBook::new();

@@ -131,7 +131,8 @@ target/release/sentinel-backtest run --l2 ... --trades ... --models back,proport
 prices: mean depth by distance, the distance to the next level, the spread, quantity increases
 by distance with their sizes, decreases, and aggressive orders with the imbalance before each
 (`--series-out` also writes the mid and imbalance of every 0.1 s sample). Samples in a feed gap
-or with an empty side are dropped.
+or with an empty side are dropped. The estimated configuration of the simulator takes its
+parameters from it ([stylised-facts.md](stylised-facts.md)).
 
 `run` feeds every combination of cancel model and latency from one pass over the data, one
 simulated exchange each, and prints one line per combination. From `analysis/`:

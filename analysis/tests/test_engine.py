@@ -106,6 +106,12 @@ def test_result_shapes_and_options():
     by_id = r.agents.set_index("agent_id")
     assert len(r.cancel_lifetimes_us[1]) == int(by_id.loc[1, "cancels"]) > 0
     assert len(r.cancel_lifetimes_us[5]) == 0
+    # Side-samples, those with a second level, and the sum of that level's distance.
+    assert len(r.gap_counts) == 3
+    assert 0 < r.gap_counts[1] <= r.gap_counts[0] <= 2 * len(r.mids)
+    assert r.gap_counts[2] >= r.gap_counts[1]
+    cal = engine.run_simulation(seed=3, steps=1000, preset="estimated", spoofer="absent")
+    assert len(cal.mids) > 0 and not np.array_equal(cal.mids, r.mids)
     two = engine.run_simulation(seed=3, steps=300, preset="adaptive_vs_mm")
     assert set(two.agents["agent_id"]) <= {0, 4, 5}
     psi0 = engine.run_simulation(seed=3, steps=1000, imbalance_weight=0.0)

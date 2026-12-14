@@ -10,6 +10,15 @@ All notable changes to this project are documented here. The format follows
   best prices, the distance to the next level, the spread, quantity increases and decreases by
   distance with their sizes, and aggressive orders with the order imbalance before each, from
   samples every 0.1 s (`--series-out` writes the mid and imbalance series).
+- An estimated configuration of the simulator (`SimConfig::estimated`, preset `estimated` in the
+  C and Python interfaces): the noise trader's arrival process, crossing share, order sizes
+  (quantile tables, `NoiseSetup::passive_size_table` and `crossing_size_table`,
+  `InformedSetup::size_table`), placement exponent, lifetimes and imbalance reaction, and the
+  market maker's ψ, σ² and κ, from six days of Deribit data
+  (`sentinel_analysis.empirical.agent_calibration`, `docs/evidence/agent-calibration.json`), with
+  its validation against six held-out days (`docs/evidence/agent-calibration-validation.json`),
+  described in `docs/stylised-facts.md`. The C interface returns a run's next-level counts
+  (`SN_SERIES_GAP_COUNTS`, `SimulationResult.gap_counts`).
 - A queue-reactive model of the touch (`sentinel_analysis.empirical.queue_reactive`): classifies
   each change of the Deribit best bid and ask as an insertion, cancellation, market order,
   depletion or inside insertion, estimates state-dependent rates with Poisson intervals in units

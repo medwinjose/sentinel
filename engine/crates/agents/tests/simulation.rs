@@ -8,6 +8,37 @@ use sentinel_agents::sim::{
 };
 use sentinel_core::order::{order_id, Order, Side};
 
+/// The estimated configuration takes the estimated values and leaves every other value
+/// of the standard one, and a run with it completes with the noise trader cancelling.
+#[test]
+fn estimated_configuration_uses_the_estimated_values() {
+    use sentinel_agents::estimated as c;
+    let cal = SimConfig::estimated(5, 20_000);
+    let std = SimConfig::standard(5, 20_000);
+    let n = cal.noise.expect("noise");
+    assert_eq!(n.p_cross_spread, c::NOISE_P_CROSS);
+    assert_eq!(n.imbalance_reaction, c::NOISE_IMBALANCE_REACTION);
+    assert_eq!(n.mean_lifetime, c::NOISE_MEAN_LIFETIME);
+    assert_eq!(n.placement_exponent, c::NOISE_PLACEMENT_EXPONENT);
+    assert_eq!(n.passive_size_table, Some(&c::PASSIVE_SIZES[..]));
+    assert_eq!(n.crossing_size_table, Some(&c::CROSSING_SIZES[..]));
+    assert_eq!(n.p_bid, std.noise.expect("noise").p_bid);
+    let i = cal.informed.expect("informed");
+    assert_eq!(i.size_table, Some(&c::CROSSING_SIZES[..]));
+    assert_eq!(i.edge, std.informed.expect("informed").edge);
+    let m = cal.mm.expect("mm");
+    assert_eq!(
+        (m.sigma_sq, m.kappa, m.imbalance_weight),
+        (c::SIGMA_SQ, c::MM_KAPPA, c::MM_IMBALANCE_WEIGHT)
+    );
+    assert_eq!(m.gamma, std.mm.expect("mm").gamma);
+    assert_eq!(cal.fundamental.sigma_sq, c::SIGMA_SQ);
+    assert!(cal.spoofer.is_some());
+    let r = run(&cal);
+    let noise = r.stats.agent(NOISE_ID).expect("noise stats");
+    assert!(noise.cancels > 1_000, "{}", noise.cancels);
+}
+
 fn order(agent: u32, seq: u64, side: Side, price: i64, quantity: u64) -> Order {
     Order {
         id: order_id(agent, seq),
