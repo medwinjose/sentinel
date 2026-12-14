@@ -37,8 +37,8 @@ with Book() as b:
     b.best_ask(), b.depth_within(Side.ASK, 0), b.levels(Side.ASK)
 ```
 
-`run_simulation` takes a preset (`"standard"`, `"adaptive"` or `"adaptive_vs_mm"`, the
-`SimConfig` constructors of the same names), the seed, the number of events, the trust modifier
+`run_simulation` takes a preset (`"standard"`, `"adaptive"`, `"adaptive_vs_mm"` or
+`"estimated"`, the `SimConfig` constructors of the same names), the seed, the number of events, the trust modifier
 strength, the spoofer mode (`"preset"`, `"absent"`, or `"no_layering"`, the control without
 layer orders) and optionally the market maker's imbalance weight ψ. Other parameters are set in
 Rust; the interface exposes only these today.
@@ -56,7 +56,7 @@ Rust; the interface exposes only these today.
 
 ## Tests
 
-- `engine/crates/ffi/tests/interface.rs`: 30 runs through the interface (five configurations,
+- `engine/crates/ffi/tests/interface.rs`: 42 runs through the interface (seven configurations,
   three seeds, trust modifier 0 and 10) equal direct calls of `sim::run` in every field the
   interface returns, floats bit for bit; book calls with hand-computed fills; every rejected
   input returns its status code.
