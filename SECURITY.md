@@ -31,6 +31,11 @@ handle credentials.
   carry checksums but are not authenticated: any local process that can reach a node's port can
   send it votes and records. Its measurement tool writes logs only under a directory it creates in
   the system's temporary directory and removes it afterwards ([docs/consensus.md](docs/consensus.md)).
+- The Byzantine-fault-tolerant ordering (`engine/crates/bft`) opens no port: it runs only in a
+  seeded simulation. Its messages are signed with Ed25519 (`ed25519-dalek`, with strict
+  verification) and its checkpoints hashed with SHA-256 (`sha2`). The simulation derives every
+  replica's and client's key from the run's seed, so its keys are not secret; there is no key
+  management, and the keys and members are fixed ([docs/bft.md](docs/bft.md)).
 - No other Rust code opens a network connection or a port.
 - `analysis/sentinel_analysis/data/fetch_binance_l2.py` reads Binance's public market-data REST
   endpoints (one Python test calls it).

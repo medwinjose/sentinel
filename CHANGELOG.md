@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Byzantine-fault-tolerant ordering (`engine/crates/bft`, crate `sentinel-bft`): a PBFT-style
+  protocol among 3f + 1 replicas of the gateway state with Ed25519 signatures on every message,
+  client request and reply (`ed25519-dalek` 2.2, strict verification) and SHA-256 checkpoints of
+  the whole state (`sha2` 0.10); view change with prepared certificates and recomputed new views;
+  proofs of a replica's fault that any party can check (`verify_proof`), on which a replica
+  excludes the one named and passes the proof on; clients that accept a result from f + 1
+  matching signed replies. A seeded simulation with faulty replicas (silent, equivocating,
+  forging requests or signatures, corrupting state, sending a bad new view, reordering, signing
+  conflicting checkpoints) and a lossy network checks agreement, the state against a reference,
+  client results and exclusions (`sentinel_bft::sim`); `bft_campaign` runs it for a range of
+  seeds and `bft_bench` measures its cost. Described in `docs/bft.md`.
 - The replicated sequencer's simulation counts messages and bytes between nodes and records each
   request's time to answer (`SimReport::peer_messages`, `peer_bytes`, `latency_ms`).
 - An event-driven backtester (`engine/crates/backtest`, standard library only): replays a day of

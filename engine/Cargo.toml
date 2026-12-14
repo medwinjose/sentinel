@@ -2,6 +2,7 @@
 resolver = "2"
 members = ["crates/agents",
     "crates/backtest",
+    "crates/bft",
     "crates/ffi",
     "crates/gateway",
     "crates/core",
@@ -16,3 +17,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 expect_used = "deny"
 panic = "deny"
 unwrap_used = "deny"
+
+# The signature and hash code is slow without optimisation; tests and the
+# simulation run it thousands of times.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

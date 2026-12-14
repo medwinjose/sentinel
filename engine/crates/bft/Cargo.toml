@@ -1,0 +1,13 @@
+[package]
+name = "sentinel-bft"
+version = "0.1.0"
+edition = "2021"
+description = "Byzantine-fault-tolerant ordering of the SENTINEL gateway's requests: PBFT with signed messages and evidence of faults"
+
+[lints]
+workspace = true
+
+[dependencies]
+sentinel-gateway = { path = "../gateway" }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "fast", "zeroize"] }
+sha2 = "0.10.9"
