@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- TLA+ specifications of the replicated sequencer (`spec/Sequencer.tla`: elections, log
+  consistency, commit by a durable majority in the leader's term, held outputs, crashes, message
+  loss and duplication, two sync policies) and of the replicas' divergence check
+  (`spec/Divergence.tla`), with safety invariants, two liveness properties under weak fairness,
+  and planted protocol bugs; `spec/check.py` runs their checks (names `seq-` and `div-`) with the
+  order book's. Described in `docs/formal-verification.md`.
+- Tests that a leader does not commit a record of an earlier term by counting the nodes that hold
+  it, that a follower commits only records it has matched with the leader, and that a flagged
+  replica is rebuilt only from a replica that agreed.
 - A replicated sequencer (`consensus`): 3 or 5 gateways, each with its own write-ahead log, kept
   in agreement by a protocol in the style of Raft (terms, elections, a log-consistency check,
   commit by a majority in the leader's term); the leader holds every client output until it is

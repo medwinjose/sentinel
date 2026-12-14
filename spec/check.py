@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Run the TLC checks of OrderBook.tla and export behaviours for the Rust replay test.
+"""Run the TLC checks of the specifications in this folder, and export behaviours of
+OrderBook.tla for the Rust replay test.
 
 Usage: check.py --tla2tools PATH [--out DIR] [NAME ...]
        check.py --tla2tools PATH --export-traces JSONL
 
 Each check runs TLC on a configuration and compares the outcome with the expected one:
-"pass", or the name of the invariant or property that TLC must report as violated. The
-checks other than "standard" plant a known bug (the constant Bug) and show that the
-property meant to catch it does. Requires Java 11 or later and the TLA+ tools
-(tla2tools.jar), whose path is given with --tla2tools or the TLA2TOOLS environment variable.
+"pass", or the name of the invariant or property that TLC must report as violated (a
+planted bug, set by the constant Bug, or a stated limit of the design). Checks of
+OrderBook.tla have plain names ("standard", "lifo", ...), those of Sequencer.tla start with
+"seq-" and those of Divergence.tla with "div-"; with no NAME every check runs. Checks named
+"...-sim" run TLC's random simulation instead of a full check: they explore part of a
+larger model and pass if no violation is found. Requires Java 11 or later and the TLA+
+tools (tla2tools.jar), whose path is given with --tla2tools or the TLA2TOOLS environment
+variable.
 """
 import argparse
 import json
@@ -52,6 +57,103 @@ CHECKS = {
     "cancel-level": ({"Bug": '"cancelLevel"'}, "AlwaysCancelExact"),
 }
 
+SEQ_STANDARD = {
+    "Servers": "{s1, s2, s3}",
+    "Requests": "{r1}",
+    "Noop": "Noop",
+    "Nil": "Nil",
+    "MaxTerm": "3",
+    "MaxLog": "3",
+    "MaxCrashes": "1",
+    "MaxDrops": "1",
+    "MaxDups": "1",
+    "MaxMsgs": "2",
+    "Policy": '"always"',
+    "Bug": '"none"',
+}
+SEQ_INVARIANTS = [
+    "TypeOK", "ElectionSafety", "LogMatching", "CommittedAgree", "LeaderCompleteness",
+    "CommittedOnDurableMajority", "OutputsCommitted", "NoDuplicateRequest", "CommitWithinLog",
+    "CommittedPrefixMatches",
+]
+SEQ_LIVE = {"MaxTerm": "2", "MaxLog": "2"}
+BATCHED = {"Policy": '"batched"'}
+
+DIV_STANDARD = {
+    "Replicas": "{a, b, c}",
+    "LogLen": "6",
+    "K": "2",
+    "MaxFaulty": "1",
+    "FaultKinds": "{f1}",
+    "None": "None",
+    "Bug": '"none"',
+}
+DIV_FIVE = {"Replicas": "{a, b, c, d, e}", "MaxFaulty": "2", "FaultKinds": "{f1, f2}"}
+DIV_INVARIANTS = ["NoFalseFlag", "Detection", "NoMajorityNoFlag", "RebuiltFromAgreed",
+                  "AgreedCorrect"]
+
+# Every specification: module, standard constants, invariants, temporal properties, and
+# whether server symmetry and the network bound are used.
+SPECS = {
+    "OrderBook": {"standard": STANDARD, "invariants": INVARIANTS, "properties": PROPERTIES},
+    "Sequencer": {"standard": SEQ_STANDARD, "invariants": SEQ_INVARIANTS, "properties": [],
+                  "symmetry": True, "constraint": "NetworkBound"},
+    "Divergence": {"standard": DIV_STANDARD, "invariants": DIV_INVARIANTS, "properties": []},
+}
+
+# name: (module, constants that differ from the module's standard, expected outcome, mode)
+# Modes: "check" (every reachable state), "live" (LiveSpec, the liveness properties, no
+# symmetry), "sim" (random behaviours of a larger model; see SIM_TRACES).
+SEQ_CHECKS = {
+    "seq-standard": ({}, "pass"),
+    "seq-batched": (BATCHED, "pass"),
+    "seq-vote-twice": ({"Bug": '"voteTwice"'}, "ElectionSafety"),
+    "seq-stale-vote": ({"Bug": '"staleVote"'}, "LeaderCompleteness"),
+    "seq-no-majority": ({"Bug": '"noMajority"'}, "CommittedOnDurableMajority"),
+    "seq-any-term": ({"Bug": '"anyTerm"', "MaxTerm": "4"}, "LeaderCompleteness"),
+    "seq-truncate-late": ({"Bug": '"truncateLate"'}, "CommittedOnDurableMajority"),
+    "seq-older-term": ({"Bug": '"olderTerm"'}, "any"),
+    "seq-output-early": ({"Bug": '"outputEarly"'}, "OutputsCommitted"),
+    "seq-no-rollback": ({"Bug": '"noRollback"'}, "OutputsCommitted"),
+    "seq-ack-not-durable": ({"Bug": '"ackNotDurable"', **BATCHED}, "CommittedOnDurableMajority"),
+    "seq-vote-lost": ({"Bug": '"voteLost"'}, "ElectionSafety"),
+    "seq-commit-beyond": ({"Bug": '"commitBeyond"'}, "CommittedAgree"),
+    "seq-no-dedup": ({"Bug": '"noDedup"'}, "NoDuplicateRequest"),
+    "seq-live": (SEQ_LIVE, "pass"),
+    "seq-live-no-retry": ({**SEQ_LIVE, "Bug": '"noRetry"'}, "temporal"),
+    # Liveness on a smaller model: no crashes or duplicates, one lost message.
+    "seq-live-one-loss": ({**SEQ_LIVE, "MaxCrashes": "0", "MaxDups": "0"}, "pass"),
+    "seq-live-one-loss-no-retry": ({**SEQ_LIVE, "MaxCrashes": "0", "MaxDups": "0",
+                                    "Bug": '"noRetry"'}, "temporal"),
+    "seq-sim": ({"Servers": "{s1, s2, s3, s4, s5}", "Requests": "{r1, r2}", "MaxTerm": "5",
+                 "MaxLog": "5", "MaxCrashes": "2", "MaxDrops": "2", "MaxDups": "2",
+                 "MaxMsgs": "8"}, "pass"),
+    "seq-sim-batched": ({"Servers": "{s1, s2, s3, s4, s5}", "Requests": "{r1, r2}",
+                         "MaxTerm": "5", "MaxLog": "5", "MaxCrashes": "2", "MaxDrops": "2",
+                         "MaxDups": "2", "MaxMsgs": "8", **BATCHED}, "pass"),
+}
+DIV_CHECKS = {
+    "div-standard": ({}, "pass"),
+    "div-five": (DIV_FIVE, "pass"),
+    "div-outvoted": ({"MaxFaulty": "2"}, "NoFalseFlag"),
+    "div-plurality": ({**DIV_FIVE, "MaxFaulty": "3", "FaultKinds": "{f1, f2, f3}",
+                       "Bug": '"plurality"'}, "NoFalseFlag"),
+    "div-no-flag": ({"Bug": '"noFlag"'}, "Detection"),
+    # With three replicas every replica that is not flagged agreed, so a rebuild from any
+    # replica is a rebuild from one that agreed; five replicas have rebuilt non-voters.
+    "div-any-source": ({**DIV_FIVE, "Bug": '"anySource"'}, "RebuiltFromAgreed"),
+}
+for _name, (_over, _expected) in list(CHECKS.items()):
+    CHECKS[_name] = ("OrderBook", _over, _expected)
+for _name, (_over, _expected) in SEQ_CHECKS.items():
+    CHECKS[_name] = ("Sequencer", _over, _expected)
+for _name, (_over, _expected) in DIV_CHECKS.items():
+    CHECKS[_name] = ("Divergence", _over, _expected)
+
+# Random simulation: behaviours of at most SIM_DEPTH steps, for SIM_SECONDS.
+SIM_DEPTH = 60
+SIM_SECONDS = 1800
+
 # Behaviours exported for the replay test: (seed, number of traces), each of TRACE_STEPS
 # steps, with a fourth id, quantity 3 (fills against several orders) and cancels weighted.
 TRACE_SETS = [(1, 100), (2, 100), (3, 100), (4, 100)]
@@ -60,20 +162,26 @@ TRACE_CONSTANTS = {"Ids": "{1, 2, 3, 4}", "Quantities": "{0, 1, 2, 3}",
                    "MaxSteps": str(TRACE_STEPS), "CancelWeight": "60"}
 
 
-def write_config(path, constants):
-    lines = ["SPECIFICATION Spec", "CONSTANTS"]
+def write_config(path, constants, module="OrderBook", live=False):
+    spec = SPECS[module]
+    lines = ["SPECIFICATION " + ("LiveSpec" if live else "Spec"), "CONSTANTS"]
     lines += [f"  {k} = {v}" for k, v in constants.items()]
-    lines += [f"INVARIANT {i}" for i in INVARIANTS]
-    lines += [f"PROPERTY {p}" for p in PROPERTIES]
+    if spec.get("symmetry") and not live:
+        lines.append("SYMMETRY Symmetry")
+    if spec.get("constraint"):
+        lines.append(f"CONSTRAINT {spec['constraint']}")
+    lines += [f"INVARIANT {i}" for i in spec["invariants"]]
+    properties = ["LeaderProgress", "OutputsReleased"] if live else spec["properties"]
+    lines += [f"PROPERTY {p}" for p in properties]
     lines += ["CHECK_DEADLOCK FALSE", ""]
     path.write_text("\n".join(lines), encoding="ascii")
 
 
-def tlc(jar, work, args):
+def tlc(jar, work, args, module="OrderBook", timeout=None):
     return subprocess.run(
         ["java", "-XX:+UseParallelGC", "-cp", str(jar), "tlc2.TLC", *args,
-         "-config", "check.cfg", "OrderBook.tla"],
-        cwd=work, capture_output=True, text=True,
+         "-config", "check.cfg", f"{module}.tla"],
+        cwd=work, capture_output=True, text=True, timeout=timeout,
     )
 
 
@@ -93,23 +201,40 @@ def outcome(output):
 
 
 def run(jar, name, out_dir):
-    overrides, expected = CHECKS[name]
+    module, overrides, expected = CHECKS[name]
+    live = name.startswith("seq-live")
+    simulate = name.endswith("-sim") or "-sim-" in name
     work = Path(tempfile.mkdtemp(prefix=f"tlc-{name}-"))
     try:
-        shutil.copy(HERE / "OrderBook.tla", work)
-        write_config(work / "check.cfg", {**STANDARD, **overrides})
+        shutil.copy(HERE / f"{module}.tla", work)
+        write_config(work / "check.cfg", {**SPECS[module]["standard"], **overrides},
+                     module, live)
+        args = ["-workers", "auto"]
+        if simulate:
+            args = ["-simulate", "-depth", str(SIM_DEPTH), "-seed", "1", "-workers", "auto"]
         start = time.time()
-        result = tlc(jar, work, ["-workers", "auto"])
+        try:
+            result = tlc(jar, work, args, module, timeout=SIM_SECONDS if simulate else None)
+            text = result.stdout + result.stderr
+            stopped = False
+        except subprocess.TimeoutExpired as e:
+            text = "".join(x.decode() if isinstance(x, bytes) else x
+                           for x in (e.stdout or "", e.stderr or ""))
+            stopped = True
         seconds = time.time() - start
-        text = result.stdout + result.stderr
         (out_dir / f"{name}.txt").write_text(text, encoding="utf-8")
         got = outcome(text)
+        if simulate and stopped and "Error:" not in text:
+            got = "pass"
         stats = re.search(r"(\d+) states generated, (\d+) distinct states found", text)
         depth = re.search(r"depth of the complete state graph search is (\d+)", text)
+        checked = re.findall(r"Progress: ([\d,]+) states checked", text)
         detail = (f"{stats.group(1)} generated, {stats.group(2)} distinct" if stats else "")
         if depth:
             detail += f", depth {depth.group(1)}"
-        ok = got == expected
+        if simulate and checked:
+            detail += f"{', ' if detail else ''}{checked[-1]} states in random behaviours"
+        ok = got == expected or (expected == "any" and got not in ("pass", "error"))
         print(f"{name}: {got} (expected {expected}) {'OK' if ok else 'MISMATCH'}"
               f" {detail} {seconds:.0f} s", flush=True)
         return ok
@@ -206,6 +331,11 @@ def export_traces(jar, path):
                 shutil.rmtree(work, ignore_errors=True)
 
 
+# Checks that did not finish on the development laptop (out of memory or past a two-hour
+# limit); they run only when named.
+UNFINISHED = {"seq-batched", "seq-live"}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tla2tools", default=os.environ.get("TLA2TOOLS"),
@@ -213,7 +343,7 @@ def main():
     parser.add_argument("--out", default=None, help="folder for the raw TLC output")
     parser.add_argument("--export-traces", default=None, metavar="JSONL",
                         help="write simulated behaviours to JSONL and stop")
-    parser.add_argument("names", nargs="*", help="checks to run (default: all)")
+    parser.add_argument("names", nargs="*", help="checks to run (default: all but %s)" % ", ".join(sorted(UNFINISHED)))
     args = parser.parse_args()
     if not args.tla2tools or not Path(args.tla2tools).is_file():
         sys.exit("give the path of tla2tools.jar with --tla2tools or TLA2TOOLS")
@@ -226,7 +356,7 @@ def main():
         sys.exit(f"unknown checks: {unknown}")
     out_dir = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="tlc-out-"))
     out_dir.mkdir(parents=True, exist_ok=True)
-    names = args.names or list(CHECKS)
+    names = args.names or [n for n in CHECKS if n not in UNFINISHED]
     results = [run(jar, n, out_dir) for n in names]
     print(f"{sum(results)} of {len(results)} checks as expected; raw output in {out_dir}")
     sys.exit(0 if all(results) else 1)
