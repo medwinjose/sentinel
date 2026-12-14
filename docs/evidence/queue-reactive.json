@@ -1,0 +1,9491 @@
+{
+ "agent_model": {
+  "ofi_r2_1s": 0.089334,
+  "one_tick_spread_share": 0.546903,
+  "rv_1s": 4.254425,
+  "rv_60s": 1.208397,
+  "seeds": [
+   3000,
+   3019
+  ],
+  "simulated_hours": 71.126583,
+  "steps": 200000,
+  "units": "simulation ticks; lots",
+  "wide_spread_share": 0.453097
+ },
+ "classification": {
+  "2025-12-01": {
+   "C": 1973781,
+   "L": 2511789,
+   "M": 56224,
+   "ambiguous": 41849,
+   "ambiguous_share_of_removals": 0.020075,
+   "depletion_C": 30888,
+   "depletion_M": 23770,
+   "hours": 23.998655,
+   "inside": 76479
+  },
+  "2026-01-01": {
+   "C": 629064,
+   "L": 713139,
+   "M": 39467,
+   "ambiguous": 10784,
+   "ambiguous_share_of_removals": 0.015994,
+   "depletion_C": 2473,
+   "depletion_M": 3236,
+   "hours": 23.996054,
+   "inside": 6641
+  },
+  "2026-02-01": {
+   "C": 1502220,
+   "L": 2065223,
+   "M": 47403,
+   "ambiguous": 37901,
+   "ambiguous_share_of_removals": 0.023399,
+   "depletion_C": 45991,
+   "depletion_M": 24142,
+   "hours": 23.999483,
+   "inside": 100457
+  },
+  "2026-03-01": {
+   "C": 1995629,
+   "L": 2419953,
+   "M": 30170,
+   "ambiguous": 35168,
+   "ambiguous_share_of_removals": 0.016882,
+   "depletion_C": 37360,
+   "depletion_M": 20047,
+   "hours": 23.998756,
+   "inside": 81589
+  },
+  "2026-04-01": {
+   "C": 1300252,
+   "L": 1689571,
+   "M": 21350,
+   "ambiguous": 24913,
+   "ambiguous_share_of_removals": 0.018342,
+   "depletion_C": 19044,
+   "depletion_M": 17607,
+   "hours": 23.996521,
+   "inside": 44664
+  },
+  "2026-05-01": {
+   "C": 1068195,
+   "L": 1340462,
+   "M": 33504,
+   "ambiguous": 21370,
+   "ambiguous_share_of_removals": 0.018983,
+   "depletion_C": 8740,
+   "depletion_M": 15330,
+   "hours": 23.995232,
+   "inside": 28862
+  }
+ },
+ "data": {
+  "test": {
+   "aggressive_orders": 361767,
+   "observed_hours": 141.130566,
+   "ofi_r2_1s": 0.262444,
+   "ofi_r2_1s_ci": [
+    0.236613,
+    0.287724
+   ],
+   "response_1": 3.019664,
+   "response_1_ci": [
+    2.875839,
+    3.169696
+   ],
+   "rv_1s": 64.932655,
+   "rv_1s_ci": [
+    55.270205,
+    74.576992
+   ],
+   "rv_60s": 80.026306,
+   "rv_60s_ci": [
+    69.816881,
+    90.7208
+   ],
+   "sign_autocorrelation_10": 0.137428,
+   "sign_autocorrelation_10_ci": [
+    0.117341,
+    0.15794
+   ],
+   "size_distribution": [
+    0.196533,
+    0.110907,
+    0.191704,
+    0.226995,
+    0.170255,
+    0.103606
+   ],
+   "size_median": 57876.198835,
+   "wide_spread_share": 0.024205,
+   "wide_spread_share_ci": [
+    0.013186,
+    0.041723
+   ]
+  },
+  "train": {
+   "aggressive_orders": 360930,
+   "observed_hours": 143.984701,
+   "ofi_r2_1s": 0.36668,
+   "ofi_r2_1s_ci": [
+    0.344293,
+    0.389325
+   ],
+   "response_1": 4.442947,
+   "response_1_ci": [
+    4.097954,
+    4.807529
+   ],
+   "rv_1s": 148.695332,
+   "rv_1s_ci": [
+    124.86326,
+    178.796908
+   ],
+   "rv_60s": 204.459379,
+   "rv_60s_ci": [
+    175.219884,
+    242.819877
+   ],
+   "sign_autocorrelation_10": 0.278553,
+   "sign_autocorrelation_10_ci": [
+    0.257311,
+    0.300482
+   ],
+   "size_distribution": [
+    0.218614,
+    0.107415,
+    0.172962,
+    0.235923,
+    0.207882,
+    0.057204
+   ],
+   "size_median": 89125.093813,
+   "wide_spread_share": 0.004332,
+   "wide_spread_share_ci": [
+    0.003446,
+    0.005427
+   ]
+  }
+ },
+ "main_passes_on_test": false,
+ "main_size_model": "unit",
+ "model": {
+  "aes": 7271.866596,
+  "cells": [
+   {
+    "cancellation": {
+     "events": 102139,
+     "interval": [
+      7.283215,
+      7.373169
+     ],
+     "rate": 7.328088
+    },
+    "insertion": {
+     "events": 231125,
+     "interval": [
+      16.514811,
+      16.650091
+     ],
+     "rate": 16.582347
+    },
+    "market": {
+     "events": 15015,
+     "interval": [
+      1.060107,
+      1.094641
+     ],
+     "rate": 1.07727
+    },
+    "opposite_regime": "small",
+    "seconds": 13938.015,
+    "spread": "one_tick",
+    "units": 1
+   },
+   {
+    "cancellation": {
+     "events": 97772,
+     "interval": [
+      10.587304,
+      10.720976
+     ],
+     "rate": 10.653982
+    },
+    "insertion": {
+     "events": 180172,
+     "interval": [
+      19.542363,
+      19.723781
+     ],
+     "rate": 19.632914
+    },
+    "market": {
+     "events": 3853,
+     "interval": [
+      0.406699,
+      0.433323
+     ],
+     "rate": 0.419852
+    },
+    "opposite_regime": "small",
+    "seconds": 9177.038,
+    "spread": "one_tick",
+    "units": 2
+   },
+   {
+    "cancellation": {
+     "events": 106100,
+     "interval": [
+      11.064259,
+      11.19832
+     ],
+     "rate": 11.131138
+    },
+    "insertion": {
+     "events": 185862,
+     "interval": [
+      19.410561,
+      19.587962
+     ],
+     "rate": 19.49911
+    },
+    "market": {
+     "events": 2242,
+     "interval": [
+      0.225576,
+      0.245154
+     ],
+     "rate": 0.235212
+    },
+    "opposite_regime": "small",
+    "seconds": 9531.82,
+    "spread": "one_tick",
+    "units": 3
+   },
+   {
+    "cancellation": {
+     "events": 115486,
+     "interval": [
+      11.003323,
+      11.131076
+     ],
+     "rate": 11.067061
+    },
+    "insertion": {
+     "events": 197293,
+     "interval": [
+      18.823316,
+      18.990266
+     ],
+     "rate": 18.906652
+    },
+    "market": {
+     "events": 1805,
+     "interval": [
+      0.165085,
+      0.181142
+     ],
+     "rate": 0.172974
+    },
+    "opposite_regime": "small",
+    "seconds": 10435.11,
+    "spread": "one_tick",
+    "units": 4
+   },
+   {
+    "cancellation": {
+     "events": 115881,
+     "interval": [
+      10.976513,
+      11.103736
+     ],
+     "rate": 11.039987
+    },
+    "insertion": {
+     "events": 198581,
+     "interval": [
+      18.835699,
+      19.002213
+     ],
+     "rate": 18.918818
+    },
+    "market": {
+     "events": 1637,
+     "interval": [
+      0.148493,
+      0.163699
+     ],
+     "rate": 0.155957
+    },
+    "opposite_regime": "small",
+    "seconds": 10496.48,
+    "spread": "one_tick",
+    "units": 5
+   },
+   {
+    "cancellation": {
+     "events": 113035,
+     "interval": [
+      10.616457,
+      10.741057
+     ],
+     "rate": 10.67862
+    },
+    "insertion": {
+     "events": 184804,
+     "interval": [
+      17.379257,
+      17.538549
+     ],
+     "rate": 17.458767
+    },
+    "market": {
+     "events": 1418,
+     "interval": [
+      0.127078,
+      0.141119
+     ],
+     "rate": 0.133961
+    },
+    "opposite_regime": "small",
+    "seconds": 10585.169,
+    "spread": "one_tick",
+    "units": 6
+   },
+   {
+    "cancellation": {
+     "events": 116335,
+     "interval": [
+      10.856196,
+      10.981778
+     ],
+     "rate": 10.918851
+    },
+    "insertion": {
+     "events": 187633,
+     "interval": [
+      17.531071,
+      17.690532
+     ],
+     "rate": 17.610666
+    },
+    "market": {
+     "events": 1433,
+     "interval": [
+      0.127623,
+      0.141645
+     ],
+     "rate": 0.134497
+    },
+    "opposite_regime": "small",
+    "seconds": 10654.509,
+    "spread": "one_tick",
+    "units": 7
+   },
+   {
+    "cancellation": {
+     "events": 124504,
+     "interval": [
+      11.039099,
+      11.162509
+     ],
+     "rate": 11.100675
+    },
+    "insertion": {
+     "events": 198880,
+     "interval": [
+      17.654132,
+      17.810083
+     ],
+     "rate": 17.731978
+    },
+    "market": {
+     "events": 1342,
+     "interval": [
+      0.113335,
+      0.126229
+     ],
+     "rate": 0.119652
+    },
+    "opposite_regime": "small",
+    "seconds": 11215.895,
+    "spread": "one_tick",
+    "units": 8
+   },
+   {
+    "cancellation": {
+     "events": 128052,
+     "interval": [
+      11.071414,
+      11.193448
+     ],
+     "rate": 11.132305
+    },
+    "insertion": {
+     "events": 200958,
+     "interval": [
+      17.394147,
+      17.547001
+     ],
+     "rate": 17.470448
+    },
+    "market": {
+     "events": 1296,
+     "interval": [
+      0.106617,
+      0.118974
+     ],
+     "rate": 0.112669
+    },
+    "opposite_regime": "small",
+    "seconds": 11502.739,
+    "spread": "one_tick",
+    "units": 9
+   },
+   {
+    "cancellation": {
+     "events": 125951,
+     "interval": [
+      11.449584,
+      11.576841
+     ],
+     "rate": 11.51308
+    },
+    "insertion": {
+     "events": 191959,
+     "interval": [
+      17.468411,
+      17.625492
+     ],
+     "rate": 17.546819
+    },
+    "market": {
+     "events": 1165,
+     "interval": [
+      0.100464,
+      0.112787
+     ],
+     "rate": 0.106492
+    },
+    "opposite_regime": "small",
+    "seconds": 10939.818,
+    "spread": "one_tick",
+    "units": 10
+   },
+   {
+    "cancellation": {
+     "events": 123325,
+     "interval": [
+      11.361846,
+      11.489474
+     ],
+     "rate": 11.425526
+    },
+    "insertion": {
+     "events": 184379,
+     "interval": [
+      17.004032,
+      17.160065
+     ],
+     "rate": 17.081914
+    },
+    "market": {
+     "events": 1070,
+     "interval": [
+      0.093279,
+      0.105253
+     ],
+     "rate": 0.099131
+    },
+    "opposite_regime": "small",
+    "seconds": 10793.814,
+    "spread": "one_tick",
+    "units": 11
+   },
+   {
+    "cancellation": {
+     "events": 112091,
+     "interval": [
+      11.240583,
+      11.373065
+     ],
+     "rate": 11.306678
+    },
+    "insertion": {
+     "events": 171400,
+     "interval": [
+      17.207454,
+      17.371254
+     ],
+     "rate": 17.289208
+    },
+    "market": {
+     "events": 1066,
+     "interval": [
+      0.101169,
+      0.114182
+     ],
+     "rate": 0.107528
+    },
+    "opposite_regime": "small",
+    "seconds": 9913.699,
+    "spread": "one_tick",
+    "units": 12
+   },
+   {
+    "cancellation": {
+     "events": 105977,
+     "interval": [
+      11.12245,
+      11.257294
+     ],
+     "rate": 11.189719
+    },
+    "insertion": {
+     "events": 159665,
+     "interval": [
+      16.775845,
+      16.941334
+     ],
+     "rate": 16.858437
+    },
+    "market": {
+     "events": 978,
+     "interval": [
+      0.096892,
+      0.109944
+     ],
+     "rate": 0.103263
+    },
+    "opposite_regime": "small",
+    "seconds": 9470.926,
+    "spread": "one_tick",
+    "units": 13
+   },
+   {
+    "cancellation": {
+     "events": 101085,
+     "interval": [
+      11.252878,
+      11.392589
+     ],
+     "rate": 11.322571
+    },
+    "insertion": {
+     "events": 149769,
+     "interval": [
+      16.690831,
+      16.860864
+     ],
+     "rate": 16.775685
+    },
+    "market": {
+     "events": 894,
+     "interval": [
+      0.09368,
+      0.106923
+     ],
+     "rate": 0.100137
+    },
+    "opposite_regime": "small",
+    "seconds": 8927.743,
+    "spread": "one_tick",
+    "units": 14
+   },
+   {
+    "cancellation": {
+     "events": 99046,
+     "interval": [
+      11.333766,
+      11.475932
+     ],
+     "rate": 11.404682
+    },
+    "insertion": {
+     "events": 148037,
+     "interval": [
+      16.959043,
+      17.132822
+     ],
+     "rate": 17.045766
+    },
+    "market": {
+     "events": 792,
+     "interval": [
+      0.084954,
+      0.097774
+     ],
+     "rate": 0.091195
+    },
+    "opposite_regime": "small",
+    "seconds": 8684.679,
+    "spread": "one_tick",
+    "units": 15
+   },
+   {
+    "cancellation": {
+     "events": 99324,
+     "interval": [
+      11.31145,
+      11.453136
+     ],
+     "rate": 11.382127
+    },
+    "insertion": {
+     "events": 146518,
+     "interval": [
+      16.704503,
+      16.876564
+     ],
+     "rate": 16.790368
+    },
+    "market": {
+     "events": 859,
+     "interval": [
+      0.091964,
+      0.105247
+     ],
+     "rate": 0.098438
+    },
+    "opposite_regime": "small",
+    "seconds": 8726.313,
+    "spread": "one_tick",
+    "units": 16
+   },
+   {
+    "cancellation": {
+     "events": 103518,
+     "interval": [
+      11.727485,
+      11.871355
+     ],
+     "rate": 11.799255
+    },
+    "insertion": {
+     "events": 147441,
+     "interval": [
+      16.720041,
+      16.891719
+     ],
+     "rate": 16.805715
+    },
+    "market": {
+     "events": 894,
+     "interval": [
+      0.095329,
+      0.108805
+     ],
+     "rate": 0.1019
+    },
+    "opposite_regime": "small",
+    "seconds": 8773.266,
+    "spread": "one_tick",
+    "units": 17
+   },
+   {
+    "cancellation": {
+     "events": 101849,
+     "interval": [
+      11.484776,
+      11.626826
+     ],
+     "rate": 11.555637
+    },
+    "insertion": {
+     "events": 145099,
+     "interval": [
+      16.378118,
+      16.547645
+     ],
+     "rate": 16.462717
+    },
+    "market": {
+     "events": 826,
+     "interval": [
+      0.087434,
+      0.100332
+     ],
+     "rate": 0.093717
+    },
+    "opposite_regime": "small",
+    "seconds": 8813.794,
+    "spread": "one_tick",
+    "units": 18
+   },
+   {
+    "cancellation": {
+     "events": 103896,
+     "interval": [
+      11.950745,
+      12.097085
+     ],
+     "rate": 12.023747
+    },
+    "insertion": {
+     "events": 143772,
+     "interval": [
+      16.552648,
+      16.724775
+     ],
+     "rate": 16.638544
+    },
+    "market": {
+     "events": 789,
+     "interval": [
+      0.085049,
+      0.09791
+     ],
+     "rate": 0.09131
+    },
+    "opposite_regime": "small",
+    "seconds": 8640.9,
+    "spread": "one_tick",
+    "units": 19
+   },
+   {
+    "cancellation": {
+     "events": 97388,
+     "interval": [
+      11.711625,
+      11.859785
+     ],
+     "rate": 11.785529
+    },
+    "insertion": {
+     "events": 135192,
+     "interval": [
+      16.273332,
+      16.447873
+     ],
+     "rate": 16.360427
+    },
+    "market": {
+     "events": 709,
+     "interval": [
+      0.0796,
+      0.092355
+     ],
+     "rate": 0.085801
+    },
+    "opposite_regime": "small",
+    "seconds": 8263.354,
+    "spread": "one_tick",
+    "units": 20
+   },
+   {
+    "cancellation": {
+     "events": 90940,
+     "interval": [
+      11.496357,
+      11.646898
+     ],
+     "rate": 11.571443
+    },
+    "insertion": {
+     "events": 128881,
+     "interval": [
+      16.309744,
+      16.488935
+     ],
+     "rate": 16.399155
+    },
+    "market": {
+     "events": 700,
+     "interval": [
+      0.082593,
+      0.09592
+     ],
+     "rate": 0.08907
+    },
+    "opposite_regime": "small",
+    "seconds": 7859.002,
+    "spread": "one_tick",
+    "units": 21
+   },
+   {
+    "cancellation": {
+     "events": 88920,
+     "interval": [
+      11.49243,
+      11.644632
+     ],
+     "rate": 11.568343
+    },
+    "insertion": {
+     "events": 123698,
+     "interval": [
+      16.003344,
+      16.182837
+     ],
+     "rate": 16.092902
+    },
+    "market": {
+     "events": 719,
+     "interval": [
+      0.086827,
+      0.100635
+     ],
+     "rate": 0.093541
+    },
+    "opposite_regime": "small",
+    "seconds": 7686.494,
+    "spread": "one_tick",
+    "units": 22
+   },
+   {
+    "cancellation": {
+     "events": 87245,
+     "interval": [
+      11.283774,
+      11.434652
+     ],
+     "rate": 11.359024
+    },
+    "insertion": {
+     "events": 120740,
+     "interval": [
+      15.631422,
+      15.808891
+     ],
+     "rate": 15.719968
+    },
+    "market": {
+     "events": 719,
+     "interval": [
+      0.086893,
+      0.100711
+     ],
+     "rate": 0.093612
+    },
+    "opposite_regime": "small",
+    "seconds": 7680.677,
+    "spread": "one_tick",
+    "units": 23
+   },
+   {
+    "cancellation": {
+     "events": 84810,
+     "interval": [
+      11.484828,
+      11.6406
+     ],
+     "rate": 11.562517
+    },
+    "insertion": {
+     "events": 116467,
+     "interval": [
+      15.787391,
+      15.969911
+     ],
+     "rate": 15.878453
+    },
+    "market": {
+     "events": 653,
+     "interval": [
+      0.082328,
+      0.096124
+     ],
+     "rate": 0.089026
+    },
+    "opposite_regime": "small",
+    "seconds": 7334.908,
+    "spread": "one_tick",
+    "units": 24
+   },
+   {
+    "cancellation": {
+     "events": 81874,
+     "interval": [
+      11.722427,
+      11.884269
+     ],
+     "rate": 11.803139
+    },
+    "insertion": {
+     "events": 110732,
+     "interval": [
+      15.869486,
+      16.057677
+     ],
+     "rate": 15.963373
+    },
+    "market": {
+     "events": 619,
+     "interval": [
+      0.082344,
+      0.096552
+     ],
+     "rate": 0.089236
+    },
+    "opposite_regime": "small",
+    "seconds": 6936.629,
+    "spread": "one_tick",
+    "units": 25
+   },
+   {
+    "cancellation": {
+     "events": 78120,
+     "interval": [
+      11.392533,
+      11.553585
+     ],
+     "rate": 11.472846
+    },
+    "insertion": {
+     "events": 106125,
+     "interval": [
+      15.49208,
+      15.679768
+     ],
+     "rate": 15.585712
+    },
+    "market": {
+     "events": 585,
+     "interval": [
+      0.079092,
+      0.093167
+     ],
+     "rate": 0.085914
+    },
+    "opposite_regime": "small",
+    "seconds": 6809.121,
+    "spread": "one_tick",
+    "units": 26
+   },
+   {
+    "cancellation": {
+     "events": 73208,
+     "interval": [
+      11.19614,
+      11.359682
+     ],
+     "rate": 11.277688
+    },
+    "insertion": {
+     "events": 99520,
+     "interval": [
+      15.235946,
+      15.4266
+     ],
+     "rate": 15.33105
+    },
+    "market": {
+     "events": 548,
+     "interval": [
+      0.077498,
+      0.091793
+     ],
+     "rate": 0.084419
+    },
+    "opposite_regime": "small",
+    "seconds": 6491.401,
+    "spread": "one_tick",
+    "units": 27
+   },
+   {
+    "cancellation": {
+     "events": 72673,
+     "interval": [
+      11.33167,
+      11.497805
+     ],
+     "rate": 11.41451
+    },
+    "insertion": {
+     "events": 97365,
+     "interval": [
+      15.196892,
+      15.389166
+     ],
+     "rate": 15.292801
+    },
+    "market": {
+     "events": 590,
+     "interval": [
+      0.085342,
+      0.100458
+     ],
+     "rate": 0.092669
+    },
+    "opposite_regime": "small",
+    "seconds": 6366.721,
+    "spread": "one_tick",
+    "units": 28
+   },
+   {
+    "cancellation": {
+     "events": 68365,
+     "interval": [
+      10.705399,
+      10.867263
+     ],
+     "rate": 10.786102
+    },
+    "insertion": {
+     "events": 91409,
+     "interval": [
+      14.328465,
+      14.515606
+     ],
+     "rate": 14.421807
+    },
+    "market": {
+     "events": 499,
+     "interval": [
+      0.071971,
+      0.085949
+     ],
+     "rate": 0.078728
+    },
+    "opposite_regime": "small",
+    "seconds": 6338.249,
+    "spread": "one_tick",
+    "units": 29
+   },
+   {
+    "cancellation": {
+     "events": 64416,
+     "interval": [
+      10.928113,
+      11.098377
+     ],
+     "rate": 11.012997
+    },
+    "insertion": {
+     "events": 86186,
+     "interval": [
+      14.636733,
+      14.833651
+     ],
+     "rate": 14.734944
+    },
+    "market": {
+     "events": 495,
+     "interval": [
+      0.077337,
+      0.092423
+     ],
+     "rate": 0.084629
+    },
+    "opposite_regime": "small",
+    "seconds": 5849.089,
+    "spread": "one_tick",
+    "units": 30
+   },
+   {
+    "cancellation": {
+     "events": 63766,
+     "interval": [
+      11.445615,
+      11.624857
+     ],
+     "rate": 11.534974
+    },
+    "insertion": {
+     "events": 84300,
+     "interval": [
+      15.146709,
+      15.352773
+     ],
+     "rate": 15.249479
+    },
+    "market": {
+     "events": 501,
+     "interval": [
+      0.082865,
+      0.098923
+     ],
+     "rate": 0.090629
+    },
+    "opposite_regime": "small",
+    "seconds": 5528.058,
+    "spread": "one_tick",
+    "units": 31
+   },
+   {
+    "cancellation": {
+     "events": 61531,
+     "interval": [
+      11.170872,
+      11.348989
+     ],
+     "rate": 11.259665
+    },
+    "insertion": {
+     "events": 81005,
+     "interval": [
+      14.721341,
+      14.925682
+     ],
+     "rate": 14.823247
+    },
+    "market": {
+     "events": 511,
+     "interval": [
+      0.085576,
+      0.101979
+     ],
+     "rate": 0.093509
+    },
+    "opposite_regime": "small",
+    "seconds": 5464.727,
+    "spread": "one_tick",
+    "units": 32
+   },
+   {
+    "cancellation": {
+     "events": 57950,
+     "interval": [
+      10.884851,
+      11.063738
+     ],
+     "rate": 10.97402
+    },
+    "insertion": {
+     "events": 75855,
+     "interval": [
+      14.262654,
+      14.467292
+     ],
+     "rate": 14.364699
+    },
+    "market": {
+     "events": 486,
+     "interval": [
+      0.084033,
+      0.100592
+     ],
+     "rate": 0.092034
+    },
+    "opposite_regime": "small",
+    "seconds": 5280.654,
+    "spread": "one_tick",
+    "units": 33
+   },
+   {
+    "cancellation": {
+     "events": 54353,
+     "interval": [
+      11.408396,
+      11.602049
+     ],
+     "rate": 11.504916
+    },
+    "insertion": {
+     "events": 71379,
+     "interval": [
+      14.998176,
+      15.220066
+     ],
+     "rate": 15.108814
+    },
+    "market": {
+     "events": 404,
+     "interval": [
+      0.077378,
+      0.094274
+     ],
+     "rate": 0.085515
+    },
+    "opposite_regime": "small",
+    "seconds": 4724.328,
+    "spread": "one_tick",
+    "units": 34
+   },
+   {
+    "cancellation": {
+     "events": 53124,
+     "interval": [
+      11.474114,
+      11.671145
+     ],
+     "rate": 11.572314
+    },
+    "insertion": {
+     "events": 69250,
+     "interval": [
+      14.972988,
+      15.197914
+     ],
+     "rate": 15.085136
+    },
+    "market": {
+     "events": 444,
+     "interval": [
+      0.087931,
+      0.106148
+     ],
+     "rate": 0.096719
+    },
+    "opposite_regime": "small",
+    "seconds": 4590.612,
+    "spread": "one_tick",
+    "units": 35
+   },
+   {
+    "cancellation": {
+     "events": 51960,
+     "interval": [
+      11.367583,
+      11.56498
+     ],
+     "rate": 11.465962
+    },
+    "insertion": {
+     "events": 66816,
+     "interval": [
+      14.632633,
+      14.856448
+     ],
+     "rate": 14.74422
+    },
+    "market": {
+     "events": 414,
+     "interval": [
+      0.082768,
+      0.100596
+     ],
+     "rate": 0.091357
+    },
+    "opposite_regime": "small",
+    "seconds": 4531.674,
+    "spread": "one_tick",
+    "units": 36
+   },
+   {
+    "cancellation": {
+     "events": 50052,
+     "interval": [
+      11.545841,
+      11.750157
+     ],
+     "rate": 11.647662
+    },
+    "insertion": {
+     "events": 64326,
+     "interval": [
+      14.853922,
+      15.085515
+     ],
+     "rate": 14.969381
+    },
+    "market": {
+     "events": 445,
+     "interval": [
+      0.094157,
+      0.11364
+     ],
+     "rate": 0.103556
+    },
+    "opposite_regime": "small",
+    "seconds": 4297.172,
+    "spread": "one_tick",
+    "units": 37
+   },
+   {
+    "cancellation": {
+     "events": 47478,
+     "interval": [
+      11.770884,
+      11.984811
+     ],
+     "rate": 11.877485
+    },
+    "insertion": {
+     "events": 60233,
+     "interval": [
+      14.94828,
+      15.189204
+     ],
+     "rate": 15.06838
+    },
+    "market": {
+     "events": 365,
+     "interval": [
+      0.082183,
+      0.101177
+     ],
+     "rate": 0.091311
+    },
+    "opposite_regime": "small",
+    "seconds": 3997.311,
+    "spread": "one_tick",
+    "units": 38
+   },
+   {
+    "cancellation": {
+     "events": 44846,
+     "interval": [
+      11.565766,
+      11.78211
+     ],
+     "rate": 11.673561
+    },
+    "insertion": {
+     "events": 57654,
+     "interval": [
+      14.88527,
+      15.130535
+     ],
+     "rate": 15.007525
+    },
+    "market": {
+     "events": 387,
+     "interval": [
+      0.09095,
+      0.111291
+     ],
+     "rate": 0.100737
+    },
+    "opposite_regime": "small",
+    "seconds": 3841.673,
+    "spread": "one_tick",
+    "units": 39
+   },
+   {
+    "cancellation": {
+     "events": 43595,
+     "interval": [
+      12.297521,
+      12.530865
+     ],
+     "rate": 12.41378
+    },
+    "insertion": {
+     "events": 54177,
+     "interval": [
+      15.297396,
+      15.557489
+     ],
+     "rate": 15.42703
+    },
+    "market": {
+     "events": 294,
+     "interval": [
+      0.07442,
+      0.093855
+     ],
+     "rate": 0.083717
+    },
+    "opposite_regime": "small",
+    "seconds": 3511.823,
+    "spread": "one_tick",
+    "units": 40
+   },
+   {
+    "cancellation": {
+     "events": 40966,
+     "interval": [
+      12.031465,
+      12.267051
+     ],
+     "rate": 12.148828
+    },
+    "insertion": {
+     "events": 51894,
+     "interval": [
+      15.257495,
+      15.52261
+     ],
+     "rate": 15.389623
+    },
+    "market": {
+     "events": 292,
+     "interval": [
+      0.076947,
+      0.097119
+     ],
+     "rate": 0.086595
+    },
+    "opposite_regime": "small",
+    "seconds": 3372.013,
+    "spread": "one_tick",
+    "units": 41
+   },
+   {
+    "cancellation": {
+     "events": 39340,
+     "interval": [
+      12.164317,
+      12.407432
+     ],
+     "rate": 12.285422
+    },
+    "insertion": {
+     "events": 49060,
+     "interval": [
+      15.185589,
+      15.457045
+     ],
+     "rate": 15.320864
+    },
+    "market": {
+     "events": 223,
+     "interval": [
+      0.060799,
+      0.079405
+     ],
+     "rate": 0.06964
+    },
+    "opposite_regime": "small",
+    "seconds": 3202.169,
+    "spread": "one_tick",
+    "units": 42
+   },
+   {
+    "cancellation": {
+     "events": 36464,
+     "interval": [
+      12.254726,
+      12.509233
+     ],
+     "rate": 12.381487
+    },
+    "insertion": {
+     "events": 45166,
+     "interval": [
+      15.195169,
+      15.478383
+     ],
+     "rate": 15.336284
+    },
+    "market": {
+     "events": 217,
+     "interval": [
+      0.064205,
+      0.084166
+     ],
+     "rate": 0.073683
+    },
+    "opposite_regime": "small",
+    "seconds": 2945.042,
+    "spread": "one_tick",
+    "units": 43
+   },
+   {
+    "cancellation": {
+     "events": 35323,
+     "interval": [
+      12.71617,
+      12.984542
+     ],
+     "rate": 12.849828
+    },
+    "insertion": {
+     "events": 43142,
+     "interval": [
+      15.546481,
+      15.843034
+     ],
+     "rate": 15.69423
+    },
+    "market": {
+     "events": 238,
+     "interval": [
+      0.075929,
+      0.098307
+     ],
+     "rate": 0.08658
+    },
+    "opposite_regime": "small",
+    "seconds": 2748.908,
+    "spread": "one_tick",
+    "units": 44
+   },
+   {
+    "cancellation": {
+     "events": 32821,
+     "interval": [
+      12.799295,
+      13.079653
+     ],
+     "rate": 12.938902
+    },
+    "insertion": {
+     "events": 40050,
+     "interval": [
+      15.634508,
+      15.944164
+     ],
+     "rate": 15.788765
+    },
+    "market": {
+     "events": 230,
+     "interval": [
+      0.079332,
+      0.103179
+     ],
+     "rate": 0.090672
+    },
+    "opposite_regime": "small",
+    "seconds": 2536.614,
+    "spread": "one_tick",
+    "units": 45
+   },
+   {
+    "cancellation": {
+     "events": 30159,
+     "interval": [
+      12.230491,
+      12.510111
+     ],
+     "rate": 12.369706
+    },
+    "insertion": {
+     "events": 37343,
+     "interval": [
+      15.161267,
+      15.472367
+     ],
+     "rate": 15.316222
+    },
+    "market": {
+     "events": 215,
+     "interval": [
+      0.076788,
+      0.10079
+     ],
+     "rate": 0.088182
+    },
+    "opposite_regime": "small",
+    "seconds": 2438.134,
+    "spread": "one_tick",
+    "units": 46
+   },
+   {
+    "cancellation": {
+     "events": 28409,
+     "interval": [
+      12.958877,
+      13.264258
+     ],
+     "rate": 13.110898
+    },
+    "insertion": {
+     "events": 35013,
+     "interval": [
+      15.989861,
+      16.328833
+     ],
+     "rate": 16.158678
+    },
+    "market": {
+     "events": 225,
+     "interval": [
+      0.090713,
+      0.11833
+     ],
+     "rate": 0.103839
+    },
+    "opposite_regime": "small",
+    "seconds": 2166.823,
+    "spread": "one_tick",
+    "units": 47
+   },
+   {
+    "cancellation": {
+     "events": 26612,
+     "interval": [
+      12.965892,
+      13.281725
+     ],
+     "rate": 13.123093
+    },
+    "insertion": {
+     "events": 32106,
+     "interval": [
+      15.659619,
+      16.006476
+     ],
+     "rate": 15.832333
+    },
+    "market": {
+     "events": 150,
+     "interval": [
+      0.062605,
+      0.086799
+     ],
+     "rate": 0.073969
+    },
+    "opposite_regime": "small",
+    "seconds": 2027.876,
+    "spread": "one_tick",
+    "units": 48
+   },
+   {
+    "cancellation": {
+     "events": 24381,
+     "interval": [
+      13.144202,
+      13.47891
+     ],
+     "rate": 13.310764
+    },
+    "insertion": {
+     "events": 29777,
+     "interval": [
+      16.072573,
+      16.442413
+     ],
+     "rate": 16.256701
+    },
+    "market": {
+     "events": 162,
+     "interval": [
+      0.075348,
+      0.10316
+     ],
+     "rate": 0.088444
+    },
+    "opposite_regime": "small",
+    "seconds": 1831.675,
+    "spread": "one_tick",
+    "units": 49
+   },
+   {
+    "cancellation": {
+     "events": 353666,
+     "interval": [
+      13.780901,
+      13.872077
+     ],
+     "rate": 13.826432
+    },
+    "insertion": {
+     "events": 414006,
+     "interval": [
+      16.136135,
+      16.234779
+     ],
+     "rate": 16.185401
+    },
+    "market": {
+     "events": 2264,
+     "interval": [
+      0.084901,
+      0.092233
+     ],
+     "rate": 0.08851
+    },
+    "opposite_regime": "small",
+    "seconds": 25578.977,
+    "spread": "one_tick",
+    "units": 50
+   },
+   {
+    "cancellation": {
+     "events": 14073,
+     "interval": [
+      10.388953,
+      10.738736
+     ],
+     "rate": 10.562755
+    },
+    "insertion": {
+     "events": 27138,
+     "interval": [
+      20.127307,
+      20.612744
+     ],
+     "rate": 20.368937
+    },
+    "market": {
+     "events": 6782,
+     "interval": [
+      4.969922,
+      5.212975
+     ],
+     "rate": 5.090358
+    },
+    "opposite_regime": "small",
+    "seconds": 1332.323,
+    "spread": "wider",
+    "units": 1
+   },
+   {
+    "cancellation": {
+     "events": 7998,
+     "interval": [
+      15.712613,
+      16.418691
+     ],
+     "rate": 16.062734
+    },
+    "insertion": {
+     "events": 15585,
+     "interval": [
+      30.810539,
+      31.795368
+     ],
+     "rate": 31.300039
+    },
+    "market": {
+     "events": 2021,
+     "interval": [
+      3.883815,
+      4.239767
+     ],
+     "rate": 4.058863
+    },
+    "opposite_regime": "small",
+    "seconds": 497.923,
+    "spread": "wider",
+    "units": 2
+   },
+   {
+    "cancellation": {
+     "events": 3997,
+     "interval": [
+      14.999574,
+      15.963018
+     ],
+     "rate": 15.475663
+    },
+    "insertion": {
+     "events": 10491,
+     "interval": [
+      39.845663,
+      41.404098
+     ],
+     "rate": 40.619259
+    },
+    "market": {
+     "events": 854,
+     "interval": [
+      3.088459,
+      3.535944
+     ],
+     "rate": 3.306534
+    },
+    "opposite_regime": "small",
+    "seconds": 258.276,
+    "spread": "wider",
+    "units": 3
+   },
+   {
+    "cancellation": {
+     "events": 3460,
+     "interval": [
+      15.068011,
+      16.111024
+     ],
+     "rate": 15.582962
+    },
+    "insertion": {
+     "events": 9079,
+     "interval": [
+      40.052699,
+      41.739407
+     ],
+     "rate": 40.889513
+    },
+    "market": {
+     "events": 641,
+     "interval": [
+      2.667711,
+      3.1193
+     ],
+     "rate": 2.886901
+    },
+    "opposite_regime": "small",
+    "seconds": 222.037,
+    "spread": "wider",
+    "units": 4
+   },
+   {
+    "cancellation": {
+     "events": 3111,
+     "interval": [
+      17.858889,
+      19.165316
+     ],
+     "rate": 18.503443
+    },
+    "insertion": {
+     "events": 7658,
+     "interval": [
+      44.53336,
+      46.579624
+     ],
+     "rate": 45.547852
+    },
+    "market": {
+     "events": 439,
+     "interval": [
+      2.372493,
+      2.86712
+     ],
+     "rate": 2.611061
+    },
+    "opposite_regime": "small",
+    "seconds": 168.131,
+    "spread": "wider",
+    "units": 5
+   },
+   {
+    "cancellation": {
+     "events": 2746,
+     "interval": [
+      20.009593,
+      21.57166
+     ],
+     "rate": 20.779605
+    },
+    "insertion": {
+     "events": 6108,
+     "interval": [
+      45.06867,
+      47.394571
+     ],
+     "rate": 46.220622
+    },
+    "market": {
+     "events": 257,
+     "interval": [
+      1.714257,
+      2.197658
+     ],
+     "rate": 1.944777
+    },
+    "opposite_regime": "small",
+    "seconds": 132.149,
+    "spread": "wider",
+    "units": 6
+   },
+   {
+    "cancellation": {
+     "events": 3103,
+     "interval": [
+      22.618751,
+      24.275592
+     ],
+     "rate": 23.436175
+    },
+    "insertion": {
+     "events": 5782,
+     "interval": [
+      42.551536,
+      44.810393
+     ],
+     "rate": 43.669986
+    },
+    "market": {
+     "events": 341,
+     "interval": [
+      2.309352,
+      2.863879
+     ],
+     "rate": 2.575487
+    },
+    "opposite_regime": "small",
+    "seconds": 132.402,
+    "spread": "wider",
+    "units": 7
+   },
+   {
+    "cancellation": {
+     "events": 2670,
+     "interval": [
+      22.706107,
+      24.504826
+     ],
+     "rate": 23.592596
+    },
+    "insertion": {
+     "events": 5606,
+     "interval": [
+      48.247305,
+      50.849614
+     ],
+     "rate": 49.535615
+    },
+    "market": {
+     "events": 184,
+     "interval": [
+      1.399414,
+      1.878506
+     ],
+     "rate": 1.625857
+    },
+    "opposite_regime": "small",
+    "seconds": 113.171,
+    "spread": "wider",
+    "units": 8
+   },
+   {
+    "cancellation": {
+     "events": 3013,
+     "interval": [
+      33.449106,
+      35.937097
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 4548,
+     "interval": [
+      50.832228,
+      53.886289
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 170,
+     "interval": [
+      1.673454,
+      2.27374
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 86.889,
+    "spread": "wider",
+    "units": 9
+   },
+   {
+    "cancellation": {
+     "events": 2653,
+     "interval": [
+      44.575293,
+      48.118222
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 3346,
+     "interval": [
+      56.458182,
+      60.434828
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 79,
+     "interval": [
+      1.092035,
+      1.719067
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 57.274,
+    "spread": "wider",
+    "units": 10
+   },
+   {
+    "cancellation": {
+     "events": 2701,
+     "interval": [
+      48.949452,
+      52.803814
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 3064,
+     "interval": [
+      55.658511,
+      59.76246
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 89,
+     "interval": [
+      1.34558,
+      2.061872
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 53.118,
+    "spread": "wider",
+    "units": 11
+   },
+   {
+    "cancellation": {
+     "events": 2641,
+     "interval": [
+      52.849649,
+      57.060191
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 2972,
+     "interval": [
+      59.606026,
+      64.071343
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 55,
+     "interval": [
+      0.861689,
+      1.488852
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 48.084,
+    "spread": "wider",
+    "units": 12
+   },
+   {
+    "cancellation": {
+     "events": 2438,
+     "interval": [
+      62.681035,
+      67.887926
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 2566,
+     "interval": [
+      66.039437,
+      71.380555
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 47,
+     "interval": [
+      0.924191,
+      1.672619
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 37.367,
+    "spread": "wider",
+    "units": 13
+   },
+   {
+    "cancellation": {
+     "events": 2449,
+     "interval": [
+      65.787194,
+      71.239264
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 2257,
+     "interval": [
+      60.527473,
+      65.762611
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 38,
+     "interval": [
+      0.751857,
+      1.458304
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 35.766,
+    "spread": "wider",
+    "units": 14
+   },
+   {
+    "cancellation": {
+     "events": 2293,
+     "interval": [
+      72.08369,
+      78.26689
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 2096,
+     "interval": [
+      65.764272,
+      71.677376
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 26,
+     "interval": [
+      0.556464,
+      1.248173
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 30.521,
+    "spread": "wider",
+    "units": 15
+   },
+   {
+    "cancellation": {
+     "events": 2244,
+     "interval": [
+      77.211812,
+      83.910249
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1832,
+     "interval": [
+      62.751649,
+      68.807567
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 28,
+     "interval": [
+      0.667526,
+      1.451877
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 27.873,
+    "spread": "wider",
+    "units": 16
+   },
+   {
+    "cancellation": {
+     "events": 2191,
+     "interval": [
+      81.207386,
+      88.341251
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1655,
+     "interval": [
+      60.946536,
+      67.151902
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 24,
+     "interval": [
+      0.594582,
+      1.380779
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 25.862,
+    "spread": "wider",
+    "units": 17
+   },
+   {
+    "cancellation": {
+     "events": 2218,
+     "interval": [
+      93.034275,
+      101.154808
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1614,
+     "interval": [
+      67.204558,
+      74.138341
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 22,
+     "interval": [
+      0.603152,
+      1.457136
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 22.859,
+    "spread": "wider",
+    "units": 18
+   },
+   {
+    "cancellation": {
+     "events": 2056,
+     "interval": [
+      99.292168,
+      108.310631
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1400,
+     "interval": [
+      66.979964,
+      74.430977
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 17,
+     "interval": [
+      0.499625,
+      1.373216
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 19.821,
+    "spread": "wider",
+    "units": 19
+   },
+   {
+    "cancellation": {
+     "events": 1970,
+     "interval": [
+      103.573058,
+      113.193859
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1290,
+     "interval": [
+      67.101681,
+      74.897764
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 14,
+     "interval": [
+      0.420785,
+      1.291372
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 18.19,
+    "spread": "wider",
+    "units": 20
+   },
+   {
+    "cancellation": {
+     "events": 1862,
+     "interval": [
+      99.484474,
+      109.003599
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1188,
+     "interval": [
+      62.732269,
+      70.347432
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 14,
+     "interval": [
+      0.42817,
+      1.314037
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 17.876,
+    "spread": "wider",
+    "units": 21
+   },
+   {
+    "cancellation": {
+     "events": 1792,
+     "interval": [
+      104.280939,
+      114.462372
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1176,
+     "interval": [
+      67.675955,
+      75.935829
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 29,
+     "interval": [
+      1.18441,
+      2.539898
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 16.398,
+    "spread": "wider",
+    "units": 22
+   },
+   {
+    "cancellation": {
+     "events": 1832,
+     "interval": [
+      94.538703,
+      103.662267
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1099,
+     "interval": [
+      55.941673,
+      63.020715
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 24,
+     "interval": [
+      0.831158,
+      1.930171
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 18.501,
+    "spread": "wider",
+    "units": 23
+   },
+   {
+    "cancellation": {
+     "events": 1607,
+     "interval": [
+      103.877828,
+      114.619988
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 963,
+     "interval": [
+      61.341947,
+      69.673508
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 8,
+     "interval": [
+      0.234589,
+      1.070659
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 14.723,
+    "spread": "wider",
+    "units": 24
+   },
+   {
+    "cancellation": {
+     "events": 1644,
+     "interval": [
+      119.125506,
+      131.297232
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 935,
+     "interval": [
+      66.660927,
+      75.859565
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 8,
+     "interval": [
+      0.26282,
+      1.199501
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 13.141,
+    "spread": "wider",
+    "units": 25
+   },
+   {
+    "cancellation": {
+     "events": 1511,
+     "interval": [
+      121.066884,
+      134.001086
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 855,
+     "interval": [
+      67.343352,
+      77.094539
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 6,
+     "interval": [
+      0.185669,
+      1.101204
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 11.859,
+    "spread": "wider",
+    "units": 26
+   },
+   {
+    "cancellation": {
+     "events": 1453,
+     "interval": [
+      131.074698,
+      145.371356
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 728,
+     "interval": [
+      64.249648,
+      74.398226
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 5,
+     "interval": [
+      0.154286,
+      1.108887
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 10.523,
+    "spread": "wider",
+    "units": 27
+   },
+   {
+    "cancellation": {
+     "events": 1444,
+     "interval": [
+      132.189456,
+      146.655251
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 684,
+     "interval": [
+      61.12317,
+      71.110518
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.002442,
+      0.537415
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 10.367,
+    "spread": "wider",
+    "units": 28
+   },
+   {
+    "cancellation": {
+     "events": 1305,
+     "interval": [
+      133.508923,
+      148.925365
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 676,
+     "interval": [
+      67.664624,
+      78.791831
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.066873,
+      0.947667
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 9.251,
+    "spread": "wider",
+    "units": 29
+   },
+   {
+    "cancellation": {
+     "events": 1315,
+     "interval": [
+      143.940455,
+      160.494146
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 577,
+     "interval": [
+      61.382956,
+      72.388992
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 6,
+     "interval": [
+      0.254597,
+      1.510017
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 8.649,
+    "spread": "wider",
+    "units": 30
+   },
+   {
+    "cancellation": {
+     "events": 1288,
+     "interval": [
+      150.167621,
+      167.628963
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 573,
+     "interval": [
+      64.946061,
+      76.635456
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.00312,
+      0.686585
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 8.115,
+    "spread": "wider",
+    "units": 31
+   },
+   {
+    "cancellation": {
+     "events": 1193,
+     "interval": [
+      150.41045,
+      168.628167
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 530,
+     "interval": [
+      64.882556,
+      77.071741
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      0.032347,
+      0.964851
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 7.488,
+    "spread": "wider",
+    "units": 32
+   },
+   {
+    "cancellation": {
+     "events": 1175,
+     "interval": [
+      164.312986,
+      184.376543
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 473,
+     "interval": [
+      63.920388,
+      76.706886
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      0.161512,
+      1.517744
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 6.748,
+    "spread": "wider",
+    "units": 33
+   },
+   {
+    "cancellation": {
+     "events": 1012,
+     "interval": [
+      135.225762,
+      153.109851
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 465,
+     "interval": [
+      60.271144,
+      72.44204
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      0.155036,
+      1.456894
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 7.03,
+    "spread": "wider",
+    "units": 34
+   },
+   {
+    "cancellation": {
+     "events": 1025,
+     "interval": [
+      151.849987,
+      171.795811
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 409,
+     "interval": [
+      58.380978,
+      71.041475
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.097534,
+      1.38217
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 6.343,
+    "spread": "wider",
+    "units": 35
+   },
+   {
+    "cancellation": {
+     "events": 973,
+     "interval": [
+      171.225289,
+      194.352782
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 389,
+     "interval": [
+      65.896446,
+      80.592402
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 5,
+     "interval": [
+      0.304532,
+      2.188737
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 5.331,
+    "spread": "wider",
+    "units": 36
+   },
+   {
+    "cancellation": {
+     "events": 974,
+     "interval": [
+      148.228242,
+      168.238479
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 380,
+     "interval": [
+      55.59857,
+      68.16138
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.100357,
+      1.422171
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 6.165,
+    "spread": "wider",
+    "units": 37
+   },
+   {
+    "cancellation": {
+     "events": 919,
+     "interval": [
+      171.984177,
+      195.93776
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 323,
+     "interval": [
+      57.705022,
+      71.991818
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      0.217817,
+      2.046853
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 5.004,
+    "spread": "wider",
+    "units": 38
+   },
+   {
+    "cancellation": {
+     "events": 833,
+     "interval": [
+      176.448838,
+      202.360118
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 289,
+     "interval": [
+      58.250943,
+      73.611905
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.140425,
+      1.989973
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 4.406,
+    "spread": "wider",
+    "units": 39
+   },
+   {
+    "cancellation": {
+     "events": 811,
+     "interval": [
+      193.302993,
+      222.102544
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 286,
+     "interval": [
+      64.885639,
+      82.09814
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      0.06192,
+      1.846958
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 3.912,
+    "spread": "wider",
+    "units": 40
+   },
+   {
+    "cancellation": {
+     "events": 801,
+     "interval": [
+      191.399057,
+      220.106787
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 252,
+     "interval": [
+      56.881156,
+      73.102891
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      0.279443,
+      2.625957
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 3.9,
+    "spread": "wider",
+    "units": 41
+   },
+   {
+    "cancellation": {
+     "events": 717,
+     "interval": [
+      160.063683,
+      185.556401
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 267,
+     "interval": [
+      56.747767,
+      72.403899
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.148807,
+      2.108763
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 4.158,
+    "spread": "wider",
+    "units": 42
+   },
+   {
+    "cancellation": {
+     "events": 679,
+     "interval": [
+      184.37843,
+      214.625828
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 210,
+     "interval": [
+      53.522645,
+      70.483087
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.181385,
+      2.57043
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 3.411,
+    "spread": "wider",
+    "units": 43
+   },
+   {
+    "cancellation": {
+     "events": 632,
+     "interval": [
+      134.6694,
+      157.642789
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 195,
+     "interval": [
+      38.897733,
+      51.768531
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      0.055884,
+      1.666911
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 4.334,
+    "spread": "wider",
+    "units": 44
+   },
+   {
+    "cancellation": {
+     "events": 554,
+     "interval": [
+      151.410412,
+      179.171095
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 190,
+     "interval": [
+      48.784579,
+      65.174334
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.184098,
+      2.60888
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 3.361,
+    "spread": "wider",
+    "units": 45
+   },
+   {
+    "cancellation": {
+     "events": 570,
+     "interval": [
+      189.879737,
+      224.153978
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 202,
+     "interval": [
+      63.431748,
+      83.992377
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.009171,
+      2.018355
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 2.76,
+    "spread": "wider",
+    "units": 46
+   },
+   {
+    "cancellation": {
+     "events": 521,
+     "interval": [
+      204.753146,
+      243.583538
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 166,
+     "interval": [
+      60.800569,
+      82.920161
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.010863,
+      2.390548
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 2.331,
+    "spread": "wider",
+    "units": 47
+   },
+   {
+    "cancellation": {
+     "events": 527,
+     "interval": [
+      195.924057,
+      232.846561
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 140,
+     "interval": [
+      47.776333,
+      67.019395
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      1.496479
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 2.465,
+    "spread": "wider",
+    "units": 48
+   },
+   {
+    "cancellation": {
+     "events": 432,
+     "interval": [
+      181.865307,
+      220.12145
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 128,
+     "interval": [
+      49.515582,
+      70.569195
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      1.710475
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 2.157,
+    "spread": "wider",
+    "units": 49
+   },
+   {
+    "cancellation": {
+     "events": 6678,
+     "interval": [
+      207.94395,
+      218.194454
+     ],
+     "rate": 34.676344
+    },
+    "insertion": {
+     "events": 1755,
+     "interval": [
+      53.39425,
+      58.665007
+     ],
+     "rate": 52.34252
+    },
+    "market": {
+     "events": 74,
+     "interval": [
+      1.853532,
+      2.963443
+     ],
+     "rate": 1.956515
+    },
+    "opposite_regime": "small",
+    "seconds": 31.349,
+    "spread": "wider",
+    "units": 50
+   },
+   {
+    "cancellation": {
+     "events": 208560,
+     "interval": [
+      4.261568,
+      4.298325
+     ],
+     "rate": 4.279917
+    },
+    "insertion": {
+     "events": 257513,
+     "interval": [
+      5.264104,
+      5.304945
+     ],
+     "rate": 5.284495
+    },
+    "market": {
+     "events": 31178,
+     "interval": [
+      0.63273,
+      0.646954
+     ],
+     "rate": 0.639812
+    },
+    "opposite_regime": "usual",
+    "seconds": 48729.921,
+    "spread": "one_tick",
+    "units": 1
+   },
+   {
+    "cancellation": {
+     "events": 153813,
+     "interval": [
+      7.428005,
+      7.502669
+     ],
+     "rate": 7.465267
+    },
+    "insertion": {
+     "events": 157071,
+     "interval": [
+      7.585738,
+      7.661188
+     ],
+     "rate": 7.623393
+    },
+    "market": {
+     "events": 7459,
+     "interval": [
+      0.353851,
+      0.370331
+     ],
+     "rate": 0.36202
+    },
+    "opposite_regime": "usual",
+    "seconds": 20603.818,
+    "spread": "one_tick",
+    "units": 2
+   },
+   {
+    "cancellation": {
+     "events": 128135,
+     "interval": [
+      8.116782,
+      8.206219
+     ],
+     "rate": 8.161408
+    },
+    "insertion": {
+     "events": 133714,
+     "interval": [
+      8.471167,
+      8.562529
+     ],
+     "rate": 8.516756
+    },
+    "market": {
+     "events": 4443,
+     "interval": [
+      0.274731,
+      0.291438
+     ],
+     "rate": 0.282992
+    },
+    "opposite_regime": "usual",
+    "seconds": 15700.109,
+    "spread": "one_tick",
+    "units": 3
+   },
+   {
+    "cancellation": {
+     "events": 114106,
+     "interval": [
+      8.591287,
+      8.691641
+     ],
+     "rate": 8.641354
+    },
+    "insertion": {
+     "events": 120646,
+     "interval": [
+      9.085151,
+      9.188338
+     ],
+     "rate": 9.136635
+    },
+    "market": {
+     "events": 3248,
+     "interval": [
+      0.237587,
+      0.254582
+     ],
+     "rate": 0.245974
+    },
+    "opposite_regime": "usual",
+    "seconds": 13204.643,
+    "spread": "one_tick",
+    "units": 4
+   },
+   {
+    "cancellation": {
+     "events": 102961,
+     "interval": [
+      8.451671,
+      8.555636
+     ],
+     "rate": 8.503534
+    },
+    "insertion": {
+     "events": 102177,
+     "interval": [
+      8.387118,
+      8.490687
+     ],
+     "rate": 8.438783
+    },
+    "market": {
+     "events": 2968,
+     "interval": [
+      0.236386,
+      0.254107
+     ],
+     "rate": 0.245127
+    },
+    "opposite_regime": "usual",
+    "seconds": 12108.025,
+    "spread": "one_tick",
+    "units": 5
+   },
+   {
+    "cancellation": {
+     "events": 87675,
+     "interval": [
+      7.569084,
+      7.670041
+     ],
+     "rate": 7.619436
+    },
+    "insertion": {
+     "events": 93077,
+     "interval": [
+      8.037016,
+      8.141035
+     ],
+     "rate": 8.0889
+    },
+    "market": {
+     "events": 2659,
+     "interval": [
+      0.222381,
+      0.240035
+     ],
+     "rate": 0.231082
+    },
+    "opposite_regime": "usual",
+    "seconds": 11506.757,
+    "spread": "one_tick",
+    "units": 6
+   },
+   {
+    "cancellation": {
+     "events": 86597,
+     "interval": [
+      8.059952,
+      8.168129
+     ],
+     "rate": 8.113905
+    },
+    "insertion": {
+     "events": 93120,
+     "interval": [
+      8.669141,
+      8.781315
+     ],
+     "rate": 8.725092
+    },
+    "market": {
+     "events": 2362,
+     "interval": [
+      0.212477,
+      0.230422
+     ],
+     "rate": 0.221313
+    },
+    "opposite_regime": "usual",
+    "seconds": 10672.666,
+    "spread": "one_tick",
+    "units": 7
+   },
+   {
+    "cancellation": {
+     "events": 82337,
+     "interval": [
+      8.115601,
+      8.227329
+     ],
+     "rate": 8.171321
+    },
+    "insertion": {
+     "events": 90715,
+     "interval": [
+      8.944283,
+      9.061552
+     ],
+     "rate": 9.002774
+    },
+    "market": {
+     "events": 1976,
+     "interval": [
+      0.187551,
+      0.204944
+     ],
+     "rate": 0.196103
+    },
+    "opposite_regime": "usual",
+    "seconds": 10076.339,
+    "spread": "one_tick",
+    "units": 8
+   },
+   {
+    "cancellation": {
+     "events": 78721,
+     "interval": [
+      8.766543,
+      8.889994
+     ],
+     "rate": 8.828106
+    },
+    "insertion": {
+     "events": 85637,
+     "interval": [
+      9.53948,
+      9.668235
+     ],
+     "rate": 9.603695
+    },
+    "market": {
+     "events": 1725,
+     "interval": [
+      0.184427,
+      0.202798
+     ],
+     "rate": 0.193449
+    },
+    "opposite_regime": "usual",
+    "seconds": 8917.088,
+    "spread": "one_tick",
+    "units": 9
+   },
+   {
+    "cancellation": {
+     "events": 73786,
+     "interval": [
+      8.842574,
+      8.971226
+     ],
+     "rate": 8.906725
+    },
+    "insertion": {
+     "events": 79898,
+     "interval": [
+      9.577746,
+      9.711616
+     ],
+     "rate": 9.644506
+    },
+    "market": {
+     "events": 1441,
+     "interval": [
+      0.165077,
+      0.183162
+     ],
+     "rate": 0.173943
+    },
+    "opposite_regime": "usual",
+    "seconds": 8284.302,
+    "spread": "one_tick",
+    "units": 10
+   },
+   {
+    "cancellation": {
+     "events": 70141,
+     "interval": [
+      9.017828,
+      9.152424
+     ],
+     "rate": 9.084939
+    },
+    "insertion": {
+     "events": 75155,
+     "interval": [
+      9.6649,
+      9.804219
+     ],
+     "rate": 9.734372
+    },
+    "market": {
+     "events": 1353,
+     "interval": [
+      0.166031,
+      0.184839
+     ],
+     "rate": 0.175246
+    },
+    "opposite_regime": "usual",
+    "seconds": 7720.581,
+    "spread": "one_tick",
+    "units": 11
+   },
+   {
+    "cancellation": {
+     "events": 66400,
+     "interval": [
+      9.312888,
+      9.455784
+     ],
+     "rate": 9.384131
+    },
+    "insertion": {
+     "events": 70526,
+     "interval": [
+      9.893821,
+      10.041085
+     ],
+     "rate": 9.967248
+    },
+    "market": {
+     "events": 1239,
+     "interval": [
+      0.165489,
+      0.185133
+     ],
+     "rate": 0.175105
+    },
+    "opposite_regime": "usual",
+    "seconds": 7075.775,
+    "spread": "one_tick",
+    "units": 12
+   },
+   {
+    "cancellation": {
+     "events": 64094,
+     "interval": [
+      9.031909,
+      9.172986
+     ],
+     "rate": 9.102241
+    },
+    "insertion": {
+     "events": 67849,
+     "interval": [
+      9.563136,
+      9.708283
+     ],
+     "rate": 9.635504
+    },
+    "market": {
+     "events": 1209,
+     "interval": [
+      0.162152,
+      0.181653
+     ],
+     "rate": 0.171695
+    },
+    "opposite_regime": "usual",
+    "seconds": 7041.562,
+    "spread": "one_tick",
+    "units": 13
+   },
+   {
+    "cancellation": {
+     "events": 60147,
+     "interval": [
+      9.330466,
+      9.480955
+     ],
+     "rate": 9.405484
+    },
+    "insertion": {
+     "events": 63590,
+     "interval": [
+      9.866744,
+      10.021475
+     ],
+     "rate": 9.943883
+    },
+    "market": {
+     "events": 1076,
+     "interval": [
+      0.158355,
+      0.178621
+     ],
+     "rate": 0.168259
+    },
+    "opposite_regime": "usual",
+    "seconds": 6394.886,
+    "spread": "one_tick",
+    "units": 14
+   },
+   {
+    "cancellation": {
+     "events": 59815,
+     "interval": [
+      8.97201,
+      9.117122
+     ],
+     "rate": 9.044347
+    },
+    "insertion": {
+     "events": 63319,
+     "interval": [
+      9.499741,
+      9.649039
+     ],
+     "rate": 9.574171
+    },
+    "market": {
+     "events": 963,
+     "interval": [
+      0.136558,
+      0.155106
+     ],
+     "rate": 0.145611
+    },
+    "opposite_regime": "usual",
+    "seconds": 6613.523,
+    "spread": "one_tick",
+    "units": 15
+   },
+   {
+    "cancellation": {
+     "events": 57150,
+     "interval": [
+      9.32518,
+      9.479513
+     ],
+     "rate": 9.402108
+    },
+    "insertion": {
+     "events": 61717,
+     "interval": [
+      10.073505,
+      10.23388
+     ],
+     "rate": 10.153454
+    },
+    "market": {
+     "events": 918,
+     "interval": [
+      0.141413,
+      0.16112
+     ],
+     "rate": 0.151026
+    },
+    "opposite_regime": "usual",
+    "seconds": 6078.424,
+    "spread": "one_tick",
+    "units": 16
+   },
+   {
+    "cancellation": {
+     "events": 58874,
+     "interval": [
+      9.460313,
+      9.614552
+     ],
+     "rate": 9.537197
+    },
+    "insertion": {
+     "events": 61886,
+     "interval": [
+      9.946291,
+      10.104422
+     ],
+     "rate": 10.025122
+    },
+    "market": {
+     "events": 859,
+     "interval": [
+      0.130001,
+      0.148778
+     ],
+     "rate": 0.139152
+    },
+    "opposite_regime": "usual",
+    "seconds": 6173.092,
+    "spread": "one_tick",
+    "units": 17
+   },
+   {
+    "cancellation": {
+     "events": 54790,
+     "interval": [
+      9.165898,
+      9.320859
+     ],
+     "rate": 9.243134
+    },
+    "insertion": {
+     "events": 58689,
+     "interval": [
+      9.820957,
+      9.981331
+     ],
+     "rate": 9.9009
+    },
+    "market": {
+     "events": 807,
+     "interval": [
+      0.12691,
+      0.145868
+     ],
+     "rate": 0.136142
+    },
+    "opposite_regime": "usual",
+    "seconds": 5927.643,
+    "spread": "one_tick",
+    "units": 18
+   },
+   {
+    "cancellation": {
+     "events": 53639,
+     "interval": [
+      8.808725,
+      8.959252
+     ],
+     "rate": 8.883748
+    },
+    "insertion": {
+     "events": 56854,
+     "interval": [
+      9.338976,
+      9.493944
+     ],
+     "rate": 9.41622
+    },
+    "market": {
+     "events": 802,
+     "interval": [
+      0.123793,
+      0.142348
+     ],
+     "rate": 0.132828
+    },
+    "opposite_regime": "usual",
+    "seconds": 6037.879,
+    "spread": "one_tick",
+    "units": 19
+   },
+   {
+    "cancellation": {
+     "events": 49814,
+     "interval": [
+      9.088171,
+      9.249384
+     ],
+     "rate": 9.168511
+    },
+    "insertion": {
+     "events": 52584,
+     "interval": [
+      9.595795,
+      9.761424
+     ],
+     "rate": 9.678343
+    },
+    "market": {
+     "events": 800,
+     "interval": [
+      0.137216,
+      0.157811
+     ],
+     "rate": 0.147244
+    },
+    "opposite_regime": "usual",
+    "seconds": 5433.162,
+    "spread": "one_tick",
+    "units": 20
+   },
+   {
+    "cancellation": {
+     "events": 49188,
+     "interval": [
+      8.64023,
+      8.794479
+     ],
+     "rate": 8.717098
+    },
+    "insertion": {
+     "events": 52731,
+     "interval": [
+      9.265395,
+      9.425096
+     ],
+     "rate": 9.344988
+    },
+    "market": {
+     "events": 762,
+     "interval": [
+      0.125622,
+      0.14498
+     ],
+     "rate": 0.135042
+    },
+    "opposite_regime": "usual",
+    "seconds": 5642.704,
+    "spread": "one_tick",
+    "units": 21
+   },
+   {
+    "cancellation": {
+     "events": 49362,
+     "interval": [
+      8.824311,
+      8.981566
+     ],
+     "rate": 8.902677
+    },
+    "insertion": {
+     "events": 51736,
+     "interval": [
+      9.250607,
+      9.411594
+     ],
+     "rate": 9.33084
+    },
+    "market": {
+     "events": 847,
+     "interval": [
+      0.142645,
+      0.163404
+     ],
+     "rate": 0.152761
+    },
+    "opposite_regime": "usual",
+    "seconds": 5544.624,
+    "spread": "one_tick",
+    "units": 22
+   },
+   {
+    "cancellation": {
+     "events": 47530,
+     "interval": [
+      8.168057,
+      8.316423
+     ],
+     "rate": 8.241989
+    },
+    "insertion": {
+     "events": 50215,
+     "interval": [
+      8.631588,
+      8.784082
+     ],
+     "rate": 8.707584
+    },
+    "market": {
+     "events": 870,
+     "interval": [
+      0.141004,
+      0.16123
+     ],
+     "rate": 0.150863
+    },
+    "opposite_regime": "usual",
+    "seconds": 5766.812,
+    "spread": "one_tick",
+    "units": 23
+   },
+   {
+    "cancellation": {
+     "events": 44746,
+     "interval": [
+      8.336027,
+      8.492132
+     ],
+     "rate": 8.413807
+    },
+    "insertion": {
+     "events": 48038,
+     "interval": [
+      8.952221,
+      9.11396
+     ],
+     "rate": 9.032818
+    },
+    "market": {
+     "events": 750,
+     "interval": [
+      0.131112,
+      0.151491
+     ],
+     "rate": 0.141026
+    },
+    "opposite_regime": "usual",
+    "seconds": 5318.163,
+    "spread": "one_tick",
+    "units": 24
+   },
+   {
+    "cancellation": {
+     "events": 43717,
+     "interval": [
+      8.640967,
+      8.804696
+     ],
+     "rate": 8.722542
+    },
+    "insertion": {
+     "events": 46670,
+     "interval": [
+      9.227441,
+      9.396604
+     ],
+     "rate": 9.311733
+    },
+    "market": {
+     "events": 715,
+     "interval": [
+      0.132392,
+      0.15351
+     ],
+     "rate": 0.142659
+    },
+    "opposite_regime": "usual",
+    "seconds": 5011.956,
+    "spread": "one_tick",
+    "units": 25
+   },
+   {
+    "cancellation": {
+     "events": 43541,
+     "interval": [
+      8.325651,
+      8.483727
+     ],
+     "rate": 8.404409
+    },
+    "insertion": {
+     "events": 45505,
+     "interval": [
+      8.702987,
+      8.864585
+     ],
+     "rate": 8.783506
+    },
+    "market": {
+     "events": 708,
+     "interval": [
+      0.126778,
+      0.147108
+     ],
+     "rate": 0.13666
+    },
+    "opposite_regime": "usual",
+    "seconds": 5180.733,
+    "spread": "one_tick",
+    "units": 26
+   },
+   {
+    "cancellation": {
+     "events": 40757,
+     "interval": [
+      8.497232,
+      8.664045
+     ],
+     "rate": 8.580333
+    },
+    "insertion": {
+     "events": 42699,
+     "interval": [
+      8.904108,
+      9.074845
+     ],
+     "rate": 8.989171
+    },
+    "market": {
+     "events": 651,
+     "interval": [
+      0.126724,
+      0.147996
+     ],
+     "rate": 0.137051
+    },
+    "opposite_regime": "usual",
+    "seconds": 4750.049,
+    "spread": "one_tick",
+    "units": 27
+   },
+   {
+    "cancellation": {
+     "events": 37893,
+     "interval": [
+      8.630038,
+      8.805816
+     ],
+     "rate": 8.717594
+    },
+    "insertion": {
+     "events": 40055,
+     "interval": [
+      9.124954,
+      9.305671
+     ],
+     "rate": 9.214979
+    },
+    "market": {
+     "events": 612,
+     "interval": [
+      0.12986,
+      0.152406
+     ],
+     "rate": 0.140796
+    },
+    "opposite_regime": "usual",
+    "seconds": 4346.727,
+    "spread": "one_tick",
+    "units": 28
+   },
+   {
+    "cancellation": {
+     "events": 36054,
+     "interval": [
+      7.939367,
+      8.105198
+     ],
+     "rate": 8.02196
+    },
+    "insertion": {
+     "events": 37441,
+     "interval": [
+      8.246394,
+      8.415381
+     ],
+     "rate": 8.330565
+    },
+    "market": {
+     "events": 588,
+     "interval": [
+      0.120467,
+      0.141844
+     ],
+     "rate": 0.130829
+    },
+    "opposite_regime": "usual",
+    "seconds": 4494.413,
+    "spread": "one_tick",
+    "units": 29
+   },
+   {
+    "cancellation": {
+     "events": 33642,
+     "interval": [
+      8.531884,
+      8.716446
+     ],
+     "rate": 8.623794
+    },
+    "insertion": {
+     "events": 35677,
+     "interval": [
+      9.05079,
+      9.240844
+     ],
+     "rate": 9.145446
+    },
+    "market": {
+     "events": 611,
+     "interval": [
+      0.144449,
+      0.16955
+     ],
+     "rate": 0.156624
+    },
+    "opposite_regime": "usual",
+    "seconds": 3901.067,
+    "spread": "one_tick",
+    "units": 30
+   },
+   {
+    "cancellation": {
+     "events": 33135,
+     "interval": [
+      8.527425,
+      8.713314
+     ],
+     "rate": 8.619992
+    },
+    "insertion": {
+     "events": 35353,
+     "interval": [
+      9.101377,
+      9.293377
+     ],
+     "rate": 9.197
+    },
+    "market": {
+     "events": 537,
+     "interval": [
+      0.128132,
+      0.15203
+     ],
+     "rate": 0.139699
+    },
+    "opposite_regime": "usual",
+    "seconds": 3843.971,
+    "spread": "one_tick",
+    "units": 31
+   },
+   {
+    "cancellation": {
+     "events": 31359,
+     "interval": [
+      9.343837,
+      9.553282
+     ],
+     "rate": 9.448123
+    },
+    "insertion": {
+     "events": 32713,
+     "interval": [
+      9.749549,
+      9.963461
+     ],
+     "rate": 9.856068
+    },
+    "market": {
+     "events": 492,
+     "interval": [
+      0.135424,
+      0.16193
+     ],
+     "rate": 0.148234
+    },
+    "opposite_regime": "usual",
+    "seconds": 3319.072,
+    "spread": "one_tick",
+    "units": 32
+   },
+   {
+    "cancellation": {
+     "events": 29013,
+     "interval": [
+      8.676704,
+      8.879007
+     ],
+     "rate": 8.777417
+    },
+    "insertion": {
+     "events": 30733,
+     "interval": [
+      9.194112,
+      9.402316
+     ],
+     "rate": 9.297775
+    },
+    "market": {
+     "events": 525,
+     "interval": [
+      0.145533,
+      0.173016
+     ],
+     "rate": 0.15883
+    },
+    "opposite_regime": "usual",
+    "seconds": 3305.414,
+    "spread": "one_tick",
+    "units": 33
+   },
+   {
+    "cancellation": {
+     "events": 28281,
+     "interval": [
+      8.788621,
+      8.996202
+     ],
+     "rate": 8.891956
+    },
+    "insertion": {
+     "events": 29204,
+     "interval": [
+      9.077148,
+      9.288084
+     ],
+     "rate": 9.18216
+    },
+    "market": {
+     "events": 405,
+     "interval": [
+      0.115237,
+      0.140364
+     ],
+     "rate": 0.127338
+    },
+    "opposite_regime": "usual",
+    "seconds": 3180.515,
+    "spread": "one_tick",
+    "units": 34
+   },
+   {
+    "cancellation": {
+     "events": 25669,
+     "interval": [
+      8.035701,
+      8.235053
+     ],
+     "rate": 8.134917
+    },
+    "insertion": {
+     "events": 27854,
+     "interval": [
+      8.724013,
+      8.931663
+     ],
+     "rate": 8.827379
+    },
+    "market": {
+     "events": 424,
+     "interval": [
+      0.121885,
+      0.147792
+     ],
+     "rate": 0.134372
+    },
+    "opposite_regime": "usual",
+    "seconds": 3155.41,
+    "spread": "one_tick",
+    "units": 35
+   },
+   {
+    "cancellation": {
+     "events": 25817,
+     "interval": [
+      9.377944,
+      9.609918
+     ],
+     "rate": 9.493398
+    },
+    "insertion": {
+     "events": 27384,
+     "interval": [
+      9.950697,
+      10.189596
+     ],
+     "rate": 10.069613
+    },
+    "market": {
+     "events": 392,
+     "interval": [
+      0.130228,
+      0.159146
+     ],
+     "rate": 0.144146
+    },
+    "opposite_regime": "usual",
+    "seconds": 2719.469,
+    "spread": "one_tick",
+    "units": 36
+   },
+   {
+    "cancellation": {
+     "events": 23363,
+     "interval": [
+      9.652168,
+      9.903329
+     ],
+     "rate": 9.777141
+    },
+    "insertion": {
+     "events": 24496,
+     "interval": [
+      10.123311,
+      10.38048
+     ],
+     "rate": 10.251289
+    },
+    "market": {
+     "events": 361,
+     "interval": [
+      0.13589,
+      0.167491
+     ],
+     "rate": 0.151074
+    },
+    "opposite_regime": "usual",
+    "seconds": 2389.553,
+    "spread": "one_tick",
+    "units": 37
+   },
+   {
+    "cancellation": {
+     "events": 22253,
+     "interval": [
+      9.415813,
+      9.666951
+     ],
+     "rate": 9.540761
+    },
+    "insertion": {
+     "events": 23435,
+     "interval": [
+      9.919299,
+      10.177008
+     ],
+     "rate": 10.047532
+    },
+    "market": {
+     "events": 361,
+     "interval": [
+      0.139219,
+      0.171594
+     ],
+     "rate": 0.154775
+    },
+    "opposite_regime": "usual",
+    "seconds": 2332.414,
+    "spread": "one_tick",
+    "units": 38
+   },
+   {
+    "cancellation": {
+     "events": 21205,
+     "interval": [
+      9.038713,
+      9.285768
+     ],
+     "rate": 9.161614
+    },
+    "insertion": {
+     "events": 23008,
+     "interval": [
+      9.812563,
+      10.069889
+     ],
+     "rate": 9.940599
+    },
+    "market": {
+     "events": 319,
+     "interval": [
+      0.123113,
+      0.153809
+     ],
+     "rate": 0.137824
+    },
+    "opposite_regime": "usual",
+    "seconds": 2314.549,
+    "spread": "one_tick",
+    "units": 39
+   },
+   {
+    "cancellation": {
+     "events": 19932,
+     "interval": [
+      9.48523,
+      9.75277
+     ],
+     "rate": 9.6183
+    },
+    "insertion": {
+     "events": 21549,
+     "interval": [
+      10.260212,
+      10.538373
+     ],
+     "rate": 10.398592
+    },
+    "market": {
+     "events": 292,
+     "interval": [
+      0.125206,
+      0.15803
+     ],
+     "rate": 0.140906
+    },
+    "opposite_regime": "usual",
+    "seconds": 2072.3,
+    "spread": "one_tick",
+    "units": 40
+   },
+   {
+    "cancellation": {
+     "events": 19704,
+     "interval": [
+      9.113111,
+      9.371662
+     ],
+     "rate": 9.241706
+    },
+    "insertion": {
+     "events": 20722,
+     "interval": [
+      9.587289,
+      9.852422
+     ],
+     "rate": 9.719175
+    },
+    "market": {
+     "events": 296,
+     "interval": [
+      0.123465,
+      0.155583
+     ],
+     "rate": 0.138832
+    },
+    "opposite_regime": "usual",
+    "seconds": 2132.074,
+    "spread": "one_tick",
+    "units": 41
+   },
+   {
+    "cancellation": {
+     "events": 17964,
+     "interval": [
+      9.5984,
+      9.883817
+     ],
+     "rate": 9.740322
+    },
+    "insertion": {
+     "events": 19025,
+     "interval": [
+      10.169542,
+      10.463251
+     ],
+     "rate": 10.31561
+    },
+    "market": {
+     "events": 287,
+     "interval": [
+      0.138131,
+      0.1747
+     ],
+     "rate": 0.155615
+    },
+    "opposite_regime": "usual",
+    "seconds": 1844.292,
+    "spread": "one_tick",
+    "units": 42
+   },
+   {
+    "cancellation": {
+     "events": 17464,
+     "interval": [
+      10.303898,
+      10.614722
+     ],
+     "rate": 10.458441
+    },
+    "insertion": {
+     "events": 18713,
+     "interval": [
+      11.04642,
+      11.368145
+     ],
+     "rate": 11.206414
+    },
+    "market": {
+     "events": 287,
+     "interval": [
+      0.152561,
+      0.192951
+     ],
+     "rate": 0.171872
+    },
+    "opposite_regime": "usual",
+    "seconds": 1669.847,
+    "spread": "one_tick",
+    "units": 43
+   },
+   {
+    "cancellation": {
+     "events": 16437,
+     "interval": [
+      10.694106,
+      11.026799
+     ],
+     "rate": 10.859494
+    },
+    "insertion": {
+     "events": 17533,
+     "interval": [
+      11.412758,
+      11.756343
+     ],
+     "rate": 11.583592
+    },
+    "market": {
+     "events": 245,
+     "interval": [
+      0.14223,
+      0.183454
+     ],
+     "rate": 0.161865
+    },
+    "opposite_regime": "usual",
+    "seconds": 1513.606,
+    "spread": "one_tick",
+    "units": 44
+   },
+   {
+    "cancellation": {
+     "events": 13964,
+     "interval": [
+      9.981656,
+      10.319061
+     ],
+     "rate": 10.149304
+    },
+    "insertion": {
+     "events": 15204,
+     "interval": [
+      10.875597,
+      11.227632
+     ],
+     "rate": 11.05056
+    },
+    "market": {
+     "events": 223,
+     "interval": [
+      0.141504,
+      0.184808
+     ],
+     "rate": 0.162081
+    },
+    "opposite_regime": "usual",
+    "seconds": 1375.858,
+    "spread": "one_tick",
+    "units": 45
+   },
+   {
+    "cancellation": {
+     "events": 13807,
+     "interval": [
+      10.388832,
+      10.742029
+     ],
+     "rate": 10.56432
+    },
+    "insertion": {
+     "events": 15109,
+     "interval": [
+      11.376926,
+      11.746365
+     ],
+     "rate": 11.560535
+    },
+    "market": {
+     "events": 241,
+     "interval": [
+      0.161851,
+      0.20921
+     ],
+     "rate": 0.184399
+    },
+    "opposite_regime": "usual",
+    "seconds": 1306.946,
+    "spread": "one_tick",
+    "units": 46
+   },
+   {
+    "cancellation": {
+     "events": 12989,
+     "interval": [
+      9.904035,
+      10.251396
+     ],
+     "rate": 10.07659
+    },
+    "insertion": {
+     "events": 14017,
+     "interval": [
+      10.694809,
+      11.055623
+     ],
+     "rate": 10.87409
+    },
+    "market": {
+     "events": 168,
+     "interval": [
+      0.111368,
+      0.151597
+     ],
+     "rate": 0.130331
+    },
+    "opposite_regime": "usual",
+    "seconds": 1289.027,
+    "spread": "one_tick",
+    "units": 47
+   },
+   {
+    "cancellation": {
+     "events": 12674,
+     "interval": [
+      10.773907,
+      11.156536
+     ],
+     "rate": 10.963966
+    },
+    "insertion": {
+     "events": 13405,
+     "interval": [
+      11.40085,
+      11.794334
+     ],
+     "rate": 11.596336
+    },
+    "market": {
+     "events": 192,
+     "interval": [
+      0.14343,
+      0.191323
+     ],
+     "rate": 0.166094
+    },
+    "opposite_regime": "usual",
+    "seconds": 1155.969,
+    "spread": "one_tick",
+    "units": 48
+   },
+   {
+    "cancellation": {
+     "events": 11470,
+     "interval": [
+      10.659647,
+      11.057996
+     ],
+     "rate": 10.857448
+    },
+    "insertion": {
+     "events": 11982,
+     "interval": [
+      11.139918,
+      11.547039
+     ],
+     "rate": 11.342104
+    },
+    "market": {
+     "events": 164,
+     "interval": [
+      0.132391,
+      0.180903
+     ],
+     "rate": 0.155242
+    },
+    "opposite_regime": "usual",
+    "seconds": 1056.418,
+    "spread": "one_tick",
+    "units": 49
+   },
+   {
+    "cancellation": {
+     "events": 175130,
+     "interval": [
+      10.572158,
+      10.671713
+     ],
+     "rate": 10.621848
+    },
+    "insertion": {
+     "events": 187737,
+     "interval": [
+      11.335028,
+      11.438102
+     ],
+     "rate": 11.386477
+    },
+    "market": {
+     "events": 2658,
+     "interval": [
+      0.15514,
+      0.167459
+     ],
+     "rate": 0.161211
+    },
+    "opposite_regime": "usual",
+    "seconds": 16487.715,
+    "spread": "one_tick",
+    "units": 50
+   },
+   {
+    "cancellation": {
+     "events": 4971,
+     "interval": [
+      15.030811,
+      15.893352
+     ],
+     "rate": 15.45756
+    },
+    "insertion": {
+     "events": 3260,
+     "interval": [
+      9.792099,
+      10.491203
+     ],
+     "rate": 10.137124
+    },
+    "market": {
+     "events": 2604,
+     "interval": [
+      7.789213,
+      8.414369
+     ],
+     "rate": 8.097261
+    },
+    "opposite_regime": "usual",
+    "seconds": 321.59,
+    "spread": "wider",
+    "units": 1
+   },
+   {
+    "cancellation": {
+     "events": 3114,
+     "interval": [
+      24.574307,
+      26.371084
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 1556,
+     "interval": [
+      12.097869,
+      13.370437
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 745,
+     "interval": [
+      5.661688,
+      6.544857
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 122.306,
+    "spread": "wider",
+    "units": 2
+   },
+   {
+    "cancellation": {
+     "events": 1027,
+     "interval": [
+      20.99628,
+      23.751309
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 851,
+     "interval": [
+      17.290063,
+      19.79997
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 236,
+     "interval": [
+      4.499908,
+      5.832605
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 45.967,
+    "spread": "wider",
+    "units": 3
+   },
+   {
+    "cancellation": {
+     "events": 752,
+     "interval": [
+      19.459009,
+      22.479078
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 632,
+     "interval": [
+      16.243936,
+      19.015005
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 180,
+     "interval": [
+      4.30432,
+      5.797094
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 35.932,
+    "spread": "wider",
+    "units": 4
+   },
+   {
+    "cancellation": {
+     "events": 602,
+     "interval": [
+      21.702734,
+      25.504728
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 488,
+     "interval": [
+      17.431253,
+      20.858492
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 134,
+     "interval": [
+      4.391404,
+      6.207498
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 25.567,
+    "spread": "wider",
+    "units": 5
+   },
+   {
+    "cancellation": {
+     "events": 332,
+     "interval": [
+      15.027039,
+      18.690189
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 376,
+     "interval": [
+      17.135496,
+      21.03037
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 83,
+     "interval": [
+      3.342112,
+      5.201606
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 19.781,
+    "spread": "wider",
+    "units": 6
+   },
+   {
+    "cancellation": {
+     "events": 480,
+     "interval": [
+      18.616694,
+      22.3106
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 406,
+     "interval": [
+      15.618107,
+      19.018983
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 109,
+     "interval": [
+      3.803987,
+      5.588501
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 23.528,
+    "spread": "wider",
+    "units": 7
+   },
+   {
+    "cancellation": {
+     "events": 225,
+     "interval": [
+      14.548396,
+      18.977578
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 347,
+     "interval": [
+      23.051831,
+      28.532995
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 60,
+     "interval": [
+      3.388896,
+      5.716355
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 13.511,
+    "spread": "wider",
+    "units": 8
+   },
+   {
+    "cancellation": {
+     "events": 241,
+     "interval": [
+      22.031221,
+      28.477618
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 221,
+     "interval": [
+      20.082586,
+      26.26049
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 62,
+     "interval": [
+      4.950832,
+      8.278063
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 9.601,
+    "spread": "wider",
+    "units": 9
+   },
+   {
+    "cancellation": {
+     "events": 160,
+     "interval": [
+      25.501534,
+      34.984203
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 174,
+     "interval": [
+      27.924474,
+      37.8045
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 28,
+     "interval": [
+      3.48448,
+      7.578778
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 5.34,
+    "spread": "wider",
+    "units": 10
+   },
+   {
+    "cancellation": {
+     "events": 172,
+     "interval": [
+      30.7199,
+      41.663485
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 158,
+     "interval": [
+      28.022246,
+      38.520529
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 46,
+     "interval": [
+      7.025751,
+      12.800216
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 4.793,
+    "spread": "wider",
+    "units": 11
+   },
+   {
+    "cancellation": {
+     "events": 104,
+     "interval": [
+      17.099434,
+      25.357392
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 124,
+     "interval": [
+      20.753981,
+      29.750376
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 19,
+     "interval": [
+      2.301893,
+      5.970599
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 4.969,
+    "spread": "wider",
+    "units": 12
+   },
+   {
+    "cancellation": {
+     "events": 95,
+     "interval": [
+      24.390256,
+      36.852439
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 114,
+     "interval": [
+      29.840498,
+      43.458075
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 24,
+     "interval": [
+      4.879675,
+      11.331913
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 3.151,
+    "spread": "wider",
+    "units": 13
+   },
+   {
+    "cancellation": {
+     "events": 106,
+     "interval": [
+      26.166354,
+      38.654884
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 105,
+     "interval": [
+      25.893632,
+      38.324716
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 24,
+     "interval": [
+      4.636409,
+      10.766983
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 3.317,
+    "spread": "wider",
+    "units": 14
+   },
+   {
+    "cancellation": {
+     "events": 87,
+     "interval": [
+      28.536201,
+      43.946442
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 106,
+     "interval": [
+      35.539135,
+      52.501052
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 17,
+     "interval": [
+      4.055449,
+      11.146362
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 2.442,
+    "spread": "wider",
+    "units": 15
+   },
+   {
+    "cancellation": {
+     "events": 90,
+     "interval": [
+      38.890624,
+      59.447959
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 93,
+     "interval": [
+      40.337455,
+      61.224543
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 15,
+     "interval": [
+      4.511524,
+      13.294931
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 1.861,
+    "spread": "wider",
+    "units": 16
+   },
+   {
+    "cancellation": {
+     "events": 81,
+     "interval": [
+      42.349792,
+      66.281306
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 99,
+     "interval": [
+      52.973582,
+      79.352055
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      0.717529,
+      6.742705
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 1.519,
+    "spread": "wider",
+    "units": 17
+   },
+   {
+    "cancellation": {
+     "events": 84,
+     "interval": [
+      49.106173,
+      76.22091
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 67,
+     "interval": [
+      38.05565,
+      62.361531
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      0.177517,
+      5.295042
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 1.364,
+    "spread": "wider",
+    "units": 18
+   },
+   {
+    "cancellation": {
+     "events": 83,
+     "interval": [
+      61.443108,
+      95.629016
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 64,
+     "interval": [
+      45.809101,
+      75.958369
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      1.012943,
+      9.518745
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 1.076,
+    "spread": "wider",
+    "units": 19
+   },
+   {
+    "cancellation": {
+     "events": 77,
+     "interval": [
+      57.779367,
+      91.504975
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 69,
+     "interval": [
+      51.046455,
+      83.030334
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      1.036278,
+      9.738026
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 1.052,
+    "spread": "wider",
+    "units": 20
+   },
+   {
+    "cancellation": {
+     "events": 79,
+     "interval": [
+      60.141952,
+      94.674656
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 69,
+     "interval": [
+      51.623402,
+      83.968776
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 8,
+     "interval": [
+      3.32113,
+      15.157539
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 1.04,
+    "spread": "wider",
+    "units": 21
+   },
+   {
+    "cancellation": {
+     "events": 78,
+     "interval": [
+      58.088655,
+      91.715467
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 50,
+     "interval": [
+      34.963901,
+      62.105022
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      0.582879,
+      8.260041
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 1.061,
+    "spread": "wider",
+    "units": 22
+   },
+   {
+    "cancellation": {
+     "events": 80,
+     "interval": [
+      31.121627,
+      48.848167
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 68,
+     "interval": [
+      25.906302,
+      42.293312
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 20,
+     "interval": [
+      5.993502,
+      15.154035
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 2.038,
+    "spread": "wider",
+    "units": 23
+   },
+   {
+    "cancellation": {
+     "events": 69,
+     "interval": [
+      59.406357,
+      96.62825
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 44,
+     "interval": [
+      35.37691,
+      65.361616
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      1.20599,
+      11.332827
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.904,
+    "spread": "wider",
+    "units": 24
+   },
+   {
+    "cancellation": {
+     "events": 59,
+     "interval": [
+      47.70489,
+      80.835637
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 50,
+     "interval": [
+      39.417394,
+      70.015589
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      0.257262,
+      7.673699
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.941,
+    "spread": "wider",
+    "units": 25
+   },
+   {
+    "cancellation": {
+     "events": 51,
+     "interval": [
+      52.458977,
+      92.636375
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 38,
+     "interval": [
+      37.149637,
+      72.055526
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      5.096137
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.724,
+    "spread": "wider",
+    "units": 26
+   },
+   {
+    "cancellation": {
+     "events": 43,
+     "interval": [
+      55.256032,
+      102.845105
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 34,
+     "interval": [
+      41.808696,
+      84.362468
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      0.430071,
+      12.82829
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.563,
+    "spread": "wider",
+    "units": 27
+   },
+   {
+    "cancellation": {
+     "events": 69,
+     "interval": [
+      95.025902,
+      154.565726
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 30,
+     "interval": [
+      35.826902,
+      75.804726
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      6.529418
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.565,
+    "spread": "wider",
+    "units": 28
+   },
+   {
+    "cancellation": {
+     "events": 64,
+     "interval": [
+      95.973001,
+      159.137648
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 29,
+     "interval": [
+      37.817963,
+      81.098447
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.049299,
+      10.849081
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.514,
+    "spread": "wider",
+    "units": 29
+   },
+   {
+    "cancellation": {
+     "events": 67,
+     "interval": [
+      119.581497,
+      195.957375
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 19,
+     "interval": [
+      26.344648,
+      68.332171
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      8.495514
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.434,
+    "spread": "wider",
+    "units": 30
+   },
+   {
+    "cancellation": {
+     "events": 67,
+     "interval": [
+      139.541848,
+      228.666264
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 21,
+     "interval": [
+      34.934671,
+      86.268169
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.06804,
+      14.97335
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.372,
+    "spread": "wider",
+    "units": 31
+   },
+   {
+    "cancellation": {
+     "events": 66,
+     "interval": [
+      126.359085,
+      207.861073
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 15,
+     "interval": [
+      20.782562,
+      61.243774
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      9.131726
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.404,
+    "spread": "wider",
+    "units": 32
+   },
+   {
+    "cancellation": {
+     "events": 47,
+     "interval": [
+      106.957944,
+      193.574676
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 24,
+     "interval": [
+      47.62632,
+      110.601065
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.078414,
+      17.256455
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.323,
+    "spread": "wider",
+    "units": 33
+   },
+   {
+    "cancellation": {
+     "events": 32,
+     "interval": [
+      79.029948,
+      163.109396
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 24,
+     "interval": [
+      55.521967,
+      128.93687
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      13.319274
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.277,
+    "spread": "wider",
+    "units": 34
+   },
+   {
+    "cancellation": {
+     "events": 40,
+     "interval": [
+      86.316887,
+      164.52504
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 28,
+     "interval": [
+      56.19966,
+      122.234829
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.076474,
+      16.829404
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.331,
+    "spread": "wider",
+    "units": 35
+   },
+   {
+    "cancellation": {
+     "events": 41,
+     "interval": [
+      81.571155,
+      154.205436
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 23,
+     "interval": [
+      40.422038,
+      95.679987
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      3.021571,
+      28.394041
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.361,
+    "spread": "wider",
+    "units": 36
+   },
+   {
+    "cancellation": {
+     "events": 40,
+     "interval": [
+      85.487232,
+      162.94367
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 21,
+     "interval": [
+      38.887669,
+      96.029756
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.075739,
+      16.667644
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.334,
+    "spread": "wider",
+    "units": 37
+   },
+   {
+    "cancellation": {
+     "events": 42,
+     "interval": [
+      190.116103,
+      356.566461
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 8,
+     "interval": [
+      21.692473,
+      99.003814
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.159013,
+      34.993803
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.159,
+    "spread": "wider",
+    "units": 38
+   },
+   {
+    "cancellation": {
+     "events": 38,
+     "interval": [
+      142.934923,
+      277.236925
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 17,
+     "interval": [
+      52.638406,
+      144.676146
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      19.607619
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.188,
+    "spread": "wider",
+    "units": 39
+   },
+   {
+    "cancellation": {
+     "events": 49,
+     "interval": [
+      166.609843,
+      297.736427
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 20,
+     "interval": [
+      56.148028,
+      141.965272
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.116363,
+      25.607686
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.218,
+    "spread": "wider",
+    "units": 40
+   },
+   {
+    "cancellation": {
+     "events": 41,
+     "interval": [
+      116.730639,
+      220.672357
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 28,
+     "interval": [
+      73.817001,
+      160.552725
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      14.635332
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.252,
+    "spread": "wider",
+    "units": 41
+   },
+   {
+    "cancellation": {
+     "events": 41,
+     "interval": [
+      88.767126,
+      167.808992
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 17,
+     "interval": [
+      29.87774,
+      82.118679
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      1.866534,
+      26.45087
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.331,
+    "spread": "wider",
+    "units": 42
+   },
+   {
+    "cancellation": {
+     "events": 41,
+     "interval": [
+      150.715138,
+      284.918038
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 21,
+     "interval": [
+      66.588793,
+      164.435302
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      18.896206
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.195,
+    "spread": "wider",
+    "units": 43
+   },
+   {
+    "cancellation": {
+     "events": 29,
+     "interval": [
+      106.293606,
+      227.940528
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 11,
+     "interval": [
+      30.052651,
+      107.718115
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      20.188922
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.183,
+    "spread": "wider",
+    "units": 44
+   },
+   {
+    "cancellation": {
+     "events": 38,
+     "interval": [
+      188.795322,
+      366.187868
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 11,
+     "interval": [
+      38.552044,
+      138.182599
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.17775,
+      39.117095
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.142,
+    "spread": "wider",
+    "units": 45
+   },
+   {
+    "cancellation": {
+     "events": 32,
+     "interval": [
+      125.337,
+      258.68222
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 18,
+     "interval": [
+      61.087771,
+      162.900255
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      21.12361
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.175,
+    "spread": "wider",
+    "units": 46
+   },
+   {
+    "cancellation": {
+     "events": 32,
+     "interval": [
+      155.059021,
+      320.025305
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 7,
+     "interval": [
+      19.937539,
+      102.173261
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.179357,
+      39.470692
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.141,
+    "spread": "wider",
+    "units": 47
+   },
+   {
+    "cancellation": {
+     "events": 26,
+     "interval": [
+      105.94777,
+      237.645653
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 14,
+     "interval": [
+      47.74575,
+      146.529894
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      23.011487
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.16,
+    "spread": "wider",
+    "units": 48
+   },
+   {
+    "cancellation": {
+     "events": 36,
+     "interval": [
+      237.806949,
+      470.061159
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 7,
+     "interval": [
+      26.543834,
+      136.028326
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      34.791887
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 0.106,
+    "spread": "wider",
+    "units": 49
+   },
+   {
+    "cancellation": {
+     "events": 494,
+     "interval": [
+      179.780012,
+      214.889627
+     ],
+     "rate": 25.460792
+    },
+    "insertion": {
+     "events": 157,
+     "interval": [
+      53.131247,
+      73.111809
+     ],
+     "rate": 12.72222
+    },
+    "market": {
+     "events": 30,
+     "interval": [
+      8.061511,
+      17.057032
+     ],
+     "rate": 6.091294
+    },
+    "opposite_regime": "usual",
+    "seconds": 2.511,
+    "spread": "wider",
+    "units": 50
+   },
+   {
+    "cancellation": {
+     "events": 135409,
+     "interval": [
+      2.292069,
+      2.316633
+     ],
+     "rate": 2.304327
+    },
+    "insertion": {
+     "events": 169657,
+     "interval": [
+      2.873421,
+      2.900914
+     ],
+     "rate": 2.887143
+    },
+    "market": {
+     "events": 42666,
+     "interval": [
+      0.719197,
+      0.732993
+     ],
+     "rate": 0.72607
+    },
+    "opposite_regime": "large",
+    "seconds": 58762.936,
+    "spread": "one_tick",
+    "units": 1
+   },
+   {
+    "cancellation": {
+     "events": 108970,
+     "interval": [
+      4.122235,
+      4.171515
+     ],
+     "rate": 4.14682
+    },
+    "insertion": {
+     "events": 115759,
+     "interval": [
+      4.379833,
+      4.430624
+     ],
+     "rate": 4.405173
+    },
+    "market": {
+     "events": 15306,
+     "interval": [
+      0.573274,
+      0.591767
+     ],
+     "rate": 0.582465
+    },
+    "opposite_regime": "large",
+    "seconds": 26277.967,
+    "spread": "one_tick",
+    "units": 2
+   },
+   {
+    "cancellation": {
+     "events": 92966,
+     "interval": [
+      5.134592,
+      5.201086
+     ],
+     "rate": 5.167758
+    },
+    "insertion": {
+     "events": 93601,
+     "interval": [
+      5.169777,
+      5.236497
+     ],
+     "rate": 5.203056
+    },
+    "market": {
+     "events": 10246,
+     "interval": [
+      0.558575,
+      0.580688
+     ],
+     "rate": 0.569551
+    },
+    "opposite_regime": "large",
+    "seconds": 17989.619,
+    "spread": "one_tick",
+    "units": 3
+   },
+   {
+    "cancellation": {
+     "events": 82995,
+     "interval": [
+      6.165771,
+      6.250315
+     ],
+     "rate": 6.207934
+    },
+    "insertion": {
+     "events": 82867,
+     "interval": [
+      6.156229,
+      6.240708
+     ],
+     "rate": 6.19836
+    },
+    "market": {
+     "events": 7816,
+     "interval": [
+      0.571738,
+      0.597735
+     ],
+     "rate": 0.584628
+    },
+    "opposite_regime": "large",
+    "seconds": 13369.181,
+    "spread": "one_tick",
+    "units": 4
+   },
+   {
+    "cancellation": {
+     "events": 70106,
+     "interval": [
+      5.237428,
+      5.315619
+     ],
+     "rate": 5.276414
+    },
+    "insertion": {
+     "events": 62471,
+     "interval": [
+      4.66498,
+      4.738795
+     ],
+     "rate": 4.701779
+    },
+    "market": {
+     "events": 7482,
+     "interval": [
+      0.550432,
+      0.576028
+     ],
+     "rate": 0.563121
+    },
+    "opposite_regime": "large",
+    "seconds": 13286.674,
+    "spread": "one_tick",
+    "units": 5
+   },
+   {
+    "cancellation": {
+     "events": 57825,
+     "interval": [
+      4.083124,
+      4.150301
+     ],
+     "rate": 4.11661
+    },
+    "insertion": {
+     "events": 58282,
+     "interval": [
+      4.115526,
+      4.182968
+     ],
+     "rate": 4.149144
+    },
+    "market": {
+     "events": 7473,
+     "interval": [
+      0.520015,
+      0.54421
+     ],
+     "rate": 0.532009
+    },
+    "opposite_regime": "large",
+    "seconds": 14046.753,
+    "spread": "one_tick",
+    "units": 6
+   },
+   {
+    "cancellation": {
+     "events": 53475,
+     "interval": [
+      4.284171,
+      4.357494
+     ],
+     "rate": 4.320715
+    },
+    "insertion": {
+     "events": 54563,
+     "interval": [
+      4.371709,
+      4.445774
+     ],
+     "rate": 4.408624
+    },
+    "market": {
+     "events": 6023,
+     "interval": [
+      0.474438,
+      0.499099
+     ],
+     "rate": 0.486651
+    },
+    "opposite_regime": "large",
+    "seconds": 12376.423,
+    "spread": "one_tick",
+    "units": 7
+   },
+   {
+    "cancellation": {
+     "events": 54426,
+     "interval": [
+      4.612596,
+      4.69084
+     ],
+     "rate": 4.651594
+    },
+    "insertion": {
+     "events": 55715,
+     "interval": [
+      4.722302,
+      4.801466
+     ],
+     "rate": 4.76176
+    },
+    "market": {
+     "events": 5080,
+     "interval": [
+      0.422311,
+      0.446276
+     ],
+     "rate": 0.434169
+    },
+    "opposite_regime": "large",
+    "seconds": 11700.506,
+    "spread": "one_tick",
+    "units": 8
+   },
+   {
+    "cancellation": {
+     "events": 52083,
+     "interval": [
+      5.098663,
+      5.187095
+     ],
+     "rate": 5.142736
+    },
+    "insertion": {
+     "events": 54381,
+     "interval": [
+      5.324606,
+      5.414966
+     ],
+     "rate": 5.369643
+    },
+    "market": {
+     "events": 4407,
+     "interval": [
+      0.422399,
+      0.448193
+     ],
+     "rate": 0.435152
+    },
+    "opposite_regime": "large",
+    "seconds": 10127.489,
+    "spread": "one_tick",
+    "units": 9
+   },
+   {
+    "cancellation": {
+     "events": 48102,
+     "interval": [
+      5.387092,
+      5.484355
+     ],
+     "rate": 5.43556
+    },
+    "insertion": {
+     "events": 49872,
+     "interval": [
+      5.586218,
+      5.685252
+     ],
+     "rate": 5.635571
+    },
+    "market": {
+     "events": 3736,
+     "interval": [
+      0.408741,
+      0.435929
+     ],
+     "rate": 0.422171
+    },
+    "opposite_regime": "large",
+    "seconds": 8849.503,
+    "spread": "one_tick",
+    "units": 10
+   },
+   {
+    "cancellation": {
+     "events": 47722,
+     "interval": [
+      5.654777,
+      5.757283
+     ],
+     "rate": 5.705857
+    },
+    "insertion": {
+     "events": 46887,
+     "interval": [
+      5.555391,
+      5.656997
+     ],
+     "rate": 5.60602
+    },
+    "market": {
+     "events": 3741,
+     "interval": [
+      0.433071,
+      0.461858
+     ],
+     "rate": 0.447291
+    },
+    "opposite_regime": "large",
+    "seconds": 8363.687,
+    "spread": "one_tick",
+    "units": 11
+   },
+   {
+    "cancellation": {
+     "events": 44788,
+     "interval": [
+      5.431971,
+      5.533646
+     ],
+     "rate": 5.482631
+    },
+    "insertion": {
+     "events": 46072,
+     "interval": [
+      5.588427,
+      5.691546
+     ],
+     "rate": 5.639809
+    },
+    "market": {
+     "events": 3504,
+     "interval": [
+      0.414849,
+      0.443377
+     ],
+     "rate": 0.428935
+    },
+    "opposite_regime": "large",
+    "seconds": 8169.071,
+    "spread": "one_tick",
+    "units": 12
+   },
+   {
+    "cancellation": {
+     "events": 43696,
+     "interval": [
+      5.757569,
+      5.86669
+     ],
+     "rate": 5.811937
+    },
+    "insertion": {
+     "events": 42539,
+     "interval": [
+      5.604405,
+      5.712073
+     ],
+     "rate": 5.658046
+    },
+    "market": {
+     "events": 3401,
+     "interval": [
+      0.437285,
+      0.467826
+     ],
+     "rate": 0.452362
+    },
+    "opposite_regime": "large",
+    "seconds": 7518.32,
+    "spread": "one_tick",
+    "units": 13
+   },
+   {
+    "cancellation": {
+     "events": 40896,
+     "interval": [
+      4.785712,
+      4.879501
+     ],
+     "rate": 4.832435
+    },
+    "insertion": {
+     "events": 39241,
+     "interval": [
+      4.591108,
+      4.682982
+     ],
+     "rate": 4.636873
+    },
+    "market": {
+     "events": 3653,
+     "interval": [
+      0.417768,
+      0.445882
+     ],
+     "rate": 0.431653
+    },
+    "opposite_regime": "large",
+    "seconds": 8462.815,
+    "spread": "one_tick",
+    "units": 14
+   },
+   {
+    "cancellation": {
+     "events": 38673,
+     "interval": [
+      5.310993,
+      5.41806
+     ],
+     "rate": 5.364325
+    },
+    "insertion": {
+     "events": 36267,
+     "interval": [
+      4.978947,
+      5.082634
+     ],
+     "rate": 5.030589
+    },
+    "market": {
+     "events": 2874,
+     "interval": [
+      0.384209,
+      0.413499
+     ],
+     "rate": 0.398652
+    },
+    "opposite_regime": "large",
+    "seconds": 7209.295,
+    "spread": "one_tick",
+    "units": 15
+   },
+   {
+    "cancellation": {
+     "events": 35871,
+     "interval": [
+      5.705341,
+      5.824817
+     ],
+     "rate": 5.764846
+    },
+    "insertion": {
+     "events": 35152,
+     "interval": [
+      5.590391,
+      5.708665
+     ],
+     "rate": 5.649295
+    },
+    "market": {
+     "events": 2478,
+     "interval": [
+      0.382713,
+      0.414236
+     ],
+     "rate": 0.398241
+    },
+    "opposite_regime": "large",
+    "seconds": 6222.369,
+    "spread": "one_tick",
+    "units": 16
+   },
+   {
+    "cancellation": {
+     "events": 34165,
+     "interval": [
+      5.579476,
+      5.699233
+     ],
+     "rate": 5.639115
+    },
+    "insertion": {
+     "events": 32698,
+     "interval": [
+      5.338638,
+      5.455799
+     ],
+     "rate": 5.396979
+    },
+    "market": {
+     "events": 2134,
+     "interval": [
+      0.337441,
+      0.367497
+     ],
+     "rate": 0.352228
+    },
+    "opposite_regime": "large",
+    "seconds": 6058.575,
+    "spread": "one_tick",
+    "units": 17
+   },
+   {
+    "cancellation": {
+     "events": 29637,
+     "interval": [
+      5.451715,
+      5.577462
+     ],
+     "rate": 5.514319
+    },
+    "insertion": {
+     "events": 30070,
+     "interval": [
+      5.531823,
+      5.658484
+     ],
+     "rate": 5.594883
+    },
+    "market": {
+     "events": 1954,
+     "interval": [
+      0.347622,
+      0.380051
+     ],
+     "rate": 0.363565
+    },
+    "opposite_regime": "large",
+    "seconds": 5374.554,
+    "spread": "one_tick",
+    "units": 18
+   },
+   {
+    "cancellation": {
+     "events": 28750,
+     "interval": [
+      5.492058,
+      5.620701
+     ],
+     "rate": 5.556099
+    },
+    "insertion": {
+     "events": 29080,
+     "interval": [
+      5.555465,
+      5.684843
+     ],
+     "rate": 5.619874
+    },
+    "market": {
+     "events": 1814,
+     "interval": [
+      0.334617,
+      0.367078
+     ],
+     "rate": 0.350566
+    },
+    "opposite_regime": "large",
+    "seconds": 5174.494,
+    "spread": "one_tick",
+    "units": 19
+   },
+   {
+    "cancellation": {
+     "events": 27538,
+     "interval": [
+      5.584299,
+      5.717988
+     ],
+     "rate": 5.650846
+    },
+    "insertion": {
+     "events": 27244,
+     "interval": [
+      5.524327,
+      5.657301
+     ],
+     "rate": 5.590516
+    },
+    "market": {
+     "events": 1680,
+     "interval": [
+      0.328449,
+      0.361627
+     ],
+     "rate": 0.344739
+    },
+    "opposite_regime": "large",
+    "seconds": 4873.253,
+    "spread": "one_tick",
+    "units": 20
+   },
+   {
+    "cancellation": {
+     "events": 26572,
+     "interval": [
+      5.615667,
+      5.752562
+     ],
+     "rate": 5.683804
+    },
+    "insertion": {
+     "events": 26213,
+     "interval": [
+      5.53934,
+      5.675308
+     ],
+     "rate": 5.607014
+    },
+    "market": {
+     "events": 1757,
+     "interval": [
+      0.358456,
+      0.39382
+     ],
+     "rate": 0.375826
+    },
+    "opposite_regime": "large",
+    "seconds": 4675.038,
+    "spread": "one_tick",
+    "units": 21
+   },
+   {
+    "cancellation": {
+     "events": 25220,
+     "interval": [
+      5.706543,
+      5.849385
+     ],
+     "rate": 5.777632
+    },
+    "insertion": {
+     "events": 24894,
+     "interval": [
+      5.632322,
+      5.77424
+     ],
+     "rate": 5.702949
+    },
+    "market": {
+     "events": 1681,
+     "interval": [
+      0.366908,
+      0.403959
+     ],
+     "rate": 0.385099
+    },
+    "opposite_regime": "large",
+    "seconds": 4365.11,
+    "spread": "one_tick",
+    "units": 22
+   },
+   {
+    "cancellation": {
+     "events": 24651,
+     "interval": [
+      5.363702,
+      5.499524
+     ],
+     "rate": 5.431294
+    },
+    "insertion": {
+     "events": 24515,
+     "interval": [
+      5.333925,
+      5.469373
+     ],
+     "rate": 5.401329
+    },
+    "market": {
+     "events": 1627,
+     "interval": [
+      0.341264,
+      0.376325
+     ],
+     "rate": 0.358473
+    },
+    "opposite_regime": "large",
+    "seconds": 4538.698,
+    "spread": "one_tick",
+    "units": 23
+   },
+   {
+    "cancellation": {
+     "events": 22358,
+     "interval": [
+      5.541514,
+      5.688964
+     ],
+     "rate": 5.614874
+    },
+    "insertion": {
+     "events": 22258,
+     "interval": [
+      5.516565,
+      5.663685
+     ],
+     "rate": 5.589761
+    },
+    "market": {
+     "events": 1428,
+     "interval": [
+      0.340259,
+      0.377715
+     ],
+     "rate": 0.358621
+    },
+    "opposite_regime": "large",
+    "seconds": 3981.924,
+    "spread": "one_tick",
+    "units": 24
+   },
+   {
+    "cancellation": {
+     "events": 20583,
+     "interval": [
+      5.964943,
+      6.130466
+     ],
+     "rate": 6.047279
+    },
+    "insertion": {
+     "events": 20274,
+     "interval": [
+      5.874782,
+      6.03906
+     ],
+     "rate": 5.956495
+    },
+    "market": {
+     "events": 1168,
+     "interval": [
+      0.323758,
+      0.363417
+     ],
+     "rate": 0.343158
+    },
+    "opposite_regime": "large",
+    "seconds": 3403.68,
+    "spread": "one_tick",
+    "units": 25
+   },
+   {
+    "cancellation": {
+     "events": 19592,
+     "interval": [
+      5.508748,
+      5.665492
+     ],
+     "rate": 5.586706
+    },
+    "insertion": {
+     "events": 19182,
+     "interval": [
+      5.392659,
+      5.547756
+     ],
+     "rate": 5.469794
+    },
+    "market": {
+     "events": 1350,
+     "interval": [
+      0.364692,
+      0.406052
+     ],
+     "rate": 0.384956
+    },
+    "opposite_regime": "large",
+    "seconds": 3506.896,
+    "spread": "one_tick",
+    "units": 26
+   },
+   {
+    "cancellation": {
+     "events": 18618,
+     "interval": [
+      5.732124,
+      5.899504
+     ],
+     "rate": 5.815361
+    },
+    "insertion": {
+     "events": 18306,
+     "interval": [
+      5.635374,
+      5.801348
+     ],
+     "rate": 5.717907
+    },
+    "market": {
+     "events": 1241,
+     "interval": [
+      0.366359,
+      0.40981
+     ],
+     "rate": 0.387628
+    },
+    "opposite_regime": "large",
+    "seconds": 3201.521,
+    "spread": "one_tick",
+    "units": 27
+   },
+   {
+    "cancellation": {
+     "events": 17552,
+     "interval": [
+      5.639256,
+      5.808933
+     ],
+     "rate": 5.723621
+    },
+    "insertion": {
+     "events": 17459,
+     "interval": [
+      5.609153,
+      5.778382
+     ],
+     "rate": 5.693294
+    },
+    "market": {
+     "events": 1389,
+     "interval": [
+      0.429436,
+      0.477408
+     ],
+     "rate": 0.452946
+    },
+    "opposite_regime": "large",
+    "seconds": 3066.59,
+    "spread": "one_tick",
+    "units": 28
+   },
+   {
+    "cancellation": {
+     "events": 16024,
+     "interval": [
+      5.455594,
+      5.627529
+     ],
+     "rate": 5.54106
+    },
+    "insertion": {
+     "events": 15579,
+     "interval": [
+      5.302914,
+      5.47245
+     ],
+     "rate": 5.38718
+    },
+    "market": {
+     "events": 1054,
+     "interval": [
+      0.342797,
+      0.387156
+     ],
+     "rate": 0.364471
+    },
+    "opposite_regime": "large",
+    "seconds": 2891.865,
+    "spread": "one_tick",
+    "units": 29
+   },
+   {
+    "cancellation": {
+     "events": 15187,
+     "interval": [
+      5.52837,
+      5.707421
+     ],
+     "rate": 5.617359
+    },
+    "insertion": {
+     "events": 15086,
+     "interval": [
+      5.49131,
+      5.669766
+     ],
+     "rate": 5.580001
+    },
+    "market": {
+     "events": 888,
+     "interval": [
+      0.307202,
+      0.350786
+     ],
+     "rate": 0.328453
+    },
+    "opposite_regime": "large",
+    "seconds": 2703.584,
+    "spread": "one_tick",
+    "units": 30
+   },
+   {
+    "cancellation": {
+     "events": 13702,
+     "interval": [
+      6.141042,
+      6.350637
+     ],
+     "rate": 6.245178
+    },
+    "insertion": {
+     "events": 13766,
+     "interval": [
+      6.169968,
+      6.380051
+     ],
+     "rate": 6.274348
+    },
+    "market": {
+     "events": 789,
+     "interval": [
+      0.334957,
+      0.385608
+     ],
+     "rate": 0.359615
+    },
+    "opposite_regime": "large",
+    "seconds": 2194.013,
+    "spread": "one_tick",
+    "units": 31
+   },
+   {
+    "cancellation": {
+     "events": 12859,
+     "interval": [
+      5.930689,
+      6.139763
+     ],
+     "rate": 6.034545
+    },
+    "insertion": {
+     "events": 13071,
+     "interval": [
+      6.029321,
+      6.240108
+     ],
+     "rate": 6.134034
+    },
+    "market": {
+     "events": 725,
+     "interval": [
+      0.315914,
+      0.365926
+     ],
+     "rate": 0.340232
+    },
+    "opposite_regime": "large",
+    "seconds": 2130.898,
+    "spread": "one_tick",
+    "units": 32
+   },
+   {
+    "cancellation": {
+     "events": 12595,
+     "interval": [
+      6.663044,
+      6.900433
+     ],
+     "rate": 6.780957
+    },
+    "insertion": {
+     "events": 12809,
+     "interval": [
+      6.777256,
+      7.016649
+     ],
+     "rate": 6.896171
+    },
+    "market": {
+     "events": 631,
+     "interval": [
+      0.313728,
+      0.367293
+     ],
+     "rate": 0.339721
+    },
+    "opposite_regime": "large",
+    "seconds": 1857.407,
+    "spread": "one_tick",
+    "units": 33
+   },
+   {
+    "cancellation": {
+     "events": 11551,
+     "interval": [
+      6.447745,
+      6.687832
+     ],
+     "rate": 6.566963
+    },
+    "insertion": {
+     "events": 11873,
+     "interval": [
+      6.62915,
+      6.872553
+     ],
+     "rate": 6.750026
+    },
+    "market": {
+     "events": 646,
+     "interval": [
+      0.339484,
+      0.396709
+     ],
+     "rate": 0.367263
+    },
+    "opposite_regime": "large",
+    "seconds": 1758.956,
+    "spread": "one_tick",
+    "units": 34
+   },
+   {
+    "cancellation": {
+     "events": 11493,
+     "interval": [
+      6.247114,
+      6.480328
+     ],
+     "rate": 6.362917
+    },
+    "insertion": {
+     "events": 11592,
+     "interval": [
+      6.301424,
+      6.535638
+     ],
+     "rate": 6.417727
+    },
+    "market": {
+     "events": 608,
+     "interval": [
+      0.310382,
+      0.364462
+     ],
+     "rate": 0.33661
+    },
+    "opposite_regime": "large",
+    "seconds": 1806.247,
+    "spread": "one_tick",
+    "units": 35
+   },
+   {
+    "cancellation": {
+     "events": 10663,
+     "interval": [
+      6.372143,
+      6.619306
+     ],
+     "rate": 6.49484
+    },
+    "insertion": {
+     "events": 10946,
+     "interval": [
+      6.542893,
+      6.793307
+     ],
+     "rate": 6.667216
+    },
+    "market": {
+     "events": 614,
+     "interval": [
+      0.344987,
+      0.404775
+     ],
+     "rate": 0.373988
+    },
+    "opposite_regime": "large",
+    "seconds": 1641.765,
+    "spread": "one_tick",
+    "units": 36
+   },
+   {
+    "cancellation": {
+     "events": 9982,
+     "interval": [
+      6.603566,
+      6.868492
+     ],
+     "rate": 6.735049
+    },
+    "insertion": {
+     "events": 10068,
+     "interval": [
+      6.661024,
+      6.927086
+     ],
+     "rate": 6.793075
+    },
+    "market": {
+     "events": 576,
+     "interval": [
+      0.357544,
+      0.421713
+     ],
+     "rate": 0.388638
+    },
+    "opposite_regime": "large",
+    "seconds": 1482.098,
+    "spread": "one_tick",
+    "units": 37
+   },
+   {
+    "cancellation": {
+     "events": 9215,
+     "interval": [
+      6.528037,
+      6.800864
+     ],
+     "rate": 6.6634
+    },
+    "insertion": {
+     "events": 9544,
+     "interval": [
+      6.763531,
+      7.041172
+     ],
+     "rate": 6.901301
+    },
+    "market": {
+     "events": 563,
+     "interval": [
+      0.374169,
+      0.442168
+     ],
+     "rate": 0.407107
+    },
+    "opposite_regime": "large",
+    "seconds": 1382.928,
+    "spread": "one_tick",
+    "units": 38
+   },
+   {
+    "cancellation": {
+     "events": 8794,
+     "interval": [
+      6.141986,
+      6.404896
+     ],
+     "rate": 6.272405
+    },
+    "insertion": {
+     "events": 9082,
+     "interval": [
+      6.345275,
+      6.612444
+     ],
+     "rate": 6.477824
+    },
+    "market": {
+     "events": 548,
+     "interval": [
+      0.358821,
+      0.425005
+     ],
+     "rate": 0.390866
+    },
+    "opposite_regime": "large",
+    "seconds": 1402.014,
+    "spread": "one_tick",
+    "units": 39
+   },
+   {
+    "cancellation": {
+     "events": 8807,
+     "interval": [
+      6.210738,
+      6.47639
+     ],
+     "rate": 6.342518
+    },
+    "insertion": {
+     "events": 9097,
+     "interval": [
+      6.417423,
+      6.687402
+     ],
+     "rate": 6.551367
+    },
+    "market": {
+     "events": 494,
+     "interval": [
+      0.325078,
+      0.388563
+     ],
+     "rate": 0.355763
+    },
+    "opposite_regime": "large",
+    "seconds": 1388.565,
+    "spread": "one_tick",
+    "units": 40
+   },
+   {
+    "cancellation": {
+     "events": 8520,
+     "interval": [
+      5.695113,
+      5.942878
+     ],
+     "rate": 5.818003
+    },
+    "insertion": {
+     "events": 8824,
+     "interval": [
+      5.900519,
+      6.152653
+     ],
+     "rate": 6.025594
+    },
+    "market": {
+     "events": 535,
+     "interval": [
+      0.335027,
+      0.397643
+     ],
+     "rate": 0.365332
+    },
+    "opposite_regime": "large",
+    "seconds": 1464.42,
+    "spread": "one_tick",
+    "units": 41
+   },
+   {
+    "cancellation": {
+     "events": 7634,
+     "interval": [
+      5.220498,
+      5.460761
+     ],
+     "rate": 5.339613
+    },
+    "insertion": {
+     "events": 8120,
+     "interval": [
+      5.556677,
+      5.804448
+     ],
+     "rate": 5.679547
+    },
+    "market": {
+     "events": 522,
+     "interval": [
+      0.33446,
+      0.397822
+     ],
+     "rate": 0.365114
+    },
+    "opposite_regime": "large",
+    "seconds": 1429.692,
+    "spread": "one_tick",
+    "units": 42
+   },
+   {
+    "cancellation": {
+     "events": 8118,
+     "interval": [
+      5.684236,
+      5.937726
+     ],
+     "rate": 5.809941
+    },
+    "insertion": {
+     "events": 8609,
+     "interval": [
+      6.031872,
+      6.292894
+     ],
+     "rate": 6.161343
+    },
+    "market": {
+     "events": 531,
+     "interval": [
+      0.348389,
+      0.413771
+     ],
+     "rate": 0.380029
+    },
+    "opposite_regime": "large",
+    "seconds": 1397.26,
+    "spread": "one_tick",
+    "units": 43
+   },
+   {
+    "cancellation": {
+     "events": 8212,
+     "interval": [
+      7.190622,
+      7.509404
+     ],
+     "rate": 7.348713
+    },
+    "insertion": {
+     "events": 8676,
+     "interval": [
+      7.601415,
+      7.929055
+     ],
+     "rate": 7.763935
+    },
+    "market": {
+     "events": 383,
+     "interval": [
+      0.309267,
+      0.378841
+     ],
+     "rate": 0.342737
+    },
+    "opposite_regime": "large",
+    "seconds": 1117.475,
+    "spread": "one_tick",
+    "units": 44
+   },
+   {
+    "cancellation": {
+     "events": 7302,
+     "interval": [
+      6.240449,
+      6.534279
+     ],
+     "rate": 6.386094
+    },
+    "insertion": {
+     "events": 7645,
+     "interval": [
+      6.537025,
+      6.837657
+     ],
+     "rate": 6.68607
+    },
+    "market": {
+     "events": 435,
+     "interval": [
+      0.345522,
+      0.417924
+     ],
+     "rate": 0.380437
+    },
+    "opposite_regime": "large",
+    "seconds": 1143.422,
+    "spread": "one_tick",
+    "units": 45
+   },
+   {
+    "cancellation": {
+     "events": 7147,
+     "interval": [
+      5.643569,
+      5.912237
+     ],
+     "rate": 5.776729
+    },
+    "insertion": {
+     "events": 7608,
+     "interval": [
+      6.011931,
+      6.289103
+     ],
+     "rate": 6.149343
+    },
+    "market": {
+     "events": 460,
+     "interval": [
+      0.338601,
+      0.407387
+     ],
+     "rate": 0.371806
+    },
+    "opposite_regime": "large",
+    "seconds": 1237.205,
+    "spread": "one_tick",
+    "units": 46
+   },
+   {
+    "cancellation": {
+     "events": 7088,
+     "interval": [
+      5.859589,
+      6.13973
+     ],
+     "rate": 5.99843
+    },
+    "insertion": {
+     "events": 7314,
+     "interval": [
+      6.048639,
+      6.333198
+     ],
+     "rate": 6.189689
+    },
+    "market": {
+     "events": 453,
+     "interval": [
+      0.34887,
+      0.420347
+     ],
+     "rate": 0.383365
+    },
+    "opposite_regime": "large",
+    "seconds": 1181.643,
+    "spread": "one_tick",
+    "units": 47
+   },
+   {
+    "cancellation": {
+     "events": 6350,
+     "interval": [
+      6.080761,
+      6.388368
+     ],
+     "rate": 6.233138
+    },
+    "insertion": {
+     "events": 6647,
+     "interval": [
+      6.368751,
+      6.683447
+     ],
+     "rate": 6.524672
+    },
+    "market": {
+     "events": 414,
+     "interval": [
+      0.368173,
+      0.447477
+     ],
+     "rate": 0.406381
+    },
+    "opposite_regime": "large",
+    "seconds": 1018.748,
+    "spread": "one_tick",
+    "units": 48
+   },
+   {
+    "cancellation": {
+     "events": 5976,
+     "interval": [
+      6.170473,
+      6.492517
+     ],
+     "rate": 6.329955
+    },
+    "insertion": {
+     "events": 6463,
+     "interval": [
+      6.679906,
+      7.014773
+     ],
+     "rate": 6.8458
+    },
+    "market": {
+     "events": 342,
+     "interval": [
+      0.324876,
+      0.402758
+     ],
+     "rate": 0.362256
+    },
+    "opposite_regime": "large",
+    "seconds": 944.082,
+    "spread": "one_tick",
+    "units": 49
+   },
+   {
+    "cancellation": {
+     "events": 104746,
+     "interval": [
+      5.950491,
+      6.023058
+     ],
+     "rate": 5.986691
+    },
+    "insertion": {
+     "events": 109131,
+     "interval": [
+      6.200361,
+      6.274431
+     ],
+     "rate": 6.237313
+    },
+    "market": {
+     "events": 10644,
+     "interval": [
+      0.596848,
+      0.62002
+     ],
+     "rate": 0.608351
+    },
+    "opposite_regime": "large",
+    "seconds": 17496.476,
+    "spread": "one_tick",
+    "units": 50
+   },
+   {
+    "cancellation": {
+     "events": 1933,
+     "interval": [
+      13.354099,
+      14.606973
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 966,
+     "interval": [
+      6.548018,
+      7.435896
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1824,
+     "interval": [
+      12.584159,
+      13.801409
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 138.368,
+    "spread": "wider",
+    "units": 1
+   },
+   {
+    "cancellation": {
+     "events": 1655,
+     "interval": [
+      29.956553,
+      33.006626
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 349,
+     "interval": [
+      5.955156,
+      7.366576
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 578,
+     "interval": [
+      10.107682,
+      11.918282
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 52.617,
+    "spread": "wider",
+    "units": 2
+   },
+   {
+    "cancellation": {
+     "events": 406,
+     "interval": [
+      23.011862,
+      28.022744
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 147,
+     "interval": [
+      7.777693,
+      10.819884
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 198,
+     "interval": [
+      10.732418,
+      14.252078
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 15.968,
+    "spread": "wider",
+    "units": 3
+   },
+   {
+    "cancellation": {
+     "events": 290,
+     "interval": [
+      26.167335,
+      33.054196
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 114,
+     "interval": [
+      9.553031,
+      13.912514
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 99,
+     "interval": [
+      8.174098,
+      12.244433
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 9.844,
+    "spread": "wider",
+    "units": 4
+   },
+   {
+    "cancellation": {
+     "events": 163,
+     "interval": [
+      22.232267,
+      30.408499
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 64,
+     "interval": [
+      7.886878,
+      13.077628
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 94,
+     "interval": [
+      12.155131,
+      18.407089
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 6.249,
+    "spread": "wider",
+    "units": 5
+   },
+   {
+    "cancellation": {
+     "events": 115,
+     "interval": [
+      20.702062,
+      30.098853
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 73,
+     "interval": [
+      12.47657,
+      20.013532
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 45,
+     "interval": [
+      7.156935,
+      13.129219
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 4.586,
+    "spread": "wider",
+    "units": 6
+   },
+   {
+    "cancellation": {
+     "events": 198,
+     "interval": [
+      26.182995,
+      34.769619
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 65,
+     "interval": [
+      7.664181,
+      12.657288
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 74,
+     "interval": [
+      8.877279,
+      14.193067
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 6.545,
+    "spread": "wider",
+    "units": 7
+   },
+   {
+    "cancellation": {
+     "events": 42,
+     "interval": [
+      15.203864,
+      28.515144
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 55,
+     "interval": [
+      20.81109,
+      35.95801
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 26,
+     "interval": [
+      8.530697,
+      19.13474
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 1.991,
+    "spread": "wider",
+    "units": 8
+   },
+   {
+    "cancellation": {
+     "events": 76,
+     "interval": [
+      26.976195,
+      42.854828
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 44,
+     "interval": [
+      14.402986,
+      26.610647
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 47,
+     "interval": [
+      15.557806,
+      28.156835
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 2.22,
+    "spread": "wider",
+    "units": 9
+   },
+   {
+    "cancellation": {
+     "events": 50,
+     "interval": [
+      30.177453,
+      53.60304
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 33,
+     "interval": [
+      18.471668,
+      37.685682
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 28,
+     "interval": [
+      15.129641,
+      32.907122
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 1.23,
+    "spread": "wider",
+    "units": 10
+   },
+   {
+    "cancellation": {
+     "events": 43,
+     "interval": [
+      15.504909,
+      28.85846
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 29,
+     "interval": [
+      9.676709,
+      20.751146
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 88,
+     "interval": [
+      35.165119,
+      54.018491
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 2.007,
+    "spread": "wider",
+    "units": 11
+   },
+   {
+    "cancellation": {
+     "events": 33,
+     "interval": [
+      13.366569,
+      27.270318
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 33,
+     "interval": [
+      13.366569,
+      27.270318
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 31,
+     "interval": [
+      12.39408,
+      25.892074
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 1.699,
+    "spread": "wider",
+    "units": 12
+   },
+   {
+    "cancellation": {
+     "events": 43,
+     "interval": [
+      25.304431,
+      47.097788
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 33,
+     "interval": [
+      18.471082,
+      37.684487
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 35,
+     "interval": [
+      19.82342,
+      39.580945
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 1.23,
+    "spread": "wider",
+    "units": 13
+   },
+   {
+    "cancellation": {
+     "events": 34,
+     "interval": [
+      12.251711,
+      24.721762
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 25,
+     "interval": [
+      8.418272,
+      19.202786
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 31,
+     "interval": [
+      10.959733,
+      22.895625
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 1.922,
+    "spread": "wider",
+    "units": 14
+   },
+   {
+    "cancellation": {
+     "events": 35,
+     "interval": [
+      47.81119,
+      95.463451
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 11,
+     "interval": [
+      10.769156,
+      38.600028
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 14,
+     "interval": [
+      15.010738,
+      46.067384
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.51,
+    "spread": "wider",
+    "units": 15
+   },
+   {
+    "cancellation": {
+     "events": 26,
+     "interval": [
+      28.811648,
+      64.625833
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 18,
+     "interval": [
+      18.097021,
+      48.258585
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 6,
+     "interval": [
+      3.735278,
+      22.154002
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.589,
+    "spread": "wider",
+    "units": 16
+   },
+   {
+    "cancellation": {
+     "events": 31,
+     "interval": [
+      44.033432,
+      91.988823
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 17,
+     "interval": [
+      20.703068,
+      56.902182
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      0.506353,
+      15.103635
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.478,
+    "spread": "wider",
+    "units": 17
+   },
+   {
+    "cancellation": {
+     "events": 21,
+     "interval": [
+      58.806133,
+      145.216692
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 19,
+     "interval": [
+      51.748628,
+      134.224459
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      4.930313,
+      46.33071
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.221,
+    "spread": "wider",
+    "units": 18
+   },
+   {
+    "cancellation": {
+     "events": 24,
+     "interval": [
+      53.064351,
+      123.229627
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 15,
+     "interval": [
+      28.971086,
+      85.374394
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      3.760945,
+      35.342025
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.29,
+    "spread": "wider",
+    "units": 19
+   },
+   {
+    "cancellation": {
+     "events": 13,
+     "interval": [
+      27.023571,
+      86.788327
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 11,
+     "interval": [
+      21.437703,
+      76.839441
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      2.41532,
+      34.227774
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.256,
+    "spread": "wider",
+    "units": 20
+   },
+   {
+    "cancellation": {
+     "events": 23,
+     "interval": [
+      55.000291,
+      130.187079
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 19,
+     "interval": [
+      43.152292,
+      111.927472
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 6,
+     "interval": [
+      8.306214,
+      49.264303
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.265,
+    "spread": "wider",
+    "units": 21
+   },
+   {
+    "cancellation": {
+     "events": 36,
+     "interval": [
+      76.676157,
+      151.561943
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 14,
+     "interval": [
+      23.275758,
+      71.432415
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 7,
+     "interval": [
+      8.558535,
+      43.859649
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.329,
+    "spread": "wider",
+    "units": 22
+   },
+   {
+    "cancellation": {
+     "events": 28,
+     "interval": [
+      21.979651,
+      47.805964
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 16,
+     "interval": [
+      10.803747,
+      30.694586
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 10,
+     "interval": [
+      5.664953,
+      21.725144
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.847,
+    "spread": "wider",
+    "units": 23
+   },
+   {
+    "cancellation": {
+     "events": 12,
+     "interval": [
+      27.50823,
+      92.993971
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 9,
+     "interval": [
+      18.25744,
+      75.795018
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      2.744677,
+      38.895128
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.225,
+    "spread": "wider",
+    "units": 24
+   },
+   {
+    "cancellation": {
+     "events": 20,
+     "interval": [
+      46.478744,
+      117.51735
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 16,
+     "interval": [
+      34.794353,
+      98.854431
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.096324,
+      21.197771
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.263,
+    "spread": "wider",
+    "units": 25
+   },
+   {
+    "cancellation": {
+     "events": 19,
+     "interval": [
+      74.703297,
+      193.763778
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 10,
+     "interval": [
+      31.316006,
+      120.097147
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.165336,
+      36.385292
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.153,
+    "spread": "wider",
+    "units": 26
+   },
+   {
+    "cancellation": {
+     "events": 13,
+     "interval": [
+      33.162231,
+      106.503118
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 10,
+     "interval": [
+      22.974123,
+      88.105955
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      2.963983,
+      42.002937
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.209,
+    "spread": "wider",
+    "units": 27
+   },
+   {
+    "cancellation": {
+     "events": 19,
+     "interval": [
+      54.841057,
+      142.245533
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 7,
+     "interval": [
+      13.492385,
+      69.143988
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 4,
+     "interval": [
+      5.224942,
+      49.099371
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.209,
+    "spread": "wider",
+    "units": 28
+   },
+   {
+    "cancellation": {
+     "events": 25,
+     "interval": [
+      149.333867,
+      340.64309
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 7,
+     "interval": [
+      25.977377,
+      133.125424
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.233691,
+      51.427864
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.108,
+    "spread": "wider",
+    "units": 29
+   },
+   {
+    "cancellation": {
+     "events": 20,
+     "interval": [
+      64.60793,
+      163.355376
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 13,
+     "interval": [
+      36.607236,
+      117.567024
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      1.280941,
+      38.208273
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.189,
+    "spread": "wider",
+    "units": 30
+   },
+   {
+    "cancellation": {
+     "events": 17,
+     "interval": [
+      59.88104,
+      164.582457
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 7,
+     "interval": [
+      17.017554,
+      87.209308
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.153089,
+      33.689947
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.165,
+    "spread": "wider",
+    "units": 31
+   },
+   {
+    "cancellation": {
+     "events": 19,
+     "interval": [
+      94.085087,
+      244.03584
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 7,
+     "interval": [
+      23.147479,
+      118.623136
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.208233,
+      45.825465
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.122,
+    "spread": "wider",
+    "units": 32
+   },
+   {
+    "cancellation": {
+     "events": 13,
+     "interval": [
+      81.255018,
+      260.956894
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 4,
+     "interval": [
+      12.793649,
+      120.223373
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      7.262433,
+      102.916761
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.085,
+    "spread": "wider",
+    "units": 33
+   },
+   {
+    "cancellation": {
+     "events": 11,
+     "interval": [
+      88.102433,
+      315.786714
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 7,
+     "interval": [
+      45.154797,
+      231.40333
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      9.92623,
+      140.665732
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.062,
+    "spread": "wider",
+    "units": 34
+   },
+   {
+    "cancellation": {
+     "events": 6,
+     "interval": [
+      22.59535,
+      134.013423
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 5,
+     "interval": [
+      16.659857,
+      119.737833
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      2.485498,
+      74.138141
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.097,
+    "spread": "wider",
+    "units": 35
+   },
+   {
+    "cancellation": {
+     "events": 11,
+     "interval": [
+      63.2207,
+      226.60279
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 5,
+     "interval": [
+      18.691486,
+      134.339571
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      2.788598,
+      83.179107
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.087,
+    "spread": "wider",
+    "units": 36
+   },
+   {
+    "cancellation": {
+     "events": 8,
+     "interval": [
+      79.078491,
+      360.911925
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 2,
+     "interval": [
+      5.545592,
+      165.415507
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      84.460103
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.044,
+    "spread": "wider",
+    "units": 37
+   },
+   {
+    "cancellation": {
+     "events": 11,
+     "interval": [
+      92.883174,
+      332.922386
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 4,
+     "interval": [
+      18.435112,
+      173.236839
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      62.397528
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.059,
+    "spread": "wider",
+    "units": 38
+   },
+   {
+    "cancellation": {
+     "events": 8,
+     "interval": [
+      52.353001,
+      238.937568
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 4,
+     "interval": [
+      16.52012,
+      155.241446
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 2,
+     "interval": [
+      3.671395,
+      109.511424
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.066,
+    "spread": "wider",
+    "units": 39
+   },
+   {
+    "cancellation": {
+     "events": 7,
+     "interval": [
+      99.359684,
+      509.185361
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 3,
+     "interval": [
+      21.841911,
+      309.524204
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      0.893833,
+      196.704091
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.028,
+    "spread": "wider",
+    "units": 40
+   },
+   {
+    "cancellation": {
+     "events": 6,
+     "interval": [
+      126.990845,
+      753.18496
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 0,
+     "interval": [
+      0.0,
+      212.750415
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      212.750415
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.017,
+    "spread": "wider",
+    "units": 41
+   },
+   {
+    "cancellation": {
+     "events": 13,
+     "interval": [
+      139.182283,
+      446.994871
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 1,
+     "interval": [
+      0.509075,
+      112.031114
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      74.173677
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.05,
+    "spread": "wider",
+    "units": 42
+   },
+   {
+    "cancellation": {
+     "events": 15,
+     "interval": [
+      361.838899,
+      1066.296822
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 2,
+     "interval": [
+      10.439155,
+      311.382108
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 1,
+     "interval": [
+      1.091191,
+      240.136341
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.023,
+    "spread": "wider",
+    "units": 43
+   },
+   {
+    "cancellation": {
+     "events": 8,
+     "interval": [
+      38.707507,
+      176.659934
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 4,
+     "interval": [
+      12.214251,
+      114.778701
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      41.34171
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.089,
+    "spread": "wider",
+    "units": 44
+   },
+   {
+    "cancellation": {
+     "events": 9,
+     "interval": [
+      230.436928,
+      956.649502
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 3,
+     "interval": [
+      34.642036,
+      490.916237
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      206.555768
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.018,
+    "spread": "wider",
+    "units": 45
+   },
+   {
+    "cancellation": {
+     "events": 7,
+     "interval": [
+      60.993521,
+      312.571526
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 2,
+     "interval": [
+      5.249215,
+      156.575087
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      79.946241
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.046,
+    "spread": "wider",
+    "units": 46
+   },
+   {
+    "cancellation": {
+     "events": 10,
+     "interval": [
+      51.521216,
+      197.584297
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 0,
+     "interval": [
+      0.0,
+      39.632982
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 3,
+     "interval": [
+      6.646956,
+      94.194777
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.093,
+    "spread": "wider",
+    "units": 47
+   },
+   {
+    "cancellation": {
+     "events": 7,
+     "interval": [
+      111.876413,
+      573.329439
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 0,
+     "interval": [
+      0.0,
+      146.640144
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      146.640144
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.025,
+    "spread": "wider",
+    "units": 48
+   },
+   {
+    "cancellation": {
+     "events": 3,
+     "interval": [
+      16.102866,
+      228.195551
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 2,
+     "interval": [
+      6.30425,
+      188.044968
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 0,
+     "interval": [
+      0.0,
+      96.014562
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 0.038,
+    "spread": "wider",
+    "units": 49
+   },
+   {
+    "cancellation": {
+     "events": 144,
+     "interval": [
+      109.315688,
+      152.60586
+     ],
+     "rate": 13.969997
+    },
+    "insertion": {
+     "events": 47,
+     "interval": [
+      31.085684,
+      56.259507
+     ],
+     "rate": 6.981385
+    },
+    "market": {
+     "events": 14,
+     "interval": [
+      6.889697,
+      21.14422
+     ],
+     "rate": 13.182243
+    },
+    "opposite_regime": "large",
+    "seconds": 1.111,
+    "spread": "wider",
+    "units": 50
+   }
+  ],
+  "depletion_distance_ticks": {
+   "1": 33396,
+   "10": 9332,
+   "2": 19055,
+   "3": 17725,
+   "4": 16225,
+   "5": 13068,
+   "6": 12343,
+   "7": 11073,
+   "8": 10616,
+   "9": 9874
+  },
+  "depletion_new_size_units_median": 1.0,
+  "inside_insertions": 338692,
+  "inside_rate_per_side_per_s": [
+   149.645107,
+   81.24759,
+   81.543659,
+   67.622843
+  ],
+  "regime_small_max_units": 7.0,
+  "regime_usual_max_units": 21.0,
+  "size_units_mean": {
+   "cancellation": 1.66034,
+   "insertion": 1.770972,
+   "market": 1.636828
+  }
+ },
+ "models": {
+  "empirical": {
+   "criteria_test": {
+    "all_pass": false,
+    "ofi_r2_difference": -0.239608,
+    "ofi_r2_pass": false,
+    "passed": 1,
+    "response_pass": false,
+    "response_ratio": 0.056413,
+    "rv_1s_ratio": 0.199598,
+    "rv_60s_ratio": 0.165818,
+    "rv_pass": false,
+    "sign_autocorrelation_10_data": 0.137428,
+    "sign_autocorrelation_10_model": 0.000279,
+    "size_distribution_pass": true,
+    "size_tv": 0.135754,
+    "size_tv_limit": 0.137273,
+    "size_tv_train_test": 0.068636,
+    "wide_spread_pass": false,
+    "wide_spread_ratio": 0.063812
+   },
+   "criteria_train": {
+    "all_pass": false,
+    "ofi_r2_difference": -0.356155,
+    "ofi_r2_pass": false,
+    "passed": 0,
+    "response_pass": false,
+    "response_ratio": 0.015792,
+    "rv_1s_ratio": 0.041309,
+    "rv_60s_ratio": 0.029999,
+    "rv_pass": false,
+    "sign_autocorrelation_10_data": 0.278553,
+    "sign_autocorrelation_10_model": 0.000768,
+    "size_distribution_pass": false,
+    "size_tv": 0.156141,
+    "size_tv_limit": 0.1,
+    "size_tv_train_test": 0.0,
+    "wide_spread_pass": false,
+    "wide_spread_ratio": 0.173171
+   },
+   "rows": [
+    13785948,
+    14000054
+   ],
+   "test": {
+    "aggressive_orders": 563633,
+    "observed_hours": 141.129465,
+    "ofi_r2_1s": 0.022836,
+    "ofi_r2_1s_ci": [
+     0.019769,
+     0.025801
+    ],
+    "response_1": 0.170348,
+    "response_1_ci": [
+     0.144363,
+     0.195707
+    ],
+    "rv_1s": 12.960418,
+    "rv_1s_ci": [
+     11.298916,
+     14.609931
+    ],
+    "rv_60s": 13.269826,
+    "rv_60s_ci": [
+     11.218386,
+     15.427457
+    ],
+    "sign_autocorrelation_10": 0.000279,
+    "sign_autocorrelation_10_ci": [
+     -0.002153,
+     0.002838
+    ],
+    "size_distribution": [
+     0.227454,
+     0.122018,
+     0.15042,
+     0.164401,
+     0.138379,
+     0.197329
+    ],
+    "size_median": 2053525.026457,
+    "wide_spread_share": 0.001545,
+    "wide_spread_share_ci": [
+     0.00134,
+     0.001741
+    ]
+   },
+   "train": {
+    "aggressive_orders": 602963,
+    "observed_hours": 143.984273,
+    "ofi_r2_1s": 0.010525,
+    "ofi_r2_1s_ci": [
+     0.008323,
+     0.012678
+    ],
+    "response_1": 0.070165,
+    "response_1_ci": [
+     0.054911,
+     0.086403
+    ],
+    "rv_1s": 6.142411,
+    "rv_1s_ci": [
+     4.853557,
+     7.419541
+    ],
+    "rv_60s": 6.133518,
+    "rv_60s_ci": [
+     4.792111,
+     7.664415
+    ],
+    "sign_autocorrelation_10": 0.000768,
+    "sign_autocorrelation_10_ci": [
+     -0.001678,
+     0.003455
+    ],
+    "size_distribution": [
+     0.254669,
+     0.102224,
+     0.142439,
+     0.142028,
+     0.181351,
+     0.17729
+    ],
+    "size_median": 7542233.958476,
+    "wide_spread_share": 0.00075,
+    "wide_spread_share_ci": [
+     0.0006,
+     0.000909
+    ]
+   }
+  },
+  "unit": {
+   "criteria_test": {
+    "all_pass": false,
+    "ofi_r2_difference": -0.185652,
+    "ofi_r2_pass": false,
+    "passed": 0,
+    "response_pass": false,
+    "response_ratio": 0.287571,
+    "rv_1s_ratio": 0.354213,
+    "rv_60s_ratio": 0.286667,
+    "rv_pass": false,
+    "sign_autocorrelation_10_data": 0.137428,
+    "sign_autocorrelation_10_model": 0.037612,
+    "size_distribution_pass": false,
+    "size_tv": 0.157008,
+    "size_tv_limit": 0.137273,
+    "size_tv_train_test": 0.068636,
+    "wide_spread_pass": false,
+    "wide_spread_ratio": 0.117335
+   },
+   "criteria_train": {
+    "all_pass": false,
+    "ofi_r2_difference": -0.293556,
+    "ofi_r2_pass": false,
+    "passed": 1,
+    "response_pass": false,
+    "response_ratio": 0.193163,
+    "rv_1s_ratio": 0.157962,
+    "rv_60s_ratio": 0.117098,
+    "rv_pass": false,
+    "sign_autocorrelation_10_data": 0.278553,
+    "sign_autocorrelation_10_model": 0.041964,
+    "size_distribution_pass": false,
+    "size_tv": 0.165159,
+    "size_tv_limit": 0.1,
+    "size_tv_train_test": 0.0,
+    "wide_spread_pass": true,
+    "wide_spread_ratio": 0.641869
+   },
+   "rows": [
+    18386835,
+    18045049
+   ],
+   "test": {
+    "aggressive_orders": 310439,
+    "observed_hours": 141.129481,
+    "ofi_r2_1s": 0.076792,
+    "ofi_r2_1s_ci": [
+     0.072402,
+     0.080956
+    ],
+    "response_1": 0.868368,
+    "response_1_ci": [
+     0.839927,
+     0.896065
+    ],
+    "rv_1s": 23.000007,
+    "rv_1s_ci": [
+     22.107674,
+     23.913107
+    ],
+    "rv_60s": 22.940916,
+    "rv_60s_ci": [
+     21.78852,
+     24.047752
+    ],
+    "sign_autocorrelation_10": 0.037612,
+    "sign_autocorrelation_10_ci": [
+     0.033964,
+     0.041445
+    ],
+    "size_distribution": [
+     0.096284,
+     0.165085,
+     0.238187,
+     0.279777,
+     0.17382,
+     0.046848
+    ],
+    "size_median": 138038.42646,
+    "wide_spread_share": 0.00284,
+    "wide_spread_share_ci": [
+     0.002782,
+     0.002902
+    ]
+   },
+   "train": {
+    "aggressive_orders": 317293,
+    "observed_hours": 143.984251,
+    "ofi_r2_1s": 0.073124,
+    "ofi_r2_1s_ci": [
+     0.069436,
+     0.077755
+    ],
+    "response_1": 0.858214,
+    "response_1_ci": [
+     0.831569,
+     0.884648
+    ],
+    "rv_1s": 23.488149,
+    "rv_1s_ci": [
+     22.657253,
+     24.362244
+    ],
+    "rv_60s": 23.941849,
+    "rv_60s_ci": [
+     22.723098,
+     25.10906
+    ],
+    "sign_autocorrelation_10": 0.041964,
+    "sign_autocorrelation_10_ci": [
+     0.038158,
+     0.045708
+    ],
+    "size_distribution": [
+     0.096256,
+     0.16491,
+     0.236733,
+     0.279816,
+     0.176991,
+     0.045293
+    ],
+    "size_median": 138038.42646,
+    "wide_spread_share": 0.00278,
+    "wide_spread_share_ci": [
+     0.002727,
+     0.002833
+    ]
+   }
+  }
+ },
+ "sensitivity_ambiguous_as_market": {
+  "aes": 7271.866596,
+  "cancel_events": 8441652,
+  "cancel_events_main": 8613637,
+  "market_events": 504235,
+  "market_events_main": 332250
+ },
+ "test_days": [
+  "2026-06-01",
+  "2026-07-01",
+  "2026-08-01",
+  "2026-09-01",
+  "2026-10-01",
+  "2026-11-01"
+ ],
+ "train_days": [
+  "2025-12-01",
+  "2026-01-01",
+  "2026-02-01",
+  "2026-03-01",
+  "2026-04-01",
+  "2026-05-01"
+ ]
+}

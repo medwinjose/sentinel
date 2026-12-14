@@ -1,0 +1,31 @@
+{
+ "aes_relative_error": 0.0,
+ "classification": {
+  "confusion": {
+   "C->C": 8219528,
+   "C->M": 2149,
+   "L->L": 9544193,
+   "M->M": 294681,
+   "depletion_C->depletion_C": 91755,
+   "depletion_C->depletion_M": 493,
+   "depletion_M->depletion_M": 22943,
+   "inside->inside": 213302
+  },
+  "correct_share": 0.999856,
+  "events": 18389044,
+  "r3_pass": true,
+  "unmatched_classified": 0
+ },
+ "estimated_aes": 7271.866596,
+ "rates": {
+  "cells_100": 600,
+  "cells_1000": 410,
+  "coverage_95": 0.955,
+  "max_relative_error_1000": 0.087087,
+  "r1_pass": true,
+  "r2_pass": true,
+  "share_within_5_percent": 0.992683
+ },
+ "simulated_rows": 18389092,
+ "true_aes": 7271.866596
+}

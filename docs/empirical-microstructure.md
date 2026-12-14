@@ -595,6 +595,78 @@ variance of the mid change, measured on one instrument over six days; no cost, l
 position enters, and a predictor that ranks the direction well can still lose money once the
 spread is paid.
 
+## A queue-reactive model of the touch
+
+```bash
+python -m sentinel_analysis.empirical.queue_reactive --recovery --out docs/evidence/queue-reactive-recovery.json
+python -m sentinel_analysis.empirical.queue_reactive \
+    --processed data/processed/tardis/deribit --out docs/evidence/queue-reactive.json
+python -m sentinel_analysis.empirical.plot_queue_reactive \
+    --json docs/evidence/queue-reactive.json --out docs/figures/queue-reactive.svg
+```
+
+The real-data run takes about three minutes on four workers and the recovery check about two;
+the simulations are seeded per segment, so results do not depend on the number of workers.
+
+The queue-reactive model of Huang, Lehalle and Rosenbaum (arXiv:1312.0563) treats the order
+book as a Markov jump process in which the arrival rates of limit orders, cancellations and
+market orders at a queue depend on the queue's own size and the size of the queue opposite. It
+is fitted here to the touch only, because the pipeline stores no deeper levels; that is a
+deviation from the paper, which models three queues a side.
+
+**Method, fixed before the estimation.** Sizes are counted in units of the average event size
+(AES: the mean size of insertions, cancellations and market orders at the touch on the training
+days, 7,272 USD). Each change of a touch between consecutive book updates is an insertion (size
+up), a market order (size down, with an aggressive order of the hitting side in the same
+exchange millisecond and of at least that size), or a cancellation (size down otherwise); a
+touch that empties moves the price, and the new touch's distance and size are drawn from those
+observed after emptying; an insertion inside a spread of two ticks or more opens a new touch
+at an observed distance and size. Rates are the maximum-likelihood estimates, events divided by
+time spent, in cells of (touch size 1 to 50 units, opposite touch small, usual or large, spread
+one tick or wider), bid and ask pooled. The model is simulated over the same segments as the
+data and its output read by the same statistics code. Two versions were compared: jumps of one
+unit, as in the paper, and jumps drawn from the observed size changes; the version passing more
+criteria on the training days is the main one (one-unit jumps).
+
+**The estimator recovers known rates.** On data simulated from rates fitted to the training
+days, 99.3 % of the 410 cells with at least 1,000 events are recovered within 5 %, the 95 %
+Poisson intervals cover the true rate in 95.5 % of 600 cells, and 99.99 % of simulated events
+are classified correctly. One rule was changed after a first recovery run, before any
+real-data validation: a size decrease within 20 ms of a market order but not in its millisecond
+was first counted as a market order, which inflated market-order rates by up to 70 %; it now
+counts as a cancellation (the other rule is reported as a sensitivity).
+
+**Held out, the model fails.** Statistics of the model simulated over the test days' segments
+against the test days (95 % block-bootstrap intervals for the data; criteria fixed beforehand):
+
+| Statistic | Data, test days | One-unit model | Criterion | Holds |
+|---|---|---|---|---|
+| Touch-size distribution, distance to the data (training to test days: 0.069) | — | 0.157 | ≤ 0.137 | No |
+| Time with a spread of two ticks or more | 2.4 % [1.3, 4.2] | 0.28 % | ratio 0.5 to 2 | No |
+| OFI R² at 1 s | 0.262 [0.237, 0.288] | 0.077 | within 0.10 | No |
+| Mid variance at 1 s, ticks²/s | 64.9 [55.3, 74.6] | 23.0 | ratio 0.5 to 2 | No |
+| Mid variance at 60 s, ticks²/s | 80.0 [69.8, 90.7] | 22.9 | ratio 0.5 to 2 | No |
+| Response to an aggressive order R(1), ticks | 3.02 [2.88, 3.17] | 0.87 | ratio 0.67 to 1.5 | No |
+| Sign autocorrelation at lag 10 | 0.137 [0.117, 0.158] | 0.038 | reported only | — |
+
+The model with observed jump sizes matches the touch-size distribution (distance 0.136) and
+fails the rest by more; its touch grows without bound. At every touch size from one to twelve
+units, insertions arrive faster than cancellations and market orders together (at one unit,
+5.3 against 4.3 and 0.6 per second): the fitted touch tends to grow, so it empties, and the price
+moves, too rarely. A Markov model of the touch alone, driven by its own events, gives about a
+third of the mid's variance and of its response to an aggressive order. The paper also needs a
+source of price moves from outside the queues; here the deeper queues are not modelled either.
+The model has no memory of order signs, so the persistence of aggressive-order signs is absent,
+as expected. A version for the simulator is not written: the method required the model to pass
+on the test days first.
+
+For comparison, the simulator's agent model in its standard configuration (20 runs, 71 simulated
+hours, its own ticks; seeds 3000 to 3019) has a spread of two ticks or more 45 % of the time,
+an OFI R² of 0.089 at 1 s, and a mid variance that falls from 4.3 ticks²/s at 1 s to 1.2 at
+60 s: its mid reverts within a minute, while the data's variance rises with the interval.
+
+![Touch intensities and held-out validation](figures/queue-reactive.svg)
+
 ## Data properties found here
 
 - **Trades inside the recorded spread.** 9.3 % of aggressive orders (66,878 of 722,697) print

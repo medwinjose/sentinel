@@ -112,7 +112,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 259 Rust tests and 177 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 259 Rust tests and 194 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -318,6 +318,12 @@ Planned:
   The univariate calibration recovers known parameters from simulated data, but its fit to 5,000
   Binance trades over 24 minutes was rejected by its goodness-of-fit tests. Exchange data is not
   included in the repository.
+- A queue-reactive model of the touch (rates of insertions, cancellations and market orders that
+  depend on the sizes of the two best queues), fitted to six days of Deribit data, fails on the
+  six held-out days: it gives about a third of the mid's variance (23 against 65 ticks² per
+  second at 1 s) and of its response to an aggressive order, and a quarter of the variance that
+  order-flow imbalance explains
+  ([details](docs/empirical-microstructure.md#a-queue-reactive-model-of-the-touch)).
 - The level-2 replay disagrees with every one of the 147 mid-day snapshots in the 12 days of
   Deribit data: each follows a receive gap of at least 0.39 s in which nothing was received, so the
   book is trusted only between snapshots, and no sequence numbers exist to detect a lost
