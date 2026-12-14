@@ -56,6 +56,9 @@ pub const SN_SERIES_MIDS: u32 = 0;
 pub const SN_SERIES_OFI: u32 = 1;
 pub const SN_SERIES_BID_DEPTH: u32 = 2;
 pub const SN_SERIES_ASK_DEPTH: u32 = 3;
+/// Number of two-sided samples with a spread of k ticks, k = 0 … 50 (the
+/// last entry counts 50 ticks or more), as floating-point counts.
+pub const SN_SERIES_SPREAD_COUNTS: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -678,11 +681,16 @@ pub unsafe extern "C" fn sn_sim_series(
         }
         // SAFETY: by the caller's contract.
         let shape = unsafe { &(*sim).result.book_shape };
-        let src = match series {
+        let counts: Vec<f64>;
+        let src: &[f64] = match series {
             SN_SERIES_MIDS => &shape.mids,
             SN_SERIES_OFI => &shape.ofi,
             SN_SERIES_BID_DEPTH => &shape.bid_depth,
             SN_SERIES_ASK_DEPTH => &shape.ask_depth,
+            SN_SERIES_SPREAD_COUNTS => {
+                counts = shape.spread_counts.iter().map(|&n| n as f64).collect();
+                &counts
+            }
             _ => return SN_INVALID_ARGUMENT,
         };
         // SAFETY: by the caller's contract.

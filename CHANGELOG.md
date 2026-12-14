@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The engine's C interface returns a run's spread counts (`SN_SERIES_SPREAD_COUNTS`), and
+  `sentinel_analysis.engine.SimulationResult` has `spread_counts`.
 - Byzantine-fault-tolerant ordering (`engine/crates/bft`, crate `sentinel-bft`): a PBFT-style
   protocol among 3f + 1 replicas of the gateway state with Ed25519 signatures on every message,
   client request and reply (`ed25519-dalek` 2.2, strict verification) and SHA-256 checkpoints of

@@ -50,6 +50,7 @@ struct Run {
     mids: Vec<f64>,
     ofi: Vec<f64>,
     bid_depth: Vec<f64>,
+    spread_counts: Vec<f64>,
     lifetimes_noise: Option<Vec<u64>>,
 }
 
@@ -101,6 +102,7 @@ fn run_c(cfg: &SnSimConfig) -> Run {
         mids: series(sim, SN_SERIES_MIDS),
         ofi: series(sim, SN_SERIES_OFI),
         bid_depth: series(sim, SN_SERIES_BID_DEPTH),
+        spread_counts: series(sim, SN_SERIES_SPREAD_COUNTS),
         lifetimes_noise,
     };
     unsafe { sn_sim_free(sim) };
@@ -206,6 +208,13 @@ fn assert_same(c: &Run, r: &SimResult) {
     assert_eq!(bits(&c.mids), bits(&r.book_shape.mids));
     assert_eq!(bits(&c.ofi), bits(&r.book_shape.ofi));
     assert_eq!(bits(&c.bid_depth), bits(&r.book_shape.bid_depth));
+    let counts: Vec<f64> = r
+        .book_shape
+        .spread_counts
+        .iter()
+        .map(|&n| n as f64)
+        .collect();
+    assert_eq!(bits(&c.spread_counts), bits(&counts));
     assert_eq!(
         c.lifetimes_noise,
         r.stats.agent(1).map(|a| a.cancel_lifetimes_us.clone())

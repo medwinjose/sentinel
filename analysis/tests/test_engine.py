@@ -98,6 +98,9 @@ def test_result_shapes_and_options():
     assert 3 not in set(r.agents["agent_id"])
     assert len(r.mids) == len(r.ofi) > 0
     assert len(r.bid_depth) == len(r.ask_depth) == 21
+    # One count per two-sided sample, by spread 0 … 50 ticks.
+    assert len(r.spread_counts) == 51
+    assert 0 < r.spread_counts.sum() <= len(r.mids)
     assert r.cancel_lifetimes_us[1].dtype == np.uint64
     # One lifetime per cancel of the noise trader; none kept for the market maker.
     by_id = r.agents.set_index("agent_id")

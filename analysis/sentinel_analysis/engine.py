@@ -43,7 +43,7 @@ _OK, _EMPTY, _NOT_FOUND = 0, 3, 13
 
 PRESETS = {"standard": 0, "adaptive": 1, "adaptive_vs_mm": 2}
 SPOOFER_MODES = {"preset": 0, "absent": 1, "no_layering": 2}
-_SERIES = {"mids": 0, "ofi": 1, "bid_depth": 2, "ask_depth": 3}
+_SERIES = {"mids": 0, "ofi": 1, "bid_depth": 2, "ask_depth": 3, "spread_counts": 4}
 
 
 class Side(enum.IntEnum):
@@ -410,6 +410,7 @@ class SimulationResult:
     ofi: np.ndarray
     bid_depth: np.ndarray
     ask_depth: np.ndarray
+    spread_counts: np.ndarray  # two-sided samples by spread, 0 … 50 ticks (last: ≥ 50)
     cancel_lifetimes_us: dict[int, np.ndarray] = field(default_factory=dict)
 
 
