@@ -112,7 +112,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 259 Rust tests and 194 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 266 Rust tests and 203 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -324,6 +324,11 @@ Planned:
   second at 1 s) and of its response to an aggressive order, and a quarter of the variance that
   order-flow imbalance explains
   ([details](docs/empirical-microstructure.md#a-queue-reactive-model-of-the-touch)).
+- A configuration of the agent model with its arrival rates, order sizes, placement, lifetimes
+  and imbalance reactions estimated from six days of Deribit data matches the data's total depth
+  but fails on the six held-out days: the spread is wider than one tick in 79 % of samples
+  (2.4 % in the data) and the mid's variance is a tenth of the data's
+  ([details](docs/stylised-facts.md#a-configuration-with-parameters-estimated-from-data)).
 - The level-2 replay disagrees with every one of the 147 mid-day snapshots in the 12 days of
   Deribit data: each follows a receive gap of at least 0.39 s in which nothing was received, so the
   book is trusted only between snapshots, and no sequence numbers exist to detect a lost

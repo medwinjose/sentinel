@@ -1,0 +1,222 @@
+{
+ "criteria_test": {
+  "all_pass": false,
+  "depth_profile": {
+   "limit": 0.343238352,
+   "pass": true,
+   "tv": 0.253805309,
+   "tv_train_test": 0.171619176
+  },
+  "next_level_gap": {
+   "log_limit": 0.693147181,
+   "pass": false,
+   "ratio": 0.395664271
+  },
+  "next_level_share": {
+   "difference": 0.007695928,
+   "limit": 0.1,
+   "pass": true
+  },
+  "ofi_r2_1s": {
+   "difference": -0.196070952,
+   "limit": 0.208472,
+   "pass": true
+  },
+  "passed": 4,
+  "rv_1s": {
+   "log_limit": 1.65709761,
+   "pass": false,
+   "ratio": 0.087361888
+  },
+  "rv_60s": {
+   "log_limit": 1.876027829,
+   "pass": false,
+   "ratio": 0.10345089
+  },
+  "total_depth": {
+   "log_limit": 0.693147181,
+   "pass": true,
+   "ratio": 0.816056015
+  },
+  "wide_spread": {
+   "log_limit": 3.459069039,
+   "pass": false,
+   "ratio": 32.850361356
+  }
+ },
+ "criteria_train": {
+  "all_pass": false,
+  "depth_profile": {
+   "limit": 0.1,
+   "pass": false,
+   "tv": 0.365061441,
+   "tv_train_test": 0.0
+  },
+  "next_level_gap": {
+   "log_limit": 0.693147181,
+   "pass": false,
+   "ratio": 0.323994069
+  },
+  "next_level_share": {
+   "difference": 0.023676197,
+   "limit": 0.1,
+   "pass": true
+  },
+  "ofi_r2_1s": {
+   "difference": -0.300306952,
+   "limit": 0.1,
+   "pass": false
+  },
+  "passed": 2,
+  "rv_1s": {
+   "log_limit": 0.693147181,
+   "pass": false,
+   "ratio": 0.038149411
+  },
+  "rv_60s": {
+   "log_limit": 0.693147181,
+   "pass": false,
+   "ratio": 0.040491136
+  },
+  "total_depth": {
+   "log_limit": 0.693147181,
+   "pass": true,
+   "ratio": 0.962374638
+  },
+  "wide_spread": {
+   "log_limit": 0.693147181,
+   "pass": false,
+   "ratio": 185.211286873
+  }
+ },
+ "data": {
+  "test": {
+   "depth_profile": [
+    0.324768544,
+    0.042448812,
+    0.027035139,
+    0.024837404,
+    0.02589465,
+    0.027398675,
+    0.028716969,
+    0.030794558,
+    0.03171031,
+    0.033772909,
+    0.033793324,
+    0.033746459,
+    0.034796875,
+    0.039401658,
+    0.037044219,
+    0.042274376,
+    0.037138643,
+    0.034694256,
+    0.036366741,
+    0.036194295,
+    0.037171186
+   ],
+   "mean_next_level_gap": 3.174472298,
+   "next_level_share": 0.992206963,
+   "ofi_r2_1s": 0.262444,
+   "ofi_r2_1s_ci": [
+    0.236613,
+    0.287724
+   ],
+   "rv_1s": 64.932655,
+   "rv_1s_ci": [
+    55.270205,
+    74.576992
+   ],
+   "rv_60s": 80.026306,
+   "rv_60s_ci": [
+    69.816881,
+    90.7208
+   ],
+   "total_depth_lots": 60536.343395506,
+   "wide_spread_share": 0.024192041
+  },
+  "train": {
+   "depth_profile": [
+    0.49638772,
+    0.034587783,
+    0.019804017,
+    0.017135992,
+    0.017291059,
+    0.017793936,
+    0.020747846,
+    0.023439309,
+    0.026063875,
+    0.026049752,
+    0.021421695,
+    0.023200835,
+    0.024681253,
+    0.025034341,
+    0.025941371,
+    0.026327514,
+    0.029779143,
+    0.029148616,
+    0.036205576,
+    0.02964129,
+    0.029317076
+   ],
+   "mean_next_level_gap": 3.876692168,
+   "next_level_share": 0.976226694,
+   "ofi_r2_1s": 0.36668,
+   "ofi_r2_1s_ci": [
+    0.344293,
+    0.389325
+   ],
+   "rv_1s": 148.695332,
+   "rv_1s_ci": [
+    124.86326,
+    178.796908
+   ],
+   "rv_60s": 204.459379,
+   "rv_60s_ci": [
+    175.219884,
+    242.819877
+   ],
+   "total_depth_lots": 51332.44911804,
+   "wide_spread_share": 0.004290868
+  }
+ },
+ "model": {
+  "depth_profile": [
+   0.164363069,
+   0.099293171,
+   0.07875657,
+   0.066066327,
+   0.057882706,
+   0.052097648,
+   0.048080908,
+   0.043140871,
+   0.040406989,
+   0.038226521,
+   0.036067392,
+   0.033935416,
+   0.032253705,
+   0.030664233,
+   0.029685971,
+   0.028023592,
+   0.026651139,
+   0.025794592,
+   0.024820074,
+   0.023190126,
+   0.02059898
+  ],
+  "mean_next_level_gap": 1.256025269,
+  "next_level_share": 0.999902891,
+  "ofi_r2_1s": 0.066373048,
+  "rv_1s": 5.67263931,
+  "rv_60s": 8.278792555,
+  "seeds": [
+   3100,
+   3119
+  ],
+  "simulated_hours": 15.0175,
+  "steps": 400000,
+  "total_depth_lots": 49401.047126501,
+  "wide_spread_share": 0.794717274
+ },
+ "note": "simulation (model) against Deribit data; the model in its own ticks and lots",
+ "parameters": "docs/evidence/agent-calibration.json"
+}
