@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use crate::consensus::{Action, Msg, Node, NodeConfig, Role};
 use crate::exchange::Exchange;
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
+use crate::linearizability::{self, History, Operation};
 use crate::protocol::{
     ClientMsg, FrameBuffer, LogoutReason, Report, Request, ServerMsg, SIDE_ASK, SIDE_BID,
 };
@@ -64,6 +65,19 @@ pub struct SimConfig {
     /// many events (a cluster that only exchanges messages).
     pub deadline_ms: u64,
     pub max_events: u64,
+    /// Each node's clock runs at a rate drawn uniformly from
+    /// [1 − skew, 1 + skew] and starts at an offset of 0 to 1 000 ms
+    /// (both 0 when `clock_skew` is 0); clients keep simulated time.
+    pub clock_skew: f64,
+    /// Check the clients' histories for linearizability against
+    /// [`linearizability::Model`], with this bound on the search.
+    pub check_history: bool,
+    pub history_limit: u64,
+    /// After this share of its logons, a client resends every request it
+    /// has no answer for, also those the server says it already has (which
+    /// the gateway must ignore as duplicates); otherwise it resends from
+    /// the number the server expects.
+    pub resend_all: f64,
 }
 
 impl SimConfig {
@@ -91,6 +105,10 @@ impl SimConfig {
             tick_ms: 5,
             deadline_ms: 120_000,
             max_events: 2_000_000,
+            clock_skew: 0.0,
+            check_history: true,
+            history_limit: 5_000_000,
+            resend_all: 0.0,
         }
     }
 }
@@ -140,6 +158,16 @@ pub struct SimReport {
     pub peer_bytes: u64,
     /// Time from a request's first sending to its answer, per request.
     pub latency_ms: Vec<u64>,
+    /// The clients' operations and reports; FNV-1a over them; the history
+    /// check's work (operations applied to the model, undone) and time.
+    pub history: History,
+    pub history_digest: u64,
+    pub check_applied: u64,
+    pub check_backtracks: u64,
+    pub check_us: u64,
+    /// Requests resent below the number the server expected (duplicates
+    /// the gateway must ignore).
+    pub duplicate_resends: u64,
     /// Everything that did not hold; empty for a passing run.
     pub violations: Vec<String>,
 }
@@ -238,6 +266,9 @@ struct Client {
     next_ord: u64,
     acked: Vec<u64>,
     reports: Vec<Report>,
+    /// Per request number − 1: the request, the event that first sent it
+    /// and the event at which its answer arrived.
+    ops: Vec<(Request, u64, Option<u64>)>,
 }
 
 impl Client {
@@ -271,6 +302,10 @@ struct Sim {
     pending_at_end: BTreeMap<u32, u64>,
     report: SimReport,
     hash: u64,
+    /// Client events (first sends and answers), numbered in order.
+    step: u64,
+    /// Per node: clock rate and offset.
+    clocks: BTreeMap<u32, (f64, u64)>,
 }
 
 fn fnv(h: &mut u64, bytes: &[u8]) {
@@ -293,6 +328,20 @@ impl Sim {
         let ids: Vec<u32> = (1..=cfg.nodes).collect();
         let ports: BTreeMap<u32, u16> = ids.iter().map(|&i| (i, 7000 + i as u16)).collect();
         let gw_cfg = GatewayConfig::default();
+        // A generator of its own, so that runs without skew are unchanged.
+        let mut clock_rng = Rng(cfg.seed ^ 0xC10C_5CE3_0F5E_7A11);
+        let clocks: BTreeMap<u32, (f64, u64)> = ids
+            .iter()
+            .map(|&i| {
+                if cfg.clock_skew > 0.0 {
+                    let u = (clock_rng.next() >> 11) as f64 / (1u64 << 53) as f64;
+                    let rate = 1.0 - cfg.clock_skew + 2.0 * cfg.clock_skew * u;
+                    (i, (rate, clock_rng.range(0, 1_000)))
+                } else {
+                    (i, (1.0, 0))
+                }
+            })
+            .collect();
         let mut nodes = BTreeMap::new();
         let mut node_cfgs = BTreeMap::new();
         for &id in &ids {
@@ -307,7 +356,8 @@ impl Sim {
             c.seed = rng.next();
             c.keep_committed = true;
             // A new node's storage is empty, so recovery cannot fail.
-            if let Ok(n) = Node::recover(c.clone(), gw_cfg, MemStorage::new(), 0) {
+            let start = clocks.get(&id).map_or(0, |c| c.1);
+            if let Ok(n) = Node::recover(c.clone(), gw_cfg, MemStorage::new(), start) {
                 nodes.insert(id, n);
             }
             node_cfgs.insert(id, c);
@@ -332,6 +382,7 @@ impl Sim {
                 next_ord: 1,
                 acked: Vec::new(),
                 reports: Vec::new(),
+                ops: Vec::new(),
             })
             .collect();
         let report = SimReport {
@@ -364,7 +415,15 @@ impl Sim {
             pending_at_end: BTreeMap::new(),
             report,
             hash: 0xcbf2_9ce4_8422_2325,
+            step: 0,
+            clocks,
         }
+    }
+
+    /// Node `id`'s clock now.
+    fn local(&self, id: u32) -> u64 {
+        let (rate, offset) = self.clocks.get(&id).copied().unwrap_or((1.0, 0));
+        offset + (self.now as f64 * rate) as u64
     }
 
     fn at(&mut self, time: u64, ev: Ev) {
@@ -530,7 +589,8 @@ impl Sim {
         let Some(cfg) = self.node_cfgs.get(&id).cloned() else {
             return;
         };
-        match Node::recover(cfg, self.gw_cfg, storage, self.now) {
+        let t = self.local(id);
+        match Node::recover(cfg, self.gw_cfg, storage, t) {
             Ok(n) => {
                 self.nodes.insert(id, n);
             }
@@ -734,8 +794,9 @@ impl Sim {
             c.conn = Some(conn);
             c.opened = now;
             c.last_rx = now;
+            let t = self.local(node);
             match self.nodes.get_mut(&node) {
-                Some(n) => n.on_connect(conn, now),
+                Some(n) => n.on_connect(conn, t),
                 None => {
                     // Connection refused.
                     self.client_close(k, true);
@@ -775,6 +836,8 @@ impl Sim {
             c.next_seq += 1;
             c.sent.insert(seq, request);
             c.sent_at.insert(seq, now);
+            self.step += 1;
+            c.ops.push((request, self.step, None));
             self.client_send(k, &ClientMsg::App { seq, request });
         }
         if now.saturating_sub(self.clients[k].last_tx) >= hb {
@@ -830,11 +893,13 @@ impl Sim {
                     self.violation(what);
                     return;
                 }
-                let resend: Vec<(u64, Request)> = c
-                    .sent
-                    .range(next_expected..)
-                    .map(|(s, r)| (*s, *r))
-                    .collect();
+                // No draw when the option is off, so such runs are unchanged.
+                let all = self.cfg.resend_all > 0.0 && c.rng.chance(self.cfg.resend_all);
+                let from = if all { 0 } else { next_expected };
+                let resend: Vec<(u64, Request)> =
+                    c.sent.range(from..).map(|(s, r)| (*s, *r)).collect();
+                let below = resend.iter().filter(|(s, _)| *s < next_expected).count();
+                self.report.duplicate_resends += below as u64;
                 for (seq, request) in resend {
                     self.client_send(k, &ClientMsg::App { seq, request });
                 }
@@ -854,6 +919,10 @@ impl Sim {
                 if is_answer(&report) {
                     c.answered += 1;
                     let answered = c.answered;
+                    self.step += 1;
+                    if let Some(op) = c.ops.get_mut(answered as usize - 1) {
+                        op.2 = Some(self.step);
+                    }
                     c.sent.remove(&answered);
                     if let Some(t) = c.sent_at.remove(&answered) {
                         let latency = self.now.saturating_sub(t);
@@ -906,10 +975,11 @@ impl Sim {
             self.crash(id);
             return;
         }
+        let t = self.local(id);
         let Some(n) = self.nodes.get_mut(&id) else {
             return;
         };
-        let actions = n.on_data(conn, &bytes, self.now);
+        let actions = n.on_data(conn, &bytes, t);
         let appended = n.last_index() > before;
         if leading && appended && self.armed == Some(Phase::AfterAppend) {
             self.armed = None;
@@ -960,10 +1030,11 @@ impl Sim {
                 return;
             }
         }
+        let t = self.local(to);
         let Some(n) = self.nodes.get_mut(&to) else {
             return;
         };
-        let actions = n.on_message(sender, msg, self.now);
+        let actions = n.on_message(sender, msg, t);
         self.after_node(to, actions);
     }
 
@@ -994,10 +1065,11 @@ impl Sim {
     fn tick(&mut self) {
         let ids: Vec<u32> = self.nodes.keys().copied().collect();
         for id in ids {
+            let t = self.local(id);
             let Some(n) = self.nodes.get_mut(&id) else {
                 continue;
             };
-            let actions = n.on_tick(self.now);
+            let actions = n.on_tick(t);
             self.after_node(id, actions);
         }
         for k in 0..self.clients.len() {
@@ -1125,6 +1197,8 @@ impl Sim {
         self.report.answered = self.answered();
         self.report.history_hash = self.hash;
         self.report.leader_terms = self.leaders.len() as u64;
+        // First, so that it runs whatever the checks below find.
+        self.check_history();
         let limit = self.cfg.election_max_ms;
         if let Some(t) = self.report.leader_after_ms {
             if t > 10 * limit {
@@ -1213,6 +1287,48 @@ impl Sim {
             }
         }
         self.report
+    }
+
+    /// Builds the clients' history and checks it for linearizability.
+    fn check_history(&mut self) {
+        let mut h = History::default();
+        let mut digest = 0xcbf2_9ce4_8422_2325u64;
+        for c in &self.clients {
+            for (request, invoked, answered) in &c.ops {
+                fnv(
+                    &mut digest,
+                    format!("{} {request:?} {invoked} {answered:?}", c.id).as_bytes(),
+                );
+                if let Some(answered) = *answered {
+                    h.ops.push(Operation {
+                        client: c.id,
+                        request: *request,
+                        invoked: *invoked,
+                        answered,
+                    });
+                }
+            }
+            for r in &c.reports {
+                fnv(&mut digest, format!("{} {r:?}", c.id).as_bytes());
+            }
+            h.reports.insert(c.id, c.reports.clone());
+        }
+        self.report.history_digest = digest;
+        if self.cfg.check_history {
+            let started = std::time::Instant::now();
+            match linearizability::check(&h, self.cfg.history_limit) {
+                Ok(stats) => {
+                    self.report.check_applied = stats.applied;
+                    self.report.check_backtracks = stats.backtracks;
+                }
+                Err(why) => self
+                    .report
+                    .violations
+                    .push(format!("client history not linearizable: {why}")),
+            }
+            self.report.check_us = started.elapsed().as_micros() as u64;
+        }
+        self.report.history = h;
     }
 }
 

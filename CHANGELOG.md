@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A linearizability check of client histories (`sentinel_gateway::linearizability`): a
+  sequential model of the exchange written separately from the order book, and a search for an
+  order of the clients' requests that respects real time and reproduces every report they
+  received. The cluster simulation (`consensus_sim`) records each run's history and checks it,
+  can skew each node's clock (`SimConfig::clock_skew`) and can make clients resend requests the
+  leader already holds (`SimConfig::resend_all`); `consensus_campaign` gains `--skew`,
+  `--resend-all` and `--no-history-check`, and reports the history check's work.
 - `sentinel-backtest depth`: a full-depth replay that reports mean depth by distance from the
   best prices, the distance to the next level, the spread, quantity increases and decreases by
   distance with their sizes, and aggressive orders with the order imbalance before each, from

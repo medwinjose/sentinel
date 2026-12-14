@@ -16,6 +16,7 @@ pub mod consensus_sim;
 pub mod exchange;
 pub mod feed;
 pub mod gateway;
+pub mod linearizability;
 pub mod protocol;
 pub mod replica_net;
 pub mod replication;

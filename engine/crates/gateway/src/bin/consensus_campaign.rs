@@ -5,8 +5,12 @@
 //!
 //! consensus_campaign [--nodes N] [--seeds FIRST..LAST] [--requests R]
 //!                    [--policy always|every16|never] [--threads T]
+//!                    [--skew S] [--resend-all P] [--no-history-check]
 //!
-//! `--requests` is per client (four clients). Each run replays exactly from
+//! `--requests` is per client (four clients). `--skew` sets the nodes' clock
+//! skew (rates in [1 − S, 1 + S]); `--resend-all` the share of logons after
+//! which a client resends every unanswered request. Each run's client history is checked for
+//! linearizability unless `--no-history-check` is given. Each run replays exactly from
 //! its seed: a failing seed is re-run alone with the same arguments.
 
 use std::process::ExitCode;
@@ -24,6 +28,9 @@ struct Args {
     requests: u64,
     policy: SyncPolicy,
     threads: usize,
+    skew: f64,
+    resend_all: f64,
+    check_history: bool,
 }
 
 fn parse() -> Result<Args, String> {
@@ -34,13 +41,34 @@ fn parse() -> Result<Args, String> {
         requests: 500,
         policy: SyncPolicy::Always,
         threads: thread::available_parallelism().map_or(1, |n| n.get()),
+        skew: 0.0,
+        resend_all: 0.0,
+        check_history: true,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        if flag == "--no-history-check" {
+            a.check_history = false;
+            continue;
+        }
         let value = it.next().ok_or(format!("{flag} needs a value"))?;
         let number = |v: &str| v.parse::<u64>().map_err(|e| format!("{flag}: {e}"));
         match flag.as_str() {
             "--nodes" => a.nodes = number(&value)? as u32,
+            "--resend-all" => {
+                a.resend_all = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|s| (0.0..=1.0).contains(s))
+                    .ok_or(format!("--resend-all takes a share in [0, 1], not {value}"))?
+            }
+            "--skew" => {
+                a.skew = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|s| (0.0..1.0).contains(s))
+                    .ok_or(format!("--skew takes a number in [0, 1), not {value}"))?
+            }
             "--requests" => a.requests = number(&value)?,
             "--threads" => a.threads = number(&value)?.max(1) as usize,
             "--seeds" => {
@@ -71,7 +99,7 @@ fn line(r: &SimReport) -> String {
     let f = &r.faults;
     let opt = |v: Option<u64>| v.map_or("none".to_string(), |t| t.to_string());
     format!(
-        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:016x},{}",
+        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:016x},{:016x},{},{},{}",
         r.seed,
         r.nodes,
         r.requests,
@@ -94,6 +122,9 @@ fn line(r: &SimReport) -> String {
         r.events,
         r.outputs,
         r.history_hash,
+        r.history_digest,
+        r.check_applied,
+        r.check_backtracks,
         r.violations.join(" | ").replace(',', ";"),
     )
 }
@@ -118,7 +149,12 @@ fn main() -> ExitCode {
                 let mut cfg = SimConfig::new(seed, args.nodes);
                 cfg.requests_per_client = args.requests;
                 cfg.policy = args.policy;
-                let r = run(cfg);
+                cfg.clock_skew = args.skew;
+                cfg.resend_all = args.resend_all;
+                cfg.check_history = args.check_history;
+                let mut r = run(cfg);
+                // Keep memory flat over long campaigns.
+                r.history = Default::default();
                 if let Ok(mut v) = results.lock() {
                     v.push(r);
                 }
@@ -137,7 +173,7 @@ fn main() -> ExitCode {
         "seed,nodes,requests,answered,committed,crash_before_append,crash_after_append,\
          crash_majority_unknown,crash_after_commit,follower_crashes,partitions,lost,duplicated,\
          installs,leader_terms,faults_end_ms,leader_after_ms,pending_after_ms,end_ms,events,outputs,\
-         history_hash,violations"
+         history_hash,history_digest,check_applied,check_backtracks,violations"
     );
     for r in &results {
         println!("{}", line(r));
@@ -160,7 +196,8 @@ fn main() -> ExitCode {
          follower crashes {}, partitions {}, lost {}, duplicated {}, installs {}; \
          runs without a leader crash of each kind {}; \
          slowest leader after faults {:?} ms, slowest pending answered {:?} ms, \
-         most events {:?}",
+         most events {:?}; history check: most operations applied {:?}, \
+         most undone {:?}, slowest {:?} ms; duplicate resends {}",
         results.len(),
         failed.len(),
         failed,
@@ -179,6 +216,10 @@ fn main() -> ExitCode {
         worst(&|r| r.leader_after_ms),
         worst(&|r| r.pending_after_ms),
         results.iter().map(|r| r.events).max(),
+        results.iter().map(|r| r.check_applied).max(),
+        results.iter().map(|r| r.check_backtracks).max(),
+        results.iter().map(|r| r.check_us / 1_000).max(),
+        sum(&|r| r.duplicate_resends),
     );
     if failed.is_empty() {
         ExitCode::SUCCESS
