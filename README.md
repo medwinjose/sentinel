@@ -74,7 +74,9 @@ replication library sends that log to replicas of the gateway state, compares th
 hashes at checkpoints, and flags and rebuilds a replica that disagrees with the majority. A
 cluster of 3 or 5 gateways, each with its own log, keeps one order of requests through crashes,
 partitions and lost messages, and elects a new leader when the leader fails. The gateway binary
-starts neither yet. The simulation does not use the gateway yet.
+starts neither yet. The simulation does not use the gateway yet. A backtester
+(`sentinel-backtest`) replays the licensed level-2 data at full depth and fills a strategy's
+orders by a stated queue-position model.
 
 - [docs/architecture.md](docs/architecture.md): what each component does today.
 - [docs/threat-model.md](docs/threat-model.md): what each agent observes and does, and what the
@@ -96,6 +98,8 @@ starts neither yet. The simulation does not use the gateway yet.
   rebuilding a faulty or restarted replica, and their throughput and recovery time.
 - [docs/consensus.md](docs/consensus.md): the replicated sequencer with leader election, its
   fault campaign, failover time and throughput.
+- [docs/backtester.md](docs/backtester.md): replaying level-2 data, the queue-position fill
+  model, its checks, and what a replay cannot show.
 
 ## Results
 
@@ -103,7 +107,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 215 Rust tests and 152 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 244 Rust tests and 177 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -163,6 +167,12 @@ Results: planned.
   tests and campaign runs fail. On loopback TCP on one laptop, a new leader committed a median of
   222 ms (3 nodes) and 218 ms (5 nodes) after the leader was stopped, in 50 runs each
   ([details](docs/consensus.md)).
+- **Backtester.** Its replay of the 12 days of Deribit data gives the same best bid and ask,
+  segments and aggressive-order events as the Python pipeline, row by row, and so does every one
+  of 24 generated days. Each fill rule has a test with fills computed by hand; on 1,000 random
+  cases each, fills respect order quantities and are ordered by the cancel model; each of 23
+  bugs planted in the replay and the fill rules made a test fail. Its output is byte-identical
+  on Windows and Linux ([details](docs/backtester.md)).
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
@@ -242,7 +252,9 @@ Planned:
    [docs/replication.md](docs/replication.md)), and a replicated sequencer with leader failover
    ([docs/consensus.md](docs/consensus.md)), both specified in TLA+
    ([docs/formal-verification.md](docs/formal-verification.md)).
-4. Market-making and execution research on a backtester with queue position.
+4. Market-making and execution research. The backtester it needs is in place: it replays the
+   level-2 data and fills orders by a stated queue-position model
+   ([docs/backtester.md](docs/backtester.md)); the research itself is planned.
 5. The trust defence: a pilot, the pre-registered confirmatory experiment, and robustness against
    an adaptive spoofer.
 
@@ -293,8 +305,12 @@ Planned:
 - The level-2 replay disagrees with every one of the 147 mid-day snapshots in the 12 days of
   Deribit data: each follows a receive gap of at least 0.39 s in which nothing was received, so the
   book is trusted only between snapshots, and no sequence numbers exist to detect a lost
-  message otherwise ([docs/data-pipeline.md](docs/data-pipeline.md)). Only the best bid and ask
-  are stored.
+  message otherwise ([docs/data-pipeline.md](docs/data-pipeline.md)). The Python pipeline stores
+  only the best bid and ask; the backtester replays the full depth.
+- The backtester estimates where an order would stand in a queue from level-2 data, which has
+  no order ids, by one of three stated cancel models; its orders do not move the replayed market,
+  and its inventory limit can be passed by orders already in flight
+  ([details](docs/backtester.md#what-a-replay-cannot-show)).
 - Latency and throughput were measured on one laptop only, in-process. An order that trades
   allocates the vector of trades the book returns. On Windows an insert into a freshly built
   book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's

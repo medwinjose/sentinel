@@ -3,7 +3,9 @@
 The pipeline rebuilds the top of the order book and the aggressive-order events from licensed
 level-2 data and checks the result. It is a reference implementation in Python
 (`analysis/sentinel_analysis/data/`); the Rust order book keeps individual orders, and level-2
-data has none, so it is not used here.
+data has none, so it is not used here. The backtester replays the same files at full depth in
+Rust with the same rules and is checked against this pipeline row by row
+([backtester.md](backtester.md)).
 
 ## Data
 
@@ -91,7 +93,8 @@ is the last recorded change with a receive time strictly before the event's firs
 
 - No sequence numbers exist in the files, so a lost message that is not followed by a snapshot
   cannot be detected except through a crossed book or a later snapshot.
-- Only the best bid and ask are stored; a study that needs deeper levels re-runs the replay.
+- Only the best bid and ask are stored; the backtester keeps the full depth
+  ([backtester.md](backtester.md)).
 - Trades are not reconciled with the depletion of the levels they hit.
 - Two same-side aggressive orders within one millisecond count as one event.
 - The days are the first of each month; nothing here is a continuous series.

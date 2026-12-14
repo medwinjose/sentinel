@@ -1,0 +1,366 @@
+{
+  "all_days_equal": true,
+  "days": [
+    {
+      "all_equal": true,
+      "book_rows": 49519126,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2025-12-01",
+      "events": {
+        "pipeline": 84354,
+        "rust": 84354
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 4657221,
+        "rust": 4657221
+      },
+      "trades": 173943
+    },
+    {
+      "all_equal": true,
+      "book_rows": 13595402,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-01-01",
+      "events": {
+        "pipeline": 43213,
+        "rust": 43213
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 1392334,
+        "rust": 1392334
+      },
+      "trades": 63927
+    },
+    {
+      "all_equal": true,
+      "book_rows": 46046304,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-02-01",
+      "events": {
+        "pipeline": 78887,
+        "rust": 78887
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 3760974,
+        "rust": 3760974
+      },
+      "trades": 149742
+    },
+    {
+      "all_equal": true,
+      "book_rows": 44175390,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-03-01",
+      "events": {
+        "pipeline": 56584,
+        "rust": 56584
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 4564226,
+        "rust": 4564226
+      },
+      "trades": 123852
+    },
+    {
+      "all_equal": true,
+      "book_rows": 41210516,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-04-01",
+      "events": {
+        "pipeline": 44533,
+        "rust": 44533
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 3073614,
+        "rust": 3073614
+      },
+      "trades": 94990
+    },
+    {
+      "all_equal": true,
+      "book_rows": 24108341,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-05-01",
+      "events": {
+        "pipeline": 53359,
+        "rust": 53359
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 2479998,
+        "rust": 2479998
+      },
+      "trades": 128741
+    },
+    {
+      "all_equal": true,
+      "book_rows": 30513900,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-06-01",
+      "events": {
+        "pipeline": 51223,
+        "rust": 51223
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 3135243,
+        "rust": 3135243
+      },
+      "trades": 100842
+    },
+    {
+      "all_equal": true,
+      "book_rows": 42368218,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-07-01",
+      "events": {
+        "pipeline": 50331,
+        "rust": 50331
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 3671340,
+        "rust": 3671340
+      },
+      "trades": 97394
+    },
+    {
+      "all_equal": true,
+      "book_rows": 12587804,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-08-01",
+      "events": {
+        "pipeline": 19976,
+        "rust": 19976
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 908399,
+        "rust": 908399
+      },
+      "trades": 31473
+    },
+    {
+      "all_equal": true,
+      "book_rows": 18381461,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-09-01",
+      "events": {
+        "pipeline": 56083,
+        "rust": 56083
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 579222,
+        "rust": 579222
+      },
+      "trades": 93563
+    },
+    {
+      "all_equal": true,
+      "book_rows": 19931458,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-10-01",
+      "events": {
+        "pipeline": 131485,
+        "rust": 131485
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 1022802,
+        "rust": 1022802
+      },
+      "trades": 280411
+    },
+    {
+      "all_equal": true,
+      "book_rows": 9227552,
+      "counts_equal": {
+        "crossed_groups": true,
+        "deletes_of_absent_level": true,
+        "events": true,
+        "groups": true,
+        "negative_amounts": true,
+        "off_grid_prices": true,
+        "rows": true,
+        "snapshot_blocks": true,
+        "trades": true,
+        "unknown_sides": true
+      },
+      "day": "2026-11-01",
+      "events": {
+        "pipeline": 52669,
+        "rust": 52669
+      },
+      "events_equal": true,
+      "events_first_difference": null,
+      "touch_equal": true,
+      "touch_first_difference": null,
+      "touch_rows": {
+        "pipeline": 570528,
+        "rust": 570528
+      },
+      "trades": 191555
+    }
+  ],
+  "description": "Rust replay compared row by row with the Python pipeline's outputs"
+}
