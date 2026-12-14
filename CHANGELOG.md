@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A queue-reactive model of the touch (`sentinel_analysis.empirical.queue_reactive`): classifies
+  each change of the Deribit best bid and ask as an insertion, cancellation, market order,
+  depletion or inside insertion, estimates state-dependent rates with Poisson intervals in units
+  of the average event size, simulates the model over the data's segments, and compares data and
+  model on the touch-size distribution, spread, order-flow imbalance R², mid variance, response
+  and sign autocorrelation with block-bootstrap intervals (`--recovery` checks the estimator on
+  simulated data). Results in `docs/evidence/queue-reactive.json` and
+  `docs/evidence/queue-reactive-recovery.json`, figure `docs/figures/queue-reactive.svg` by
+  `plot_queue_reactive`, described in `docs/empirical-microstructure.md`.
 - The engine's C interface returns a run's spread counts (`SN_SERIES_SPREAD_COUNTS`), and
   `sentinel_analysis.engine.SimulationResult` has `spread_counts`.
 - Byzantine-fault-tolerant ordering (`engine/crates/bft`, crate `sentinel-bft`): a PBFT-style
