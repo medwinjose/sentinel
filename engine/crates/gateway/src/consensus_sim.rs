@@ -135,6 +135,11 @@ pub struct SimReport {
     /// Client outputs that left a node, and those found before their
     /// state was committed.
     pub outputs: u64,
+    /// Messages and bytes sent between nodes (each copy counted).
+    pub peer_messages: u64,
+    pub peer_bytes: u64,
+    /// Time from a request's first sending to its answer, per request.
+    pub latency_ms: Vec<u64>,
     /// Everything that did not hold; empty for a passing run.
     pub violations: Vec<String>,
 }
@@ -226,6 +231,8 @@ struct Client {
     next_seq: u64,
     /// Requests sent and not yet answered, by number.
     sent: BTreeMap<u64, Request>,
+    /// When each unanswered request was first sent.
+    sent_at: BTreeMap<u64, u64>,
     /// Requests answered (the answers come in request order).
     answered: u64,
     next_ord: u64,
@@ -320,6 +327,7 @@ impl Sim {
                 target: 1 + (id - 1) % cfg.nodes,
                 next_seq: 1,
                 sent: BTreeMap::new(),
+                sent_at: BTreeMap::new(),
                 answered: 0,
                 next_ord: 1,
                 acked: Vec::new(),
@@ -383,6 +391,8 @@ impl Sim {
         } else {
             1
         };
+        self.report.peer_messages += copies;
+        self.report.peer_bytes += copies * bytes.len() as u64;
         for _ in 0..copies {
             let delay = self.rng.range(self.cfg.delay_ms.0, self.cfg.delay_ms.1);
             let ev = Ev::Peer {
@@ -764,6 +774,7 @@ impl Sim {
             let seq = c.next_seq;
             c.next_seq += 1;
             c.sent.insert(seq, request);
+            c.sent_at.insert(seq, now);
             self.client_send(k, &ClientMsg::App { seq, request });
         }
         if now.saturating_sub(self.clients[k].last_tx) >= hb {
@@ -844,6 +855,10 @@ impl Sim {
                     c.answered += 1;
                     let answered = c.answered;
                     c.sent.remove(&answered);
+                    if let Some(t) = c.sent_at.remove(&answered) {
+                        let latency = self.now.saturating_sub(t);
+                        self.report.latency_ms.push(latency);
+                    }
                     if let Report::Ack { cl_ord_id, .. } = report {
                         c.acked.push(cl_ord_id);
                     }

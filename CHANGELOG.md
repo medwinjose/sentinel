@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The replicated sequencer's simulation counts messages and bytes between nodes and records each
+  request's time to answer (`SimReport::peer_messages`, `peer_bytes`, `latency_ms`).
 - An event-driven backtester (`engine/crates/backtest`, standard library only): replays a day of
   Tardis.dev `incremental_book_L2` and `trades` files at full depth with the Python pipeline's
   rules, merged in receive order; a strategy interface (book, trades, reports of own orders;
