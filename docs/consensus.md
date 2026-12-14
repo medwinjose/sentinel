@@ -53,6 +53,7 @@ leader; a leader that loses its leadership, rolls back and sends nothing uncommi
 to the leader; message encoding and damaged messages; clusters of 1, 3 and 5 nodes without faults;
 seeded runs with faults; exact replay from a seed; every sync policy; a node that restarts after a
 crash at every point of 60 records with snapshots and compaction; and the timer's sync interval.
+`tests/linearizability.rs` holds 7 tests of the history check described below.
 `tests/consensus_tcp.rs` starts three nodes on loopback TCP with their logs in temporary
 directories, stops the leader and checks that another node takes over with every answered request
 committed and answers the client after it reconnects (20 of 20 runs passed when run in parallel).
@@ -101,6 +102,53 @@ campaign fail (seeds 1 to 30): a vote granted twice in one term (6 of 30 runs fa
 20 of 30 with 5); a commit without a majority (21, 25); a committed record truncated (30, 30); an
 output sent before its commit (30, 30); a message of an older term accepted (8, 7); a vote for a
 candidate whose log is not up to date (26, 23).
+
+**Client histories.** The checks above compare the nodes with one gateway applying the committed
+log, so they cannot see a bug in the matching code that every node shares. Each run therefore
+also checks what the clients observed against a sequential model of the exchange written
+separately from the order book and the gateway (`linearizability.rs`): price-time priority,
+trades at the resting order's price, exchange order ids and match ids counting from 1, the
+reject reasons, and per trade the resting order's fill, then the incoming order's. A run's
+history is each request with the event at which it was first sent and the event at which its
+answer arrived, and each client's received reports in order. It passes if some order of all
+requests puts each one before every request sent after its answer arrived, and the model,
+applying them in that order, gives every client exactly the reports it received (reports not yet
+delivered at the end are allowed). The search tries every request that no unplaced request's
+answer precedes, backtracks on a mismatch and never visits a state twice. The model agrees
+report for report with the gateway's matching core on 20,000 seeded requests covering every
+report kind and reject reason, and the check rejects histories built to break real-time order and
+simulated histories with one report changed.
+
+For these campaigns each node's clock runs at its own rate, drawn from 0.95 to 1.05, from its own
+offset, and after half of their reconnections clients resend every request they have no answer
+for, including those the leader already holds, which the gateway must ignore as duplicates.
+
+```
+cargo run --release -p sentinel-gateway --bin consensus_campaign -- --nodes 3 --seeds 5001..5200 --skew 0.05 --resend-all 0.5
+cargo run --release -p sentinel-gateway --bin consensus_campaign -- --nodes 5 --seeds 6001..6100 --skew 0.05 --resend-all 0.5
+```
+
+The same commands with `--policy every16` give the runs with the log synced every 16 records.
+
+| Nodes | Sync | Runs | Failed | Leader crashes (by phase) | Duplicate resends | Slowest leader after faults | Slowest check of a history |
+|---|---|---|---|---|---|---|---|
+| 3 | every record | 200 | 0 | 215, 221, 215, 217 | 1,441 | 457 ms | 0.82 s |
+| 5 | every record | 100 | 0 | 108, 107, 107, 107 | 836 | 319 ms | 0.89 s |
+| 3 | every 16 records | 200 | 0 | 208, 212, 211, 210 | 1,718 | 499 ms | 0.97 s |
+| 5 | every 16 records | 100 | 0 | 110, 108, 111, 111 | 1,013 | 275 ms | 0.76 s |
+
+Every history of the 600 runs (2,000 requests each) was linearizable, and every run passed the
+other checks with a leader crash at each phase. The search never had to undo a placement: a
+wrong choice disagrees with the next report at once. The output of the 200 three-node runs with
+every record synced is byte-identical with one thread and with twelve. Leader and answer times
+are simulated; the check's time is wall-clock time on one laptop.
+
+Planted alone, on seeds 5001 to 5020 with 3 nodes: the book matching the newest order of a price
+first, and the incoming order's fill reported at its own limit price, each failed all 20 runs and
+were caught only by the history check; a resent request applied a second time and an output sent
+before its commit failed all 20 by the other checks as well. A follower that commits past the
+leader's commit index failed no run with 3 nodes, where a record that two nodes hold cannot be
+lost, and 14 of 20 with 5 nodes; two unit tests catch it.
 
 ## Measurements
 
@@ -166,5 +214,8 @@ with the longest steps (155 and 164 ms, against 66 ms); that variation was not t
   election timeout (measured above) delays heartbeats and can start an election in a cluster with
   no fault.
 - All nodes run on one machine on loopback addresses; the measurements are of one laptop.
+- The simulation covers the sequencer cluster and its clients. The market-data feed and the
+  replicas of [replication.md](replication.md) are tested in seeded simulations of their own, and
+  the TCP layer only by the loopback tests.
 - The gateway binary does not start a cluster; the cluster is used by the tests, the campaign
   and the measurement tool.

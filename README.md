@@ -112,7 +112,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 266 Rust tests and 203 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 273 Rust tests and 203 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -171,7 +171,11 @@ Results: planned.
   log synced every 16 records. Each of 6 bugs planted in the election and the commit rule made
   tests and campaign runs fail. On loopback TCP on one laptop, a new leader committed a median of
   222 ms (3 nodes) and 218 ms (5 nodes) after the leader was stopped, in 50 runs each
-  ([details](docs/consensus.md)).
+  ([details](docs/consensus.md)). In 600 further simulated runs with skewed node clocks and
+  clients that resend requests the leader already holds, every client history was linearizable
+  against a sequential model of the exchange written separately from the matching engine; two
+  matching bugs planted in the engine were caught only by that check
+  ([details](docs/consensus.md#how-it-is-checked)).
 - **Byzantine faults.** In 180 seeded simulated runs with 4 replicas and 90 with 7 (600 signed
   requests each, lost, duplicated and reordered messages, one replica cut off for a while), up to
   f replicas were silent, equivocated, forged client requests or signatures, corrupted their
@@ -266,8 +270,9 @@ Planned:
    ([docs/consensus.md](docs/consensus.md)), both specified in TLA+
    ([docs/formal-verification.md](docs/formal-verification.md)). Byzantine-fault-tolerant
    ordering runs in a seeded simulation, without a TLA+ specification ([docs/bft.md](docs/bft.md)).
-   Deterministic simulation testing of the whole exchange, and running the ordering protocol over
-   a network, are planned.
+   The sequencer cluster runs in a deterministic simulation whose client histories are checked
+   for linearizability; bringing the market-data feed and the replicas into it, and running the
+   Byzantine-fault-tolerant ordering over a network, are planned.
 4. Market-making and execution research. The backtester it needs is in place: it replays the
    level-2 data and fills orders by a stated queue-position model
    ([docs/backtester.md](docs/backtester.md)); the research itself is planned.
