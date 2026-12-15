@@ -232,3 +232,71 @@ def test_the_window_with_the_nearest_past_is_chosen_on_the_training_days(monkeyp
     assert w == 1 and loss[1] < loss[2] < loss[3]
     flat = {k: 1.0 for k in level}
     assert tt.choose_window(flat, days=list("abcd"), windows=(1, 2, 3))[0] == 3
+
+
+def test_unseen_days_are_disjoint_and_keep_the_earlier_seeds():
+    assert not set(tt.UNSEEN_DAYS) & set(tt.ALL_DAYS)
+    assert [tt.day_seed(d) for d in tt.ALL_DAYS] == list(range(12))
+    assert len({tt.day_seed(d) for d in tt.CALENDAR}) == 18
+
+
+def test_unseen_windows_hold_the_three_days_before():
+    w = tt.window_before("2026-12-01", tt.UNSEEN_WINDOW, tt.CALENDAR)
+    assert w == ["2026-09-01", "2026-10-01", "2026-11-01"]
+    w = tt.window_before("2025-10-01", tt.UNSEEN_WINDOW, tt.CALENDAR)
+    assert w == ["2025-07-01", "2025-08-01", "2025-09-01"]
+
+
+def test_a_fixed_size_limit_replaces_the_computed_one():
+    s = {"size_distribution": [0.5, 0.5], "wide_spread_share": 0.1, "ofi_r2_1s": 0.2,
+         "rv_1s": 1.0, "rv_60s": 1.0, "response_1": 1.0}
+    other = {**s, "size_distribution": [0.38, 0.62]}
+    assert qr.criteria(s, other, other)["size_tv_limit"] == 0.10
+    assert not qr.criteria(s, other, other)["all_pass"]
+    c = qr.criteria(s, other, other, 0.137273)
+    assert c["size_tv_limit"] == 0.137273 and c["all_pass"]
+
+
+def test_unseen_study_reads_each_day_from_its_own_folder(monkeypatch):
+    read, judged = [], []
+
+    class Pool:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        map = staticmethod(map)
+
+    monkeypatch.setattr(qr, "_pool", lambda _: Pool())
+    monkeypatch.setattr(tt, "_stats_job", lambda a: read.append(a) or a[1])
+    monkeypatch.setattr(qr, "statistics", lambda days, boot=0: list(days))
+    monkeypatch.setattr(tt, "_sim_job", lambda a: (f"simulated {a[2]} from {a[0]} in {a[1]}", 1))
+    monkeypatch.setattr(qr, "criteria", lambda s, d, t, lim: judged.append((s, d, t, lim)))
+
+    class M:
+        median, level = 1.0, np.zeros(1, int)
+
+        def __init__(self, days):
+            self.days = days
+
+        def __repr__(self):
+            return "+".join(x[2:7] for x in self.days)
+
+    monkeypatch.setattr(tt, "estimate", lambda where, days, stats, ex: M(days))
+    out = tt.analyse_unseen("old", "new", 1, log=lambda *_: None)
+    assert dict((d, f) for f, d in read)["2025-07-01"] == "new"
+    assert dict((d, f) for f, d in read)["2026-09-01"] == "old"
+    assert "2026-06-01" not in {d for _, d in read}
+    assert out["models"]["fixed"]["days"] == tt.UNSEEN_DAYS
+    assert out["models"]["walk_forward"]["days"] == ["2025-10-01", "2025-11-01", "2026-12-01"]
+    train = "25-12+26-01+26-02+26-03+26-04+26-05"
+    assert judged[0][0][0] == f"simulated 2025-07-01 from {train} in new"
+    assert judged[1][0] == [
+        "simulated 2025-10-01 from 25-07+25-08+25-09 in new",
+        "simulated 2025-11-01 from 25-08+25-09+25-10 in new",
+        "simulated 2026-12-01 from 26-09+26-10+26-11 in new",
+    ]
+    assert judged[1][1] == ["2025-10-01", "2025-11-01", "2026-12-01"]
+    assert all(j[2] == tt.TRAIN_DAYS and j[3] == 0.137273 for j in judged)

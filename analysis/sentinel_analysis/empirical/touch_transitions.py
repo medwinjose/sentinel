@@ -41,6 +41,11 @@ WINDOWS = (1, 2, 3, 5)
 SEED = [69, 3]
 QUIET, MOVE = 0, 1
 ALL_DAYS = TRAIN_DAYS + TEST_DAYS
+# Days no model or choice had used when both versions of the model were fixed.
+UNSEEN_DAYS = ["2025-07-01", "2025-08-01", "2025-09-01", "2025-10-01", "2025-11-01", "2026-12-01"]
+CALENDAR = sorted(ALL_DAYS + UNSEEN_DAYS)
+UNSEEN_WINDOW = 3  # the window chosen on the training days
+UNSEEN_SIZE_LIMIT = 0.137273  # the limit used on the test days
 
 # Columns of an outcome, from the side the state is written from ("own"; prices outward
 # negative): price changes in ticks, or, if one quote alone moves into the spread, as a share
@@ -428,6 +433,10 @@ def choose_window(day_stats: dict, days=TRAIN_DAYS, windows=WINDOWS) -> tuple[in
     return max(w for w in windows if loss[w] == best), loss
 
 
+def day_seed(day: str) -> int:
+    return (ALL_DAYS + UNSEEN_DAYS).index(day)
+
+
 def median_touch(days: list) -> float:
     """Time-weighted median touch size of the days' statistics."""
     return float(qr.statistics(days, boot=2)["size_median"])
@@ -436,7 +445,7 @@ def median_touch(days: list) -> float:
 def _tally_job(args):
     processed, day, median = args
     b, e = qr.load_day(Path(processed), day)
-    return tally(transitions(b, e), median, [*SEED, ALL_DAYS.index(day)])
+    return tally(transitions(b, e), median, [*SEED, day_seed(day)])
 
 
 def _stats_job(args):
@@ -444,16 +453,18 @@ def _stats_job(args):
     return qr.day_stats(*qr.load_day(Path(processed), day))
 
 
-def estimate(processed: Path, days, stats: dict, ex) -> Model:
+def estimate(processed, days, stats: dict, ex) -> Model:
+    """The model of some days; `processed` is their folder, or a function from day to folder."""
+    where = processed if callable(processed) else lambda _: processed
     median = median_touch([stats[d] for d in days])
-    ts = list(ex.map(_tally_job, [(str(processed), d, median) for d in days]))
+    ts = list(ex.map(_tally_job, [(str(where(d)), d, median) for d in days]))
     return model_from(merge(ts, SEED), median, seed=SEED)
 
 
 def _sim_job(args):
     model, processed, day, tag, recover = args
     b, _ = qr.load_day(Path(processed), day)
-    book, ev = simulate_day(model, starts_of(b), [*SEED, tag, ALL_DAYS.index(day)])
+    book, ev = simulate_day(model, starts_of(b), [*SEED, tag, day_seed(day)])
     if not recover:
         return qr.day_stats(book, ev), len(book)
     tr = transitions(book, ev)
@@ -540,14 +551,53 @@ def analyse(processed: Path, workers: int, log=print) -> dict:
     return out
 
 
+def analyse_unseen(processed: Path, unseen: Path, workers: int, log=print) -> dict:
+    """Both versions of the model on days that played no part in them: the one fixed on the
+    training days on all six, the walk-forward one on those with three days before them."""
+
+    def where(day: str) -> Path:
+        return unseen if day in UNSEEN_DAYS else processed
+
+    later = [d for d in UNSEEN_DAYS if CALENDAR.index(d) >= UNSEEN_WINDOW]
+    windows = {d: window_before(d, UNSEEN_WINDOW, CALENDAR) for d in later}
+    needed = sorted({*TRAIN_DAYS, *UNSEEN_DAYS, *(x for w in windows.values() for x in w)})
+    with qr._pool(workers) as ex:
+        stats = dict(zip(needed, ex.map(_stats_job, [(str(where(d)), d) for d in needed])))
+        train = qr.statistics([stats[d] for d in TRAIN_DAYS])
+        fixed = estimate(where, TRAIN_DAYS, stats, ex)
+        out = {"train_days": TRAIN_DAYS, "unseen_days": UNSEEN_DAYS, "windows": windows,
+               "size_limit": UNSEEN_SIZE_LIMIT, "median_touch_train": fixed.median,
+               "fallback_states_train": np.bincount(fixed.level, minlength=4).tolist(),
+               "data_by_day": {d: qr.statistics([stats[d]], boot=2) for d in UNSEEN_DAYS},
+               "data": {}, "models": {}}
+        for name, days, tag, model in (
+            ("fixed", UNSEEN_DAYS, 4, lambda d: fixed),
+            ("walk_forward", later, 5, lambda d: estimate(where, windows[d], stats, ex)),
+        ):
+            data = qr.statistics([stats[d] for d in days])
+            res = list(ex.map(_sim_job, [(model(d), str(where(d)), d, tag, False) for d in days]))
+            s = qr.statistics([r[0] for r in res])
+            out["data"][name] = data
+            out["models"][name] = {
+                "days": days, "statistics": s, "rows": sum(r[1] for r in res),
+                "criteria": qr.criteria(s, data, train, UNSEEN_SIZE_LIMIT)}
+            log(f"{name} done")
+    return out
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--processed", type=Path, default=Path("data/processed/tardis/deribit"))
     ap.add_argument("--recovery", action="store_true")
+    ap.add_argument("--unseen", type=Path, help="folder of the processed unseen days")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--workers", type=int, default=min(6, os.cpu_count() or 1))
     a = ap.parse_args(argv)
-    qr.write_json(a.out, (recovery if a.recovery else analyse)(a.processed, a.workers))
+    if a.unseen:
+        res = analyse_unseen(a.processed, a.unseen, a.workers)
+    else:
+        res = (recovery if a.recovery else analyse)(a.processed, a.workers)
+    qr.write_json(a.out, res)
 
 
 if __name__ == "__main__":

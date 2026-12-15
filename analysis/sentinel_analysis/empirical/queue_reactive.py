@@ -825,11 +825,12 @@ def total_variation(p, q) -> float:
     return 0.5 * float(np.abs(np.asarray(p) - np.asarray(q)).sum())
 
 
-def criteria(model_stats: dict, test: dict, train: dict) -> dict:
-    """V1–V6 decisions as written before the run."""
+def criteria(model_stats: dict, test: dict, train: dict, size_limit: float | None = None) -> dict:
+    """Held-out decisions as written before the run; `size_limit` replaces the limit on the
+    touch-size distance computed from the two sets of days."""
     tv = total_variation(model_stats["size_distribution"], test["size_distribution"])
     tv_ref = total_variation(train["size_distribution"], test["size_distribution"])
-    lim = max(0.10, 2 * tv_ref)
+    lim = max(0.10, 2 * tv_ref) if size_limit is None else size_limit
     ratio = lambda a, b: a / b if b != 0 else float("nan")  # noqa: E731
     v2 = ratio(model_stats["wide_spread_share"], test["wide_spread_share"])
     v4a = ratio(model_stats["rv_1s"], test["rv_1s"])

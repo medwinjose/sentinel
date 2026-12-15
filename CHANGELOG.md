@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A check of the second touch model on six days that no model or choice had used
+  (`touch_transitions --unseen`), which both of its versions fail. Results in
+  `docs/evidence/touch-transitions-unseen.json`, described in `docs/empirical-microstructure.md`.
 - Out-of-sample forecasts of the next half hour's realised variance
   (`sentinel_analysis.empirical.volatility_forecast`): intraday HAR regressions with optional
   jumps, semivariances and a daily pattern, a GARCH(1,1), a test whose unit is the day, a

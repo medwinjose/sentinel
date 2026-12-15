@@ -51,7 +51,9 @@ criteria. The [README](../README.md#limitations) has the short version.
   second at 1 s) and of its response to an aggressive order, and a quarter of the variance that
   order-flow imbalance explains. A second model with joint moves of both quotes and a memory of
   the last move describes the training days but also fails on the held-out days (two of five
-  criteria), which have less than half the variance of the training days
+  criteria), which have less than half the variance of the training days. On six further days
+  that no model had used it meets one of five, and three of five when re-estimated on the three
+  days before
   ([details](empirical-microstructure.md#a-queue-reactive-model-of-the-touch)).
 - A configuration of the agent model with its arrival rates, order sizes, placement, lifetimes
   and imbalance reactions estimated from six days of Deribit data matches the data's total depth

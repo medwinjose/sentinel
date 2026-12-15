@@ -770,7 +770,31 @@ three of the five criteria. Neither model reproduces the persistence of order si
 As a secondary result, the same model estimated on the three days before each test day (a window
 chosen on the training days) meets all five criteria: 0.062, 0.57, −0.039, 0.97 and 1.04, 1.20.
 This is not a validation: the choice to re-estimate was made after the test days' statistics were
-known, and its windows hold earlier test days. It needs a check on days not used here.
+known, and its windows hold earlier test days. It needed a check on days not used before.
+
+**On six days that no model or choice had used** (the first of 2025-07 to 2025-11 and of
+2026-12), both versions fail. The days, the two versions and the limits were fixed before the
+files were downloaded, and each version was judged once:
+
+```bash
+python -m sentinel_analysis.empirical.touch_transitions \
+    --processed data/processed/tardis/deribit --unseen data/processed/tardis/deribit-unseen \
+    --out docs/evidence/touch-transitions-unseen.json
+```
+
+| Statistic | Limit | Estimated on the training days, six unseen days | Estimated on the three days before, 2025-10, 2025-11 and 2026-12 |
+|---|---|---|---|
+| Touch-size distribution (total variation) | 0.137 | **0.162** | 0.071 |
+| Wide-spread share, model / data | 0.5 to 2 | **3.28** | **16.2** |
+| OFI R² at 1 s, difference | ± 0.10 | **−0.137** | 0.037 |
+| Mid variance at 1 s, ratio | 0.5 to 2 | 1.44 | 1.43 |
+| Mid variance at 60 s, ratio | 0.5 to 2 | 1.08 | 1.88 |
+| Response to an aggressive order, ratio | 0.67 to 1.5 | **1.90** | **2.92** |
+| Criteria met | | 1 of 5 | 3 of 5 |
+
+Re-estimating on recent days therefore does not validate the model: its five of five on the
+test days did not repeat. The statistics differ strongly between single days (variance at 1 s
+from 29 to 192 ticks² per second, median touch size from 58,000 to 412,000 USD).
 
 ## Data properties found here
 
