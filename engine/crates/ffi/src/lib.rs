@@ -26,7 +26,7 @@ use sentinel_core::book::OrderBook;
 use sentinel_core::order::{AgentId, BookError, Order, Side, Trade};
 
 /// Version of this interface; raised whenever a signature or struct changes.
-pub const SN_ABI_VERSION: u32 = 2;
+pub const SN_ABI_VERSION: u32 = 3;
 
 pub const SN_OK: i32 = 0;
 pub const SN_NULL_POINTER: i32 = 1;
@@ -40,11 +40,12 @@ pub const SN_ORDER_NOT_FOUND: i32 = 13;
 pub const SN_PANIC: i32 = 99;
 
 /// Simulation presets: `SimConfig::standard`, `SimConfig::adaptive`,
-/// `SimConfig::adaptive_vs_mm` and `SimConfig::estimated`.
+/// `SimConfig::adaptive_vs_mm`, `SimConfig::estimated` and `SimConfig::following`.
 pub const SN_PRESET_STANDARD: u32 = 0;
 pub const SN_PRESET_ADAPTIVE: u32 = 1;
 pub const SN_PRESET_ADAPTIVE_VS_MM: u32 = 2;
 pub const SN_PRESET_ESTIMATED: u32 = 3;
+pub const SN_PRESET_FOLLOWING: u32 = 4;
 
 /// Spoofer modes: the preset's own setting, no spoofer, or the spoofer
 /// without its layer orders (the control of the threat model).
@@ -73,6 +74,10 @@ pub const SN_PARAM_NOISE_MU: u32 = 4;
 pub const SN_PARAM_P_CROSS: u32 = 8;
 pub const SN_PARAM_INFORMED_MU: u32 = 16;
 pub const SN_PARAM_SIGMA_SQ: u32 = 32;
+pub const SN_PARAM_FOLLOW_RATE: u32 = 64;
+pub const SN_PARAM_FOLLOW_FRACTION: u32 = 128;
+pub const SN_PARAM_PLACEMENT_EXPONENT: u32 = 256;
+pub const SN_PARAM_CROSSING_RUN_EXPONENT: u32 = 512;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,8 +120,10 @@ pub struct SnSimConfig {
 /// Agent parameters that replace the preset's where their bit is set in
 /// `set`: the noise trader's touch-join probability, mean order lifetime
 /// (seconds), arrival baseline (per second) and crossing probability; the
-/// informed trader's arrival baseline (per second); and σ² of the
-/// fundamental, also given to the market maker (ticks² per second).
+/// informed trader's arrival baseline (per second); σ² of the fundamental,
+/// also given to the market maker (ticks² per second); and the noise trader's
+/// rate (per second) and fraction of following the fundamental, its placement
+/// exponent and the exponent of its runs of crossing orders.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SnAgentParams {
@@ -127,6 +134,10 @@ pub struct SnAgentParams {
     pub p_cross: f64,
     pub informed_mu: f64,
     pub sigma_sq: f64,
+    pub follow_rate: f64,
+    pub follow_fraction: f64,
+    pub placement_exponent: f64,
+    pub crossing_run_exponent: f64,
 }
 
 /// Scalar results of a run. Money is in ticks × lots, inventory in lots,
@@ -524,6 +535,7 @@ pub fn config_from(c: &SnSimConfig) -> Result<SimConfig, i32> {
         SN_PRESET_ADAPTIVE => SimConfig::adaptive(c.seed, steps),
         SN_PRESET_ADAPTIVE_VS_MM => SimConfig::adaptive_vs_mm(c.seed, steps),
         SN_PRESET_ESTIMATED => SimConfig::estimated(c.seed, steps),
+        SN_PRESET_FOLLOWING => SimConfig::following(c.seed, steps),
         _ => return Err(SN_INVALID_ARGUMENT),
     }
     .with_trust_modifier(c.trust_modifier_strength);
@@ -557,7 +569,11 @@ pub fn apply_params(cfg: &mut SimConfig, p: &SnAgentParams) -> Result<(), i32> {
         | SN_PARAM_NOISE_MU
         | SN_PARAM_P_CROSS
         | SN_PARAM_INFORMED_MU
-        | SN_PARAM_SIGMA_SQ;
+        | SN_PARAM_SIGMA_SQ
+        | SN_PARAM_FOLLOW_RATE
+        | SN_PARAM_FOLLOW_FRACTION
+        | SN_PARAM_PLACEMENT_EXPONENT
+        | SN_PARAM_CROSSING_RUN_EXPONENT;
     let unit = |x: f64| x.is_finite() && (0.0..=1.0).contains(&x);
     let positive = |x: f64| x.is_finite() && x > 0.0;
     let ok = p.set & !known == 0
@@ -567,12 +583,23 @@ pub fn apply_params(cfg: &mut SimConfig, p: &SnAgentParams) -> Result<(), i32> {
         && (!has(SN_PARAM_NOISE_MU) || positive(p.noise_mu))
         && (!has(SN_PARAM_P_CROSS) || unit(p.p_cross))
         && (!has(SN_PARAM_INFORMED_MU) || positive(p.informed_mu))
-        && (!has(SN_PARAM_SIGMA_SQ) || (p.sigma_sq.is_finite() && p.sigma_sq >= 0.0));
+        && (!has(SN_PARAM_SIGMA_SQ) || (p.sigma_sq.is_finite() && p.sigma_sq >= 0.0))
+        && (!has(SN_PARAM_FOLLOW_RATE) || (p.follow_rate.is_finite() && p.follow_rate >= 0.0))
+        && (!has(SN_PARAM_FOLLOW_FRACTION) || unit(p.follow_fraction))
+        && (!has(SN_PARAM_PLACEMENT_EXPONENT) || p.placement_exponent.is_finite())
+        && (!has(SN_PARAM_CROSSING_RUN_EXPONENT)
+            || (p.crossing_run_exponent.is_finite() && p.crossing_run_exponent >= 0.0));
     if !ok {
         return Err(SN_INVALID_ARGUMENT);
     }
-    let noise_bits =
-        SN_PARAM_TOUCH_JOIN | SN_PARAM_MEAN_LIFETIME | SN_PARAM_NOISE_MU | SN_PARAM_P_CROSS;
+    let noise_bits = SN_PARAM_TOUCH_JOIN
+        | SN_PARAM_MEAN_LIFETIME
+        | SN_PARAM_NOISE_MU
+        | SN_PARAM_P_CROSS
+        | SN_PARAM_FOLLOW_RATE
+        | SN_PARAM_FOLLOW_FRACTION
+        | SN_PARAM_PLACEMENT_EXPONENT
+        | SN_PARAM_CROSSING_RUN_EXPONENT;
     if p.set & noise_bits != 0 {
         let n = cfg.noise.as_mut().ok_or(SN_INVALID_ARGUMENT)?;
         if has(SN_PARAM_TOUCH_JOIN) {
@@ -586,6 +613,18 @@ pub fn apply_params(cfg: &mut SimConfig, p: &SnAgentParams) -> Result<(), i32> {
         }
         if has(SN_PARAM_P_CROSS) {
             n.p_cross_spread = p.p_cross;
+        }
+        if has(SN_PARAM_FOLLOW_RATE) {
+            n.follow_rate = p.follow_rate;
+        }
+        if has(SN_PARAM_FOLLOW_FRACTION) {
+            n.follow_fraction = p.follow_fraction;
+        }
+        if has(SN_PARAM_CROSSING_RUN_EXPONENT) {
+            n.crossing_run_exponent = p.crossing_run_exponent;
+        }
+        if has(SN_PARAM_PLACEMENT_EXPONENT) {
+            n.placement_exponent = p.placement_exponent;
         }
     }
     if has(SN_PARAM_INFORMED_MU) {

@@ -7,7 +7,7 @@ use rand::RngExt;
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{order_id, AgentId, Order, Side};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap};
 
 /// Noise trader.
 ///
@@ -32,6 +32,14 @@ use std::collections::{BinaryHeap, HashSet};
 /// generator of its own. Without it, every passive order joins the best price.
 /// With [`with_touch_join`](Self::with_touch_join) q > 0, a passive order
 /// joins the best price with probability q and otherwise draws d as above.
+///
+/// With [`with_following`](Self::with_following), its quotes follow the
+/// fundamental value V with a lag. At the times of a Poisson stream it compares
+/// V with the book's mid and, if they differ, cancels all its resting orders and
+/// places them again nearer to V, every one moved by the same number of ticks:
+/// the book's shape is kept and its place changes. An order that joins the
+/// touch while the spread is wider than one tick is then placed inside it, at
+/// the tick next to V. Without it, resting orders stay where they were placed.
 pub struct NoiseTrader {
     hawkes: HawkesSimulator,
     p_bid: f64,
@@ -48,7 +56,8 @@ pub struct NoiseTrader {
     /// and id of each order given a lifetime; entries of orders no longer
     /// resting are dropped when they reach the top.
     expiries: BinaryHeap<Reverse<(u64, u64)>>,
-    resting: HashSet<u64>,
+    /// Resting orders given a lifetime, with their expiry (the same bits).
+    resting: BTreeMap<u64, u64>,
     /// Cumulative probabilities of d = 0 … D and the generator of d; `None`:
     /// every passive order joins the best price.
     placement: Option<(Vec<f64>, StdRng)>,
@@ -59,6 +68,59 @@ pub struct NoiseTrader {
     /// Quantile tables of passive and crossing order sizes; when set, they replace the
     /// uniform ranges.
     size_tables: Option<(&'static [u64], &'static [u64])>,
+    following: Option<Following>,
+    crossing_runs: Option<CrossingRuns>,
+}
+
+/// Runs of crossing orders of one side ([`NoiseTrader::with_crossing_runs`]).
+struct CrossingRuns {
+    /// P(a run has at least n orders) = n^−`exponent`.
+    exponent: f64,
+    /// Side of the current run (true: buys) and orders left in it.
+    is_bid: bool,
+    left: u64,
+    rng: StdRng,
+}
+
+impl CrossingRuns {
+    /// The side of the next crossing order; `drawn` starts a new run.
+    fn next_side(&mut self, drawn: bool) -> bool {
+        if self.left == 0 {
+            let u: f64 = self.rng.random();
+            // 1 − u is in (0, 1]; the cast saturates.
+            self.left = ((1.0 - u).powf(-1.0 / self.exponent) as u64).max(1);
+            self.is_bid = drawn;
+        }
+        self.left -= 1;
+        self.is_bid
+    }
+}
+
+/// State of the following of V ([`NoiseTrader::with_following`]).
+struct Following {
+    /// Mean number of comparisons with V per second.
+    rate: f64,
+    /// Share of the distance to V closed at each, in whole ticks, at least one.
+    fraction: f64,
+    next_time: f64,
+    rng: StdRng,
+}
+
+impl Following {
+    fn draw_next(&mut self) {
+        // Exponential by inversion, as the lifetimes.
+        let u: f64 = self.rng.random();
+        self.next_time += -(1.0 - u).ln() / self.rate;
+    }
+
+    /// Ticks to move for a distance `gap` from the mid to V.
+    fn shift(&self, gap: i64) -> i64 {
+        if gap == 0 {
+            return 0;
+        }
+        let size = gap.abs();
+        gap.signum() * ((self.fraction * size as f64).round() as i64).clamp(1, size)
+    }
 }
 
 impl NoiseTrader {
@@ -82,12 +144,52 @@ impl NoiseTrader {
             next_arrival_time: None,
             cancellation: None,
             expiries: BinaryHeap::new(),
-            resting: HashSet::new(),
+            resting: BTreeMap::new(),
             placement: None,
             touch_join: 0.0,
             passive_qty: None,
             size_tables: None,
+            following: None,
+            crossing_runs: None,
         }
+    }
+
+    /// Keep the side of crossing orders for runs of L orders, P(L ≥ n) =
+    /// n^−`exponent`, as when large orders are traded in pieces (Lillo and
+    /// Farmer 2004); the side of a run is drawn as that of a single crossing
+    /// order is without runs. `rng` draws the lengths only. An exponent of 0 or
+    /// below leaves it off and draws nothing.
+    pub fn with_crossing_runs(mut self, exponent: f64, rng: StdRng) -> Self {
+        self.crossing_runs = (exponent > 0.0 && exponent.is_finite()).then_some(CrossingRuns {
+            exponent,
+            is_bid: true,
+            left: 0,
+            rng,
+        });
+        self
+    }
+
+    /// Follow V: compare it with the mid at `rate` per second and move all
+    /// resting orders towards it by `fraction` of the distance (0 … 1; at least
+    /// one tick), using `rng` for the times only. Needs
+    /// [`with_cancellation`](Self::with_cancellation), which tracks the resting
+    /// orders. A rate of 0 or below leaves it off and draws nothing.
+    pub fn with_following(mut self, rate: f64, fraction: f64, rng: StdRng) -> Self {
+        self.following = (rate > 0.0 && rate.is_finite()).then(|| {
+            let mut f = Following {
+                rate,
+                fraction: if fraction.is_finite() {
+                    fraction.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                },
+                next_time: 0.0,
+                rng,
+            };
+            f.draw_next();
+            f
+        });
+        self
     }
 
     /// Draw passive and crossing order sizes from quantile tables
@@ -190,7 +292,7 @@ impl NoiseTrader {
     /// The earliest expiry of an order still resting, and its id.
     fn next_expiry(&mut self) -> Option<(f64, u64)> {
         while let Some(&Reverse((bits, id))) = self.expiries.peek() {
-            if self.resting.contains(&id) {
+            if self.resting.get(&id) == Some(&bits) {
                 return Some((f64::from_bits(bits), id));
             }
             self.expiries.pop();
@@ -204,8 +306,17 @@ impl NoiseTrader {
         self
     }
 
-    /// Time of its next event: the next arrival, or an earlier expiry.
+    /// Time of its next event: the next arrival, or an earlier expiry or
+    /// comparison with V.
     pub fn next_event_time<R: RngExt>(&mut self, rng: &mut R) -> f64 {
+        let t = self.next_order_time(rng);
+        match &self.following {
+            Some(f) if f.next_time < t => f.next_time,
+            _ => t,
+        }
+    }
+
+    fn next_order_time<R: RngExt>(&mut self, rng: &mut R) -> f64 {
         let arrival = self.next_arrival(rng);
         match self.next_expiry() {
             Some((expiry, _)) if expiry <= arrival => expiry,
@@ -213,8 +324,102 @@ impl NoiseTrader {
         }
     }
 
-    /// The action of its next event: a cancel at an expiry, otherwise a new order.
+    /// The actions of its next event, given the fundamental value at its time:
+    /// the one of [`pop_action`](Self::pop_action), or the moves of a
+    /// comparison with V.
+    pub fn pop_actions<R: RngExt>(
+        &mut self,
+        rng: &mut R,
+        book: &OrderBook,
+        fundamental: i64,
+    ) -> Vec<AgentAction> {
+        let t = self.next_order_time(rng);
+        if let Some(f) = self.following.as_mut().filter(|f| f.next_time < t) {
+            let timestamp = micros(f.next_time);
+            f.draw_next();
+            let Some((bid, ask)) = book.best_bid().zip(book.best_ask()) else {
+                return Vec::new();
+            };
+            let shift = f.shift(fundamental - (bid + ask).div_euclid(2));
+            return self.move_orders(book, shift, timestamp);
+        }
+        self.pop(rng, book, Some(fundamental)).into_iter().collect()
+    }
+
+    /// Cancels every resting order and places it again `shift` ticks away, in
+    /// order of age, with what is left of its quantity and its expiry. The new
+    /// orders do not trade: a price that would reach the other agents' best
+    /// opposite price stops one tick before it. An order whose price would fall
+    /// below one tick is only cancelled.
+    fn move_orders(&mut self, book: &OrderBook, shift: i64, timestamp: u64) -> Vec<AgentAction> {
+        if shift == 0 {
+            return Vec::new();
+        }
+        let highest_bid = book.best_ask_excluding(self.agent_id).map(|p| p - 1);
+        let lowest_ask = book.best_bid_excluding(self.agent_id).map(|p| p + 1);
+        let old = std::mem::take(&mut self.resting);
+        let mut actions = Vec::with_capacity(2 * old.len());
+        let mut placed = Vec::with_capacity(old.len());
+        for (id, expiry) in old {
+            let Some(order) = book.order(id) else {
+                continue;
+            };
+            actions.push(AgentAction::CancelOrder {
+                timestamp,
+                order_id: id,
+            });
+            let moved = order.price + shift;
+            let price = match order.side {
+                Side::Bid => highest_bid.map_or(moved, |p| moved.min(p)),
+                Side::Ask => lowest_ask.map_or(moved, |p| moved.max(p)),
+            };
+            if price < 1 {
+                continue;
+            }
+            let id = order_id(self.agent_id, self.next_seq);
+            self.next_seq += 1;
+            self.resting.insert(id, expiry);
+            self.expiries.push(Reverse((expiry, id)));
+            placed.push(AgentAction::PlaceOrder(Order {
+                id,
+                price,
+                timestamp,
+                ..*order
+            }));
+        }
+        // Every cancel first, so no order meets one of its own at an old price.
+        actions.append(&mut placed);
+        actions
+    }
+
+    /// The action of its next arrival or expiry: a cancel at an expiry,
+    /// otherwise a new order.
     pub fn pop_action<R: RngExt>(&mut self, rng: &mut R, book: &OrderBook) -> Option<AgentAction> {
+        self.pop(rng, book, None)
+    }
+
+    /// Price of a passive order that joins the touch while following V: inside
+    /// a spread wider than one tick, the tick next to V (a bid at V, an ask at
+    /// V + 1), otherwise `None`.
+    fn price_inside(&self, book: &OrderBook, is_bid: bool, value: Option<i64>) -> Option<i64> {
+        let value = value.filter(|_| self.following.is_some())?;
+        let (bid, ask) = book.best_bid().zip(book.best_ask())?;
+        if ask - bid < 2 {
+            return None;
+        }
+        Some(if is_bid {
+            value.clamp(bid, ask - 1)
+        } else {
+            (value + 1).clamp(bid + 1, ask)
+        })
+    }
+
+    fn pop<R: RngExt>(
+        &mut self,
+        rng: &mut R,
+        book: &OrderBook,
+        value: Option<i64>,
+    ) -> Option<AgentAction> {
         let arrival = self.next_arrival(rng);
         if let Some((expiry, id)) = self.next_expiry() {
             if expiry <= arrival {
@@ -238,7 +443,11 @@ impl NoiseTrader {
         } else {
             self.p_bid
         };
-        let is_bid = rng.random_bool(p_bid);
+        let drawn = rng.random_bool(p_bid);
+        let is_bid = match self.crossing_runs.as_mut() {
+            Some(runs) if crosses_spread => runs.next_side(drawn),
+            _ => drawn,
+        };
         let side = if is_bid { Side::Bid } else { Side::Ask };
 
         let quantity = match self.size_tables {
@@ -257,9 +466,15 @@ impl NoiseTrader {
 
         let price = match (is_bid, crosses_spread) {
             (true, true) => take_ask(book, 100_000),
-            (true, false) => (join_bid(book, 99_990) - self.passive_distance()).max(1),
             (false, true) => take_bid(book, 100_000),
-            (false, false) => join_ask(book, 100_010) + self.passive_distance(),
+            (_, false) => {
+                let d = self.passive_distance();
+                match self.price_inside(book, is_bid, value).filter(|_| d == 0) {
+                    Some(inside) => inside,
+                    None if is_bid => (join_bid(book, 99_990) - d).max(1),
+                    None => join_ask(book, 100_010) + d,
+                }
+            }
         };
 
         let order = Order {
@@ -277,7 +492,7 @@ impl NoiseTrader {
             let u: f64 = lifetimes.random();
             let expiry = current_time + -*mean * (1.0 - u).ln();
             self.expiries.push(Reverse((expiry.to_bits(), order.id)));
-            self.resting.insert(order.id);
+            self.resting.insert(order.id, expiry.to_bits());
         }
 
         Some(AgentAction::PlaceOrder(order))
@@ -703,5 +918,224 @@ mod tests {
                 "Aggressive order crossing spread should produce a fill"
             );
         }
+    }
+
+    fn rest(book: &mut OrderBook, id: u64, agent_id: u32, side: Side, price: i64, quantity: u64) {
+        let order = Order {
+            id,
+            agent_id,
+            side,
+            price,
+            quantity,
+            timestamp: 0,
+        };
+        book.add_limit_order(order).unwrap();
+    }
+
+    /// A follower with two bids and an ask of its own (agent 1) resting.
+    fn follower(fraction: f64) -> (NoiseTrader, StdRng, OrderBook) {
+        let (agent, rng) = setup_agent();
+        let mut agent = agent
+            .with_cancellation(1e9, StdRng::seed_from_u64(1))
+            .with_following(1e9, fraction, StdRng::seed_from_u64(2));
+        let mut book = OrderBook::new();
+        for (id, side, price, quantity) in [
+            (1, Side::Bid, 100, 7),
+            (2, Side::Bid, 97, 8),
+            (3, Side::Ask, 101, 9),
+        ] {
+            rest(&mut book, id, 1, side, price, quantity);
+            agent.resting.insert(id, 1e9f64.to_bits());
+        }
+        (agent, rng, book)
+    }
+
+    fn placed(actions: &[AgentAction]) -> Vec<(i64, u64)> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                AgentAction::PlaceOrder(o) => Some((o.price, o.quantity)),
+                AgentAction::CancelOrder { .. } => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn following_moves_every_order_by_the_same_ticks() {
+        // Mid 100 (rounded down), V = 110: a fraction of 0.5 moves 5 ticks.
+        for (fraction, value, shift) in [
+            (1.0, 110, 10),
+            (0.5, 110, 5),
+            (0.5, 90, -5),
+            (0.01, 110, 1), // at least one tick
+            (0.01, 90, -1),
+        ] {
+            let (mut agent, mut rng, mut book) = follower(fraction);
+            let actions = agent.pop_actions(&mut rng, &book, value);
+            assert_eq!(
+                placed(&actions),
+                [(100 + shift, 7), (97 + shift, 8), (101 + shift, 9)]
+            );
+            // Cancels of all three old orders come first.
+            for (a, id) in actions.iter().zip([1, 2, 3]) {
+                assert!(matches!(a, AgentAction::CancelOrder { order_id, .. } if *order_id == id));
+            }
+            assert_eq!(actions.len(), 6);
+            // The new orders are tracked, with the old expiries, and the next
+            // comparison moves them, not the old ones.
+            for a in &actions {
+                match a {
+                    AgentAction::PlaceOrder(o) => {
+                        assert!(book.add_limit_order(*o).unwrap().is_empty());
+                        assert_eq!(agent.resting.get(&o.id), Some(&1e9f64.to_bits()));
+                    }
+                    AgentAction::CancelOrder { order_id, .. } => {
+                        book.cancel_order(*order_id).unwrap();
+                    }
+                }
+            }
+            assert_eq!(agent.resting.len(), 3);
+        }
+    }
+
+    #[test]
+    fn following_rests_when_the_mid_is_at_the_value_or_a_side_is_empty() {
+        let (mut agent, mut rng, mut book) = follower(1.0);
+        assert!(agent.pop_actions(&mut rng, &book, 100).is_empty());
+        assert_eq!(agent.resting.len(), 3);
+        book.cancel_order(3).unwrap();
+        assert!(agent.pop_actions(&mut rng, &book, 150).is_empty());
+        assert_eq!(agent.resting.len(), 3);
+    }
+
+    #[test]
+    fn moved_orders_do_not_reach_the_other_agents_quotes() {
+        let (mut agent, mut rng, mut book) = follower(1.0);
+        rest(&mut book, 50, 5, Side::Ask, 104, 1);
+        rest(&mut book, 51, 5, Side::Bid, 95, 1);
+        let up = agent.pop_actions(&mut rng, &book, 110);
+        assert_eq!(placed(&up), [(103, 7), (103, 8), (111, 9)]);
+        let (mut agent, mut rng, mut book) = follower(1.0);
+        rest(&mut book, 50, 5, Side::Ask, 104, 1);
+        rest(&mut book, 51, 5, Side::Bid, 95, 1);
+        let down = agent.pop_actions(&mut rng, &book, 90);
+        assert_eq!(placed(&down), [(90, 7), (87, 8), (96, 9)]);
+    }
+
+    #[test]
+    fn an_order_moved_below_one_tick_is_only_cancelled() {
+        let (mut agent, mut rng, book) = follower(1.0);
+        let actions = agent.pop_actions(&mut rng, &book, 3);
+        // Shift −97: the bids would go to 3 and 0, the ask to 4.
+        assert_eq!(placed(&actions), [(3, 7), (4, 9)]);
+        assert_eq!(actions.len(), 5);
+        assert_eq!(agent.resting.len(), 2);
+    }
+
+    #[test]
+    fn a_follower_joins_inside_a_wide_spread_next_to_the_value() {
+        let (agent, _, _) = follower(1.0);
+        let mut book = OrderBook::new();
+        rest(&mut book, 1, 0, Side::Bid, 100, 1);
+        rest(&mut book, 2, 0, Side::Ask, 110, 1);
+        for (value, bid, ask) in [(104, 104, 105), (90, 100, 101), (200, 109, 110)] {
+            assert_eq!(agent.price_inside(&book, true, Some(value)), Some(bid));
+            assert_eq!(agent.price_inside(&book, false, Some(value)), Some(ask));
+        }
+        assert_eq!(agent.price_inside(&book, true, None), None);
+        let (plain, _) = setup_agent();
+        assert_eq!(plain.price_inside(&book, true, Some(104)), None);
+        rest(&mut book, 3, 0, Side::Ask, 101, 1);
+        assert_eq!(agent.price_inside(&book, true, Some(104)), None);
+    }
+
+    #[test]
+    fn comparisons_come_at_the_stated_rate_and_orders_are_unchanged_between_them() {
+        let (plain, mut rng_plain) = setup_agent();
+        let mut plain = plain.with_cancellation(0.5, StdRng::seed_from_u64(1));
+        let (agent, mut rng) = setup_agent();
+        let mut agent = agent
+            .with_cancellation(0.5, StdRng::seed_from_u64(1))
+            .with_following(4.0, 1.0, StdRng::seed_from_u64(2));
+        let book = OrderBook::new();
+        let (mut comparisons, mut t) = (0, 0.0);
+        while t < 1_000.0 {
+            t = agent.next_event_time(&mut rng);
+            let order_time = agent.next_order_time(&mut rng);
+            let actions = agent.pop_actions(&mut rng, &book, 5);
+            if t < order_time {
+                comparisons += 1;
+                assert!(actions.is_empty()); // the book is empty
+            } else {
+                assert_eq!(
+                    actions,
+                    Vec::from_iter(plain.pop_action(&mut rng_plain, &book))
+                );
+            }
+        }
+        // Poisson with mean 4 000: 5 standard deviations are 316.
+        assert!((3_684..=4_316).contains(&comparisons), "{comparisons}");
+    }
+
+    /// The sign autocorrelation of runs with P(L ≥ n) = n^−α is
+    /// Σ_{n>l} n^−α / ζ(α); α = 2.5 has a finite variance of the run length.
+    #[test]
+    fn crossing_runs_have_the_stated_sign_autocorrelation() {
+        let (mut agent, mut rng) = setup_agent();
+        agent.p_cross_spread = 1.0;
+        let mut agent = agent.with_crossing_runs(2.5, StdRng::seed_from_u64(3));
+        let book = OrderBook::new();
+        let n = 200_000;
+        let signs: Vec<f64> = (0..n)
+            .map(|_| match agent.pop_action(&mut rng, &book) {
+                Some(AgentAction::PlaceOrder(o)) if o.side == Side::Bid => 1.0,
+                _ => -1.0,
+            })
+            .collect();
+        let tail = |from: u32| {
+            (from..100_000)
+                .map(|k| f64::from(k).powf(-2.5))
+                .sum::<f64>()
+        };
+        for lag in [1usize, 3] {
+            let c = signs
+                .iter()
+                .zip(&signs[lag..])
+                .map(|(a, b)| a * b)
+                .sum::<f64>()
+                / (n - lag) as f64;
+            let want = tail(lag as u32 + 1) / tail(1);
+            assert!((c - want).abs() < 0.015, "lag {lag}: {c} against {want}");
+        }
+    }
+
+    #[test]
+    fn runs_leave_passive_orders_and_the_main_generator_unchanged() {
+        let (plain, mut r1) = setup_agent();
+        let mut plain = plain.with_crossing_runs(0.0, StdRng::seed_from_u64(3));
+        let (runs, mut r2) = setup_agent();
+        let mut runs = runs.with_crossing_runs(1.2, StdRng::seed_from_u64(3));
+        let mut book = OrderBook::new();
+        rest(&mut book, 1, 0, Side::Bid, 100, 1);
+        rest(&mut book, 2, 0, Side::Ask, 103, 1);
+        let mut changed = 0;
+        for _ in 0..5_000 {
+            let (a, b) = (
+                plain.pop_action(&mut r1, &book),
+                runs.pop_action(&mut r2, &book),
+            );
+            let (Some(AgentAction::PlaceOrder(a)), Some(AgentAction::PlaceOrder(b))) = (a, b)
+            else {
+                panic!("an order each time");
+            };
+            assert_eq!((a.timestamp, a.quantity), (b.timestamp, b.quantity));
+            let crossing = (a.side == Side::Bid) == (a.price == 103);
+            if crossing {
+                changed += u32::from(a.side != b.side);
+            } else {
+                assert_eq!(a, b);
+            }
+        }
+        assert!(changed > 100, "{changed}");
     }
 }

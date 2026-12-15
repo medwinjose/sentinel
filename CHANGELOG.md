@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The `following` configuration (`SimConfig::following`): a noise trader whose resting orders
+  move towards the fundamental value (`NoiseTrader::with_following`) and whose crossing orders
+  come in runs on one side, and a market maker that quotes around the other agents' micro-price.
+  Off in every other configuration, whose runs are unchanged. The C and Python interfaces
+  (interface version 3) set its rate, fraction, placement exponent and run exponent.
 - A check of the second touch model on six days that no model or choice had used
   (`touch_transitions --unseen`), which both of its versions fail. Results in
   `docs/evidence/touch-transitions-unseen.json`, described in `docs/empirical-microstructure.md`.

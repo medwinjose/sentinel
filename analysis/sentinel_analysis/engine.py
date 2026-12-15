@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ABI_VERSION = 2
+ABI_VERSION = 3
 
 _STATUS = {
     0: "ok",
@@ -41,7 +41,7 @@ _STATUS = {
 }
 _OK, _EMPTY, _NOT_FOUND = 0, 3, 13
 
-PRESETS = {"standard": 0, "adaptive": 1, "adaptive_vs_mm": 2, "estimated": 3}
+PRESETS = {"standard": 0, "adaptive": 1, "adaptive_vs_mm": 2, "estimated": 3, "following": 4}
 SPOOFER_MODES = {"preset": 0, "absent": 1, "no_layering": 2}
 _SERIES = {
     "mids": 0,
@@ -60,6 +60,10 @@ AGENT_PARAMETERS = {
     "p_cross": 8,
     "informed_mu": 16,
     "sigma_sq": 32,
+    "follow_rate": 64,
+    "follow_fraction": 128,
+    "placement_exponent": 256,
+    "crossing_run_exponent": 512,
 }
 
 

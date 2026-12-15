@@ -293,13 +293,17 @@ fn imbalance_weight_override_reaches_the_market_maker() {
 fn agent_parameters_reach_the_run() {
     let c = c_config(SN_PRESET_ESTIMATED, 8, 20_000, 0.0, SN_SPOOFER_ABSENT);
     let p = SnAgentParams {
-        set: 63,
+        set: 1023,
         touch_join: 0.3,
         mean_lifetime: 1.5,
         noise_mu: 20.0,
         p_cross: 0.02,
         informed_mu: 3.0,
         sigma_sq: 50.0,
+        follow_rate: 2.0,
+        follow_fraction: 0.4,
+        placement_exponent: -1.2,
+        crossing_run_exponent: 1.3,
     };
     let mut cfg = SimConfig::estimated(8, 20_000);
     cfg.spoofer = None;
@@ -308,6 +312,10 @@ fn agent_parameters_reach_the_run() {
         n.mean_lifetime = 1.5;
         n.hawkes.mu = 20.0;
         n.p_cross_spread = 0.02;
+        n.follow_rate = 2.0;
+        n.follow_fraction = 0.4;
+        n.placement_exponent = -1.2;
+        n.crossing_run_exponent = 1.3;
     }
     if let Some(i) = cfg.informed.as_mut() {
         i.hawkes.mu = 3.0;
@@ -321,10 +329,13 @@ fn agent_parameters_reach_the_run() {
     let preset = run_c(&c);
     assert_ne!(got.summary, preset.summary);
     // Each parameter alone changes the run.
-    for bit in [1u32, 2, 4, 8, 16, 32] {
+    // (the fraction has an effect only with a rate).
+    for bit in [1u32, 2, 4, 8, 16, 32, 64, 256, 512] {
         let one = run_c_with(&c, Some(&SnAgentParams { set: bit, ..p }));
         assert_ne!(one.summary, preset.summary, "parameter bit {bit}");
     }
+    let follow = |set| run_c_with(&c, Some(&SnAgentParams { set, ..p })).summary;
+    assert_ne!(follow(64), follow(64 | 128));
     // No bit set: the preset's run.
     assert_eq!(
         run_c_with(&c, Some(&SnAgentParams { set: 0, ..p })).summary,
@@ -339,6 +350,26 @@ fn bad_agent_parameters_are_rejected() {
     let c = c_config(SN_PRESET_ESTIMATED, 1, 100, 0.0, SN_SPOOFER_ABSENT);
     let base = SnAgentParams::default();
     let bad = [
+        SnAgentParams {
+            set: 64,
+            follow_rate: -1.0,
+            ..base
+        },
+        SnAgentParams {
+            set: 128,
+            follow_fraction: 1.1,
+            ..base
+        },
+        SnAgentParams {
+            set: 256,
+            placement_exponent: f64::INFINITY,
+            ..base
+        },
+        SnAgentParams {
+            set: 512,
+            crossing_run_exponent: -0.1,
+            ..base
+        },
         SnAgentParams {
             set: 1,
             touch_join: 1.5,
@@ -374,7 +405,7 @@ fn bad_agent_parameters_are_rejected() {
             sigma_sq: -2.0,
             ..base
         },
-        SnAgentParams { set: 64, ..base },
+        SnAgentParams { set: 1024, ..base },
     ];
     for p in bad {
         let mut sim: *mut SnSim = std::ptr::null_mut();
@@ -411,7 +442,7 @@ fn bad_agent_parameters_are_rejected() {
 fn bad_configurations_are_rejected() {
     let ok = c_config(SN_PRESET_STANDARD, 1, 100, 0.0, SN_SPOOFER_PRESET);
     let bad = [
-        SnSimConfig { preset: 4, ..ok },
+        SnSimConfig { preset: 5, ..ok },
         SnSimConfig { steps: 0, ..ok },
         SnSimConfig {
             trust_modifier_strength: f64::NAN,

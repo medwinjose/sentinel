@@ -89,6 +89,14 @@ pub struct NoiseSetup {
     /// q: probability that a passive order joins its side's best price
     /// before its distance is drawn from the placement law; 0 never draws.
     pub touch_join: f64,
+    /// ρ: times per second at which its resting orders are moved towards V;
+    /// 0 leaves them where they were placed. Needs a positive `mean_lifetime`.
+    pub follow_rate: f64,
+    /// a: share of the distance from the mid to V closed at each.
+    pub follow_fraction: f64,
+    /// α: its crossing orders come in runs of one side, at least n orders long
+    /// with probability n^−α; 0 draws the side of each on its own.
+    pub crossing_run_exponent: f64,
     /// Size range of passive orders in lots; equal to the crossing orders'
     /// range when it is (`min_qty`, `max_qty`).
     pub passive_min_qty: u64,
@@ -216,6 +224,9 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     max_passive_distance: DEFAULT_MAX_PASSIVE_DISTANCE,
     placement_exponent: DEFAULT_PLACEMENT_EXPONENT,
     touch_join: 0.0,
+    follow_rate: 0.0,
+    follow_fraction: 1.0,
+    crossing_run_exponent: 0.0,
     passive_min_qty: 10,
     passive_max_qty: 50,
     passive_size_table: None,
@@ -369,6 +380,24 @@ impl SimConfig {
             mm.sigma_sq = c::SIGMA_SQ;
             mm.kappa = c::MM_KAPPA;
             mm.imbalance_weight = c::MM_IMBALANCE_WEIGHT;
+        }
+        cfg
+    }
+
+    /// [`estimated`](Self::estimated) with a noise trader whose orders follow the
+    /// fundamental value and whose crossing orders come in runs of one side, and
+    /// a market maker that quotes around the other agents' micro-price. The
+    /// values set here are chosen by hand, not fitted.
+    pub fn following(seed: u64, steps: usize) -> Self {
+        let mut cfg = Self::estimated(seed, steps);
+        if let Some(n) = cfg.noise.as_mut() {
+            n.touch_join = 0.5;
+            n.follow_rate = 10.0;
+            n.follow_fraction = 0.5;
+            n.crossing_run_exponent = 1.5;
+        }
+        if let Some(mm) = cfg.mm.as_mut() {
+            mm.fair_value = FairValue::OtherMicroPrice;
         }
         cfg
     }
@@ -928,6 +957,10 @@ impl Simulation {
         let rng_noise_lifetimes = StdRng::seed_from_u64(master.next_u64());
         // The distances of its passive orders, drawn after the lifetimes'.
         let rng_noise_placement = StdRng::seed_from_u64(master.next_u64());
+        // The times at which it moves its orders towards V.
+        let rng_noise_following = StdRng::seed_from_u64(master.next_u64());
+        // The lengths of the runs of its crossing orders.
+        let rng_noise_runs = StdRng::seed_from_u64(master.next_u64());
         let fundamental = Fundamental::new(
             cfg.fundamental.initial,
             cfg.fundamental.sigma_sq,
@@ -955,6 +988,16 @@ impl Simulation {
                 rng_noise_placement,
             )
             .with_touch_join(n.touch_join)
+            .with_following(
+                if n.mean_lifetime > 0.0 {
+                    n.follow_rate
+                } else {
+                    0.0
+                },
+                n.follow_fraction,
+                rng_noise_following,
+            )
+            .with_crossing_runs(n.crossing_run_exponent, rng_noise_runs)
             .with_passive_sizes(n.passive_min_qty, n.passive_max_qty);
             let agent = match (n.passive_size_table, n.crossing_size_table) {
                 (Some(p), Some(x)) => agent.with_size_tables(p, x),
@@ -1151,12 +1194,13 @@ impl Simulation {
 
         let book = self.exchange.book();
         let actions: Vec<AgentAction> = match id {
-            NOISE_ID => self
-                .noise
-                .as_mut()
-                .and_then(|(a, rng)| a.pop_action(rng, book))
-                .into_iter()
-                .collect(),
+            NOISE_ID => {
+                let value = self.fundamental.value_at(self.now);
+                self.noise
+                    .as_mut()
+                    .map(|(a, rng)| a.pop_actions(rng, book, value))
+                    .unwrap_or_default()
+            }
             INFORMED_ID => {
                 let value = self.fundamental.value_at(self.now);
                 self.informed
@@ -1545,6 +1589,14 @@ mod tests {
     /// a bid queue that grows at the same price adds the new queue minus the
     /// old; a higher bid adds its whole queue; a lower bid subtracts the old
     /// queue; the ask side mirrors it; an empty side adds nothing.
+    #[test]
+    fn the_following_configuration_prices_from_the_other_agents_quotes() {
+        let mm = SimConfig::following(1, 10).mm.unwrap();
+        assert_eq!(mm.fair_value, FairValue::OtherMicroPrice);
+        let mm = SimConfig::estimated(1, 10).mm.unwrap();
+        assert_eq!(mm.fair_value, FairValue::OtherTrades);
+    }
+
     #[test]
     fn order_flow_imbalance_by_hand() {
         let t = |b: Option<(i64, u64)>, a: Option<(i64, u64)>| (b, a);
