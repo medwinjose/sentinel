@@ -268,6 +268,12 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- The fundamental value's variance per second now equals σ² at any size. It moved at most one tick
+  per 0.1 s, so any σ² above 10 ticks² per second was silently cut to 10, also in the estimated
+  configuration (σ² = 204); its validation was run again with the same parameters, seeds, days
+  and tolerances and replaces the earlier one. Runs with σ² up to 10, the standard configuration
+  among them, are unchanged.
+- `agent_calibration --validate` finds its parameter file from any working directory.
 - The gateway's client waited for data with a socket read timeout; on Windows a read that
   times out leaves the socket in an undefined state, and reads failed with OS error 997 in 3 of
   20 parallel test runs. The client now polls a non-blocking socket.

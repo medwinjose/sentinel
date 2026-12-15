@@ -331,11 +331,13 @@ Planned:
   ([details](docs/empirical-microstructure.md#a-queue-reactive-model-of-the-touch)).
 - A configuration of the agent model with its arrival rates, order sizes, placement, lifetimes
   and imbalance reactions estimated from six days of Deribit data matches the data's total depth
-  but fails on the six held-out days: the spread is wider than one tick in 79 % of samples
-  (2.4 % in the data) and the mid's variance is a tenth of the data's
+  and the mid's variance within its tolerance but fails two of eight checks on the six held-out
+  days (the distance to the next price level and the response to order-flow imbalance), and the
+  spread is wider than one tick in 74 % of samples (2.4 % in the data)
   ([details](docs/stylised-facts.md#a-configuration-with-parameters-estimated-from-data)).
-  Fitting six of its parameters jointly to ten statistics of the data, by simulated moments, does
-  not repair it: the model is rejected (J = 5,065 on 4 degrees of freedom), the best fit matches
+  A joint fit of six of its parameters to ten statistics of the data, by simulated moments, was
+  made before a defect that capped the fundamental value's variance was fixed, and is planned to
+  be repeated: that model is rejected (J = 5,065 on 4 degrees of freedom), the best fit matches
   the book's depth but gives the mid a twentieth of the data's variance, and order-flow imbalance
   explains none of its changes
   ([details](docs/stylised-facts.md#the-agent-model-fitted-by-simulated-moments)).

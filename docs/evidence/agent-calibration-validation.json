@@ -4,44 +4,44 @@
   "depth_profile": {
    "limit": 0.343238352,
    "pass": true,
-   "tv": 0.253805309,
+   "tv": 0.256209587,
    "tv_train_test": 0.171619176
   },
   "next_level_gap": {
    "log_limit": 0.693147181,
    "pass": false,
-   "ratio": 0.395664271
+   "ratio": 0.399998513
   },
   "next_level_share": {
-   "difference": 0.007695928,
+   "difference": 0.00746444,
    "limit": 0.1,
    "pass": true
   },
   "ofi_r2_1s": {
-   "difference": -0.196070952,
+   "difference": -0.252729031,
    "limit": 0.208472,
-   "pass": true
+   "pass": false
   },
-  "passed": 4,
+  "passed": 6,
   "rv_1s": {
    "log_limit": 1.65709761,
-   "pass": false,
-   "ratio": 0.087361888
+   "pass": true,
+   "ratio": 1.543656637
   },
   "rv_60s": {
    "log_limit": 1.876027829,
-   "pass": false,
-   "ratio": 0.10345089
+   "pass": true,
+   "ratio": 1.594231734
   },
   "total_depth": {
    "log_limit": 0.693147181,
    "pass": true,
-   "ratio": 0.816056015
+   "ratio": 0.810846205
   },
   "wide_spread": {
    "log_limit": 3.459069039,
-   "pass": false,
-   "ratio": 32.850361356
+   "pass": true,
+   "ratio": 30.68158984
   }
  },
  "criteria_train": {
@@ -49,44 +49,44 @@
   "depth_profile": {
    "limit": 0.1,
    "pass": false,
-   "tv": 0.365061441,
+   "tv": 0.367757472,
    "tv_train_test": 0.0
   },
   "next_level_gap": {
    "log_limit": 0.693147181,
    "pass": false,
-   "ratio": 0.323994069
+   "ratio": 0.327543211
   },
   "next_level_share": {
-   "difference": 0.023676197,
+   "difference": 0.023444708,
    "limit": 0.1,
    "pass": true
   },
   "ofi_r2_1s": {
-   "difference": -0.300306952,
+   "difference": -0.356965031,
    "limit": 0.1,
    "pass": false
   },
-  "passed": 2,
+  "passed": 4,
   "rv_1s": {
    "log_limit": 0.693147181,
-   "pass": false,
-   "ratio": 0.038149411
+   "pass": true,
+   "ratio": 0.674087898
   },
   "rv_60s": {
    "log_limit": 0.693147181,
-   "pass": false,
-   "ratio": 0.040491136
+   "pass": true,
+   "ratio": 0.623989358
   },
   "total_depth": {
    "log_limit": 0.693147181,
    "pass": true,
-   "ratio": 0.962374638
+   "ratio": 0.95623071
   },
   "wide_spread": {
    "log_limit": 0.693147181,
    "pass": false,
-   "ratio": 185.211286873
+   "ratio": 172.983690381
   }
  },
  "data": {
@@ -181,41 +181,41 @@
  },
  "model": {
   "depth_profile": [
-   0.164363069,
-   0.099293171,
-   0.07875657,
-   0.066066327,
-   0.057882706,
-   0.052097648,
-   0.048080908,
-   0.043140871,
-   0.040406989,
-   0.038226521,
-   0.036067392,
-   0.033935416,
-   0.032253705,
-   0.030664233,
-   0.029685971,
-   0.028023592,
-   0.026651139,
-   0.025794592,
-   0.024820074,
-   0.023190126,
-   0.02059898
+   0.161150097,
+   0.099069867,
+   0.078909502,
+   0.066557379,
+   0.057988532,
+   0.052369772,
+   0.048354288,
+   0.043476521,
+   0.040834365,
+   0.038401923,
+   0.036195835,
+   0.034200812,
+   0.03234499,
+   0.030868073,
+   0.029767513,
+   0.027938678,
+   0.026870821,
+   0.025879571,
+   0.024826871,
+   0.023291323,
+   0.020703267
   ],
-  "mean_next_level_gap": 1.256025269,
-  "next_level_share": 0.999902891,
-  "ofi_r2_1s": 0.066373048,
-  "rv_1s": 5.67263931,
-  "rv_60s": 8.278792555,
+  "mean_next_level_gap": 1.269784199,
+  "next_level_share": 0.999671402,
+  "ofi_r2_1s": 0.009714969,
+  "rv_1s": 100.23372385,
+  "rv_60s": 127.580476589,
   "seeds": [
    3100,
    3119
   ],
-  "simulated_hours": 15.0175,
+  "simulated_hours": 15.047111111,
   "steps": 400000,
-  "total_depth_lots": 49401.047126501,
-  "wide_spread_share": 0.794717274
+  "total_depth_lots": 49085.66428218,
+  "wide_spread_share": 0.742250266
  },
  "note": "simulation (model) against Deribit data; the model in its own ticks and lots",
  "parameters": "docs/evidence/agent-calibration.json"

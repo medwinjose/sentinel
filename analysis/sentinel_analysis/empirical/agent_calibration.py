@@ -518,12 +518,13 @@ def main(argv=None) -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--rust", type=Path, help="write the Rust constants module here")
     ap.add_argument("--validate", action="store_true")
-    ap.add_argument("--params", type=Path, default=Path("docs/evidence/agent-calibration.json"))
+    ap.add_argument("--params", type=Path, help="default: docs/evidence/agent-calibration.json")
     ap.add_argument("--workers", type=int, default=min(6, os.cpu_count() or 1))
     a = ap.parse_args(argv)
     repo = Path(__file__).resolve().parents[3]
     if a.validate:
-        params = json.loads(a.params.read_text(encoding="utf-8"))
+        path = a.params or repo / "docs/evidence/agent-calibration.json"
+        params = json.loads(path.read_text(encoding="utf-8"))
         write_json(a.out, validate(a.raw, a.processed, a.workers, repo, params))
         return
     p = _plain(estimate(a.raw, a.processed, a.workers, repo))

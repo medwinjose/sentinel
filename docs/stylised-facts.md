@@ -3,7 +3,7 @@
 How the simulated book and mid-price compare with regularities reported for real limit order
 books, and how a configuration with parameters estimated from Deribit data, and a joint fit of
 six of them by simulated moments, compare with those data. The simulator is not calibrated: the
-estimated configuration fails half of its held-out checks, and the joint fit is rejected by its
+estimated configuration fails two of its eight held-out checks, and the joint fit is rejected by its
 over-identification test. This is a check of the model's shape, not a claim about any market. All figures for the
 model are simulation output.
 
@@ -105,26 +105,36 @@ logarithm of the ratio between training and test days when that is larger; a sha
 
 | Statistic | Model | Test days | Training days | Passes on test days |
 |---|---|---|---|---|
-| Depth profile within 20 ticks (total variation distance) | | 0.254 from the test days | 0.172 between the two | Yes (limit 0.343) |
-| Mean depth within 20 ticks, both sides | 49,401 lots | 60,536 | 51,332 | Yes (ratio 0.82) |
-| Distance to the next level behind the best | 1.26 ticks | 3.17 | 3.88 | No (ratio 0.40) |
-| Share of samples with a next level within 20 ticks | 99.99 % | 99.22 % | 97.62 % | Yes |
-| Share of samples with a spread above one tick | 79.5 % | 2.4 % | 0.43 % | No (ratio 33) |
-| R² of 1 s mid changes on order-flow imbalance | 0.066 | 0.262 | 0.367 | Yes (limit 0.208, from the gap between training and test days) |
-| Mid variance at 1 s | 5.7 ticks² per second | 64.9 | 148.7 | No (ratio 0.087) |
-| Mid variance at 60 s | 8.3 ticks² per second | 80.0 | 204.5 | No (ratio 0.10) |
+| Depth profile within 20 ticks (total variation distance) | | 0.256 from the test days | 0.172 between the two | Yes (limit 0.343) |
+| Mean depth within 20 ticks, both sides | 49,086 lots | 60,536 | 51,332 | Yes (ratio 0.81) |
+| Distance to the next level behind the best | 1.27 ticks | 3.17 | 3.88 | No (ratio 0.40) |
+| Share of samples with a next level within 20 ticks | 99.97 % | 99.22 % | 97.62 % | Yes |
+| Share of samples with a spread above one tick | 74.2 % | 2.4 % | 0.43 % | Yes (ratio 31, limit 32: see below) |
+| R² of 1 s mid changes on order-flow imbalance | 0.010 | 0.262 | 0.367 | No (difference 0.253, limit 0.208) |
+| Mid variance at 1 s | 100.2 ticks² per second | 64.9 | 148.7 | Yes (ratio 1.54) |
+| Mid variance at 60 s | 127.6 ticks² per second | 80.0 | 204.5 | Yes (ratio 1.59) |
 
-Four of eight pass on the held-out days and two of eight on the training days, so the
-configuration is not called calibrated. The total depth matches, which Little's law ensures, but
+Six of eight pass on the held-out days and four of eight on the training days, so the
+configuration is not called calibrated. The pass on wide spreads is no agreement: the tolerance
+is twice the large change between training and test days, and the model's spread is wide 31 times
+as often as the data's. The total depth matches, which Little's law ensures, but
 its distribution does not: in the data a third to a half of the depth within 20 ticks sits at the
 best price, in the model 16 %. With 69 arrivals per second and lifetimes of 0.59 s, about 41 noise
 orders rest at a time over 42 price levels, so the best price is often a single order that
 expires within a second, and the spread is wide in four samples of five. In the data the best
 prices are refilled as soon as they empty, a dependence on the state of the book that the noise
-trader does not have (this explanation was found after the results and is not tested). The mid's
-variance is a tenth of the data's. A joint fit by simulated moments follows.
+trader does not have (this explanation was found after the results and is not tested).
+
+These figures replace an earlier validation (four of eight) that ran with a defect: the
+fundamental value moved at most one tick per 0.1 s, which capped its variance at 10 ticks² per
+second whatever σ² was set, so the mid had a tenth of the data's variance. The parameters,
+seeds, days and tolerances are the same. A joint fit by simulated moments follows.
 
 ## The agent model fitted by simulated moments
+
+This section's fit, recovery and validation were made before the variance defect described above
+was fixed; a fit of the corrected model is planned. Values of the fundamental's variance above
+10 reached only the market maker's σ².
 
 Six parameters of the estimated configuration are fitted jointly so that ten statistics of the
 simulated book match the same statistics of the six training days: the share of the depth within
