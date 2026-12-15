@@ -348,6 +348,10 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The README leads with what the project is, its results and the models that failed. The full
+  description of the checks is in `docs/testing.md` and the full list of limitations in
+  `docs/limitations.md`, both moved from the README; the simulation's diagram is in
+  `docs/architecture.md`.
 - Protocol version 2: the server's logout carries a leader port after its reason, and reason 8
   (not the leader) tells a client which node of a replicated cluster to log on to;
   `ServerMsg::Logout` gains `leader_port`. Version 1 frames are rejected; the market-data feed

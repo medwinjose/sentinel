@@ -1,0 +1,94 @@
+# Tests and checks
+
+What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
+put into the code or a specification on purpose, one at a time, to see whether a test fails.
+
+- **Tests.** 280 Rust tests and 227 Python tests pass. The Rust tests are order book unit,
+  property-based and differential tests, agent unit tests with hand-computed quotes and fills,
+  simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
+  that the defence helps. Each regression test was checked by putting the old behaviour back and
+  seeing it fail. Runs started from Python give the same fixed-seed fingerprints as the Rust tests.
+- **Matching engine.** A differential test runs the order book beside a reference implementation
+  that finds every match by a linear scan, on 1,000 random sequences of up to 200 orders and
+  cancels and on a seeded run of 20,000 actions. After each action both must return the same
+  trades or error and agree on the whole resting book. Each of 16 bugs planted in the book made
+  it fail.
+- **Formal specification.** The order book is specified in TLA+ (`spec/OrderBook.tla`) and
+  model-checked with TLC on a bounded model: no crossed book, conservation of quantity,
+  price-time priority, fills at the resting price attributed to both owners, exact cancels.
+  Each of 8 bugs planted in the specification is caught by its property, and 400 behaviours
+  generated from it replay through the Rust book with the same results. The replicated
+  sequencer and the replicas' divergence check are specified too (`spec/Sequencer.tla`,
+  `spec/Divergence.tla`): TLC checks every state of small models for one leader per term,
+  agreement on committed records, committed records durable on a majority and outputs only after
+  commit, and each of 16 planted protocol bugs is reported by TLC and fails a Rust test. The
+  check with batched syncs and the liveness checks did not finish on these models; liveness is
+  shown only on a smaller one ([details](formal-verification.md)).
+- **Bounded proofs.** The Kani model checker proves, for all inputs within stated bounds, that a
+  price level's queue stays a well-formed list in arrival order, that freed slots are reused, and
+  that matching within a level fills in time priority, conserves quantity and attributes every
+  trade to both owners. Each of 4 bugs planted in the code is caught. Level selection and the id
+  index, standard library maps, are covered by the tests above instead.
+- **Gateway.** Four clients send 400 seeded random orders, cancels and replaces each,
+  concurrently, over 127.0.0.1; every report each receives must equal what the order book,
+  fed the requests in the order the server applied them, produces. Every message type
+  round-trips through the encoder and decoder on 2,000 random cases, and each of 12 bugs planted
+  in the codec, the session rules, the replay and the fill reports made a test fail
+  ([details](protocol.md)).
+- **Market-data feed.** In a seeded test of 20 runs, eight subscribers each read the feed
+  through a channel that drops, duplicates and delays messages; of 75,192 messages published,
+  the subscribers together detected and closed 6,632 gaps, and after recovery every subscriber's
+  book matched the engine's level by level. Over TCP, subscribers whose queue overflows recover the
+  same way, and one that never reads holds up neither the order clients nor the other
+  subscribers. Each of 14 bugs planted in the sequence checks, the snapshot assembly, the
+  retransmission, the level updates and the server's heartbeats made a test fail.
+- **Write-ahead log.** A 300-record log cut at each of its 17,084 byte offsets recovers exactly
+  the records before the cut, and every one of 8,508 single-bit flips in a log is reported as an
+  error naming the file. In 60 seeded crash images per sync policy, the recovered state equals
+  that of a gateway fed the recovered requests; under the policy that syncs every batch, no
+  acknowledged request was lost. Each of 9 bugs planted in the checks, the sync, the snapshots
+  and the order of logging and sending made a test fail ([details](durability.md)).
+- **Replication.** In 20 seeded runs each with 1, 3 and 5 replicas, every checkpoint's state hash
+  equals that of a single gateway fed the same requests. A replica that applies one request
+  wrongly is flagged at the first checkpoint after it and rebuilt, in 20 runs; damaged frames
+  (all 17,960 single-bit flips of one frame, and 1 % or 10 % of frames at random) are never
+  applied; a crashed replica rejoins by state transfer or by replay. Each of 12 bugs planted in
+  the checks and the rebuild made a test fail ([details](replication.md)).
+- **Leader failover.** In 200 seeded simulated runs with 3 nodes and 100 with 5 (2,000 requests
+  each; leader crashes at four phases of a commit, follower crashes, partitions, 10 % of messages
+  lost, 5 % duplicated, reordering), no two nodes committed different records, no term had two
+  leaders, no output left a node before its commit, every acknowledged request was applied once,
+  and every node ended in the state of one gateway applying the committed log; the same with the
+  log synced every 16 records. Each of 6 bugs planted in the election and the commit rule made
+  tests and campaign runs fail. On loopback TCP on one laptop, a new leader committed a median of
+  222 ms (3 nodes) and 218 ms (5 nodes) after the leader was stopped, in 50 runs each
+  ([details](consensus.md)). In 600 further simulated runs with skewed node clocks and
+  clients that resend requests the leader already holds, every client history was linearizable
+  against a sequential model of the exchange written separately from the matching engine; two
+  matching bugs planted in the engine were caught only by that check
+  ([details](consensus.md#how-it-is-checked)).
+- **Byzantine faults.** In 180 seeded simulated runs with 4 replicas and 90 with 7 (600 signed
+  requests each, lost, duplicated and reordered messages, one replica cut off for a while), up to
+  f replicas were silent, equivocated, forged client requests or signatures, corrupted their
+  state, sent a bad new view, reordered requests or signed conflicting checkpoints. In every run
+  no two correct replicas executed different batches, every correct replica's state equalled a
+  reference applying the agreed batches, every client result was correct and every request was
+  answered; every replica whose fault left evidence was excluded by every correct replica on a
+  proof that checks, and no correct replica was excluded. Each of 11 bugs planted in the protocol
+  made a test fail ([details](bft.md)).
+- **Backtester.** Its replay of the 12 days of Deribit data gives the same best bid and ask,
+  segments and aggressive-order events as the Python pipeline, row by row, and so does every one
+  of 24 generated days. Each fill rule has a test with fills computed by hand; on 1,000 random
+  cases each, fills respect order quantities and are ordered by the cancel model; each of 23
+  bugs planted in the replay and the fill rules made a test fail. Its output is byte-identical
+  on Windows and Linux ([details](backtester.md)).
+- **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
+  Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
+- **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took
+  56 to 72 ns and the 99th percentile 94 to 243 ns; a seeded mix of 100,000 orders and cancels ran
+  at 16.2 to 16.5 million operations per second. Inserting and cancelling resting orders made no
+  heap allocation in a counted run ([details](benchmarks.md)).
+- **CI.** On each push and pull request: `rustfmt`, `clippy` with warnings as errors (denying
+  `unwrap`, `expect` and `panic!` outside tests), the Rust and Python tests, one pass of each
+  benchmark, and `scripts/check-docs.sh`, which rejects unsupported performance or result wording
+  and internal labels.
