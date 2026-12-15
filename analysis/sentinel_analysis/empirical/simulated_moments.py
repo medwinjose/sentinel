@@ -1,17 +1,20 @@
 """The agent model fitted to the data's joint statistics by the method of simulated moments.
 
-Six free parameters of the estimated configuration (the noise trader's touch-join probability,
-order lifetime, arrival baseline and crossing probability, the informed trader's arrival
-baseline and the fundamental's variance) are chosen so that ten statistics of the simulated
-book match those of the six training days of Deribit BTC-PERPETUAL data: the touch's share of
+Eight free parameters of the following configuration (the noise trader's touch-join probability,
+crossing probability, placement exponent, rate and fraction of following the fundamental and
+run exponent of its crossing orders, the informed trader's arrival baseline and the
+fundamental's variance) are chosen so that ten statistics of the simulated book match those of the six training days of Deribit BTC-PERPETUAL data: the touch's share of
 the depth, the depth, the distance to the next level, the share of wide spreads, the mid's
 variance at 1 s and 60 s, the variance order-flow imbalance explains, the rate of aggressive
-orders and their sign autocorrelation at lags 1 and 10.
+orders and their sign autocorrelation at lags 1 and 10. The noise trader's arrival baseline and
+order lifetime keep their directly measured values. A comparison model, the estimated
+configuration whose resting orders do not follow the fundamental, is fitted the same way with
+six parameters.
 
 Every statistic is a function of sums over 30-minute pieces of data (a model piece is one run),
 so the data's covariance comes from a block bootstrap over pieces and the model's statistics
-from the same function. W is the inverse of that covariance; the minimiser is Nelder–Mead in
-log or logit coordinates with common random numbers; standard errors and the
+from the same function. W is the inverse of that covariance; the minimiser is
+Levenberg–Marquardt in log, logit or identity coordinates with common random numbers; standard errors and the
 over-identification statistic J follow the method of simulated moments with τ = simulated time
 over observed time.
 
@@ -21,6 +24,7 @@ over observed time.
         --processed data/processed/tardis/deribit --out docs/evidence/simulated-moments.json
     python -m sentinel_analysis.empirical.simulated_moments --validate \\
         --raw data/raw/tardis/deribit --processed data/processed/tardis/deribit \\
+        --unseen-raw data/raw/tardis/deribit-unseen --unseen data/processed/tardis/deribit-unseen \\
         --fit-result docs/evidence/simulated-moments.json \\
         --out docs/evidence/simulated-moments-validation.json
 """
@@ -48,8 +52,9 @@ BLOCK_US = 1800 * 1_000_000
 SAMPLE_S = 0.1
 LAGS = (1, 10)
 STEPS = 400_000
-ESTIMATION_SEEDS = tuple(range(7001, 7097))
-VALIDATION_SEEDS = tuple(range(3200, 3220))
+ESTIMATION_SEEDS = tuple(range(7001, 7385))
+JACOBIAN_RUNS = 96  # the Jacobian uses the first runs only; moments and objective use all
+VALIDATION_SEEDS = tuple(range(3300, 3320))
 BOOT = 2000
 BOOT_SEED = 63
 LM_LAMBDA = 1e-3  # Levenberg–Marquardt: start, divided on success, multiplied on failure
@@ -72,7 +77,8 @@ RECOVERY_REPLICATIONS = 10
 RECOVERY_OFFSET = 0.5
 COST_LIMIT_S = 45 * 60  # a slower first fit cuts the recovery to COST_REPLICATIONS
 COST_REPLICATIONS = 6
-TRUE_TOUCH_JOIN = 0.3
+PRESET = "following"
+COMPARISON_PRESET = "estimated"
 
 MOMENTS = (
     "touch_share",
@@ -121,16 +127,30 @@ COLUMNS = 25
 @dataclass(frozen=True)
 class Parameter:
     name: str
-    transform: str  # "log" or "logit"
+    transform: str  # "log", "logit" or "identity"
 
     def to_x(self, v: float) -> float:
+        if self.transform == "identity":
+            return v
         return math.log(v) if self.transform == "log" else math.log(v / (1.0 - v))
 
     def from_x(self, x: float) -> float:
+        if self.transform == "identity":
+            return x
         return math.exp(x) if self.transform == "log" else 1.0 / (1.0 + math.exp(-x))
 
 
 PARAMETERS = (
+    Parameter("touch_join", "logit"),
+    Parameter("p_cross", "logit"),
+    Parameter("informed_mu", "log"),
+    Parameter("sigma_sq", "log"),
+    Parameter("follow_rate", "log"),
+    Parameter("follow_fraction", "logit"),
+    Parameter("placement_exponent", "identity"),
+    Parameter("crossing_run_exponent", "log"),
+)
+COMPARISON_PARAMETERS = (
     Parameter("touch_join", "logit"),
     Parameter("mean_lifetime", "log"),
     Parameter("noise_mu", "log"),
@@ -138,21 +158,22 @@ PARAMETERS = (
     Parameter("informed_mu", "log"),
     Parameter("sigma_sq", "log"),
 )
-INFORMED_MU_START = 1.0  # the informed trader's baseline in the estimated preset
-TOUCH_JOIN_START = 0.2
+# Starts of the parameters that agent-calibration.json does not give.
+STARTS = {"touch_join": 0.5, "informed_mu": 0.1, "follow_rate": 1.0, "follow_fraction": 0.8,
+          "placement_exponent": -1.5, "crossing_run_exponent": 1.2}
+COMPARISON_STARTS = {"touch_join": 0.2, "informed_mu": 1.0}
 
 
-def start_values(repo: Path) -> dict[str, float]:
+def start_values(repo: Path, starts: dict = STARTS) -> dict[str, float]:
     """The estimated configuration's values (agent-calibration.json) and the stated starts."""
     est = json.loads((repo / "docs/evidence/agent-calibration.json").read_text(encoding="utf-8"))
     n = est["noise"]
     return {
-        "touch_join": TOUCH_JOIN_START,
         "mean_lifetime": float(n["mean_lifetime_s"]),
         "noise_mu": float(n["hawkes"]["mu"]),
         "p_cross": float(n["p_cross"]),
-        "informed_mu": INFORMED_MU_START,
         "sigma_sq": float(est["fundamental"]["sigma_sq"]),
+        **starts,
     }
 
 
@@ -334,10 +355,10 @@ def bootstrap(pieces: np.ndarray, boot: int = BOOT, seed: int = BOOT_SEED):
 
 
 def _run_job(args) -> np.ndarray:
-    seed, steps, params = args
+    seed, steps, preset, params = args
     from sentinel_analysis import engine
 
-    r = engine.run_simulation(seed=seed, steps=steps, preset="estimated", spoofer="absent",
+    r = engine.run_simulation(seed=seed, steps=steps, preset=preset, spoofer="absent",
                               params=params)
     return run_sums(r)
 
@@ -345,15 +366,23 @@ def _run_job(args) -> np.ndarray:
 class Simulator:
     """Simulated piece sums for parameter values, with a pool kept across calls."""
 
-    def __init__(self, workers: int, seeds=ESTIMATION_SEEDS, steps: int = STEPS):
-        self.seeds = tuple(seeds)
+    def __init__(self, workers: int, seeds=ESTIMATION_SEEDS, steps: int = STEPS,
+                 preset: str = PRESET):
+        self.use(seeds)
+        self.preset = preset
         self.steps = steps
         self.pool = ProcessPoolExecutor(max_workers=workers)
         self.runs = 0
 
+    def use(self, seeds) -> None:
+        """The seeds of every evaluation from now on, and those of the Jacobian."""
+        self.seeds = tuple(seeds)
+        few = self.seeds[:JACOBIAN_RUNS]
+        self.jacobian_seeds = few if len(few) < len(self.seeds) else None
+
     def pieces(self, params: dict, seeds=None) -> np.ndarray:
         seeds = self.seeds if seeds is None else tuple(seeds)
-        jobs = [(s, self.steps, params) for s in seeds]
+        jobs = [(s, self.steps, self.preset, params) for s in seeds]
         out = np.array(list(self.pool.map(_run_job, jobs, chunksize=max(1, len(jobs) // 48))))
         self.runs += len(jobs)
         return out
@@ -399,6 +428,17 @@ def fit(
     t0 = time.time()
     w = np.linalg.inv(cov)
     cache: dict[tuple, tuple[float, np.ndarray, float]] = {}
+    slopes: dict[tuple, np.ndarray] = {}
+    few = getattr(sim, "jacobian_seeds", None)
+
+    def nearby(x):
+        """Moments for a finite difference, from the first runs if the simulator has more."""
+        if few is None:
+            return evaluate(x)[1]
+        key = tuple(np.round(np.asarray(x, dtype=np.float64), 10))
+        if key not in slopes:
+            slopes[key] = stat(sim.pieces(from_x(x, params, fixed), seeds=few).sum(axis=0))
+        return slopes[key]
 
     def evaluate(x):
         key = tuple(np.round(np.asarray(x, dtype=np.float64), 10))
@@ -417,7 +457,7 @@ def fit(
         cols = []
         for i in range(k):
             e = np.eye(k)[i] * JACOBIAN_STEP
-            cols.append((evaluate(x + e)[1] - evaluate(x - e)[1]) / (2 * JACOBIAN_STEP))
+            cols.append((nearby(x + e) - nearby(x - e)) / (2 * JACOBIAN_STEP))
         return np.nan_to_num(np.array(cols).T)
 
     k = len(x0)
@@ -461,7 +501,7 @@ def fit(
                 lam /= LM_DOWN
                 rejections = 0
                 log(f"  step {jacobians}: objective {q:.3f}, length {length:.4f}, "
-                    f"{len(cache)} evaluations")
+                    f"{len(cache) + len(slopes)} evaluations")
                 if gain < LM_GAIN_TOL or length < LM_STEP_TOL:
                     converged = True
                     g_mat = jacobian(x)
@@ -474,7 +514,8 @@ def fit(
         if not converged:
             g_mat = jacobian(x)
     q, m, secs = evaluate(x)
-    out = Fit(x=x, values=from_x(x, params, fixed), objective=q, evaluations=len(cache),
+    out = Fit(x=x, values=from_x(x, params, fixed), objective=q,
+              evaluations=len(cache) + len(slopes),
               converged=converged, sim_moments=m, sim_seconds=secs)
     out.tau = secs / data_seconds
     out.jacobian = g_mat
@@ -531,11 +572,18 @@ def runs_for(seconds: float, per_run_seconds: float) -> int:
     return max(2, round(seconds / per_run_seconds))
 
 
+def replication_seeds(r: int) -> tuple[range, int]:
+    """Estimation seeds of replication r, and the number its data seeds follow. Each
+    replication has its own, so that the chance error of the simulated runs is not shared."""
+    first = 10_000_000 * r + 1
+    return range(first, first + len(ESTIMATION_SEEDS)), 20_000_000 + 100_000 * r
+
+
 def recovery(repo: Path, processed: Path | None, workers: int, replications: int,
              data_seconds: float, log=print, partial=None) -> dict:
-    start = start_values(repo)
-    truth = dict(start, touch_join=TRUE_TOUCH_JOIN)
+    truth = start_values(repo)
     x_true = to_x(truth)
+    fixed = {k: v for k, v in truth.items() if k not in {p.name for p in PARAMETERS}}
     sim = Simulator(workers)
     try:
         probe = sim.pieces(truth, seeds=[100_000 + j for j in range(1, 13)])
@@ -546,10 +594,12 @@ def recovery(repo: Path, processed: Path | None, workers: int, replications: int
         r = 0
         while r < replications:
             r += 1
-            pcs = sim.pieces(truth, seeds=[100_000 * r + j for j in range(1, n_runs + 1)])
+            own, base = replication_seeds(r)
+            sim.use(own)
+            pcs = sim.pieces(truth, seeds=[base + j for j in range(1, n_runs + 1)])
             point, cov, ok = bootstrap(pcs)
             secs = float(pcs[:, C_SAMPLES].sum() * SAMPLE_S)
-            f = fit(sim, point, cov, secs, x_true + RECOVERY_OFFSET, log=log)
+            f = fit(sim, point, cov, secs, x_true + RECOVERY_OFFSET, fixed=fixed, log=log)
             log(f"replication {r}: {f.evaluations} evaluations, {f.seconds / 60:.1f} min, "
                 f"J {f.j_stat:.2f}")
             reps.append({"replication": r, "bootstrap_valid": ok, "fit": fit_json(f, point)})
@@ -599,24 +649,27 @@ def real_fit(repo: Path, processed: Path, workers: int, log=print) -> dict:
     point, cov, ok = bootstrap(pcs)
     secs = float(pcs[:, C_SAMPLES].sum() * SAMPLE_S)
     start = start_values(repo)
+    start0 = start_values(repo, COMPARISON_STARTS)
     out = {"train_days": TRAIN_DAYS, "pieces": len(pcs), "data_seconds": secs,
            "bootstrap_valid": ok, "data_moments": dict(zip(MOMENTS, map(float, point))),
            "data_standard_errors": dict(zip(MOMENTS, map(float, np.sqrt(np.diag(cov))))),
-           "start": start}
-    sim = Simulator(workers)
+           "start": start, "comparison_start": start0}
+    sim, sim0 = Simulator(workers), Simulator(workers, preset=COMPARISON_PRESET)
+    fixed = {k: v for k, v in start.items() if k not in {p.name for p in PARAMETERS}}
+    out["fixed"] = fixed
     try:
-        log("fitting M1 (six parameters)")
-        f1 = fit(sim, point, cov, secs, to_x(start), log=log)
+        log("fitting M1 (following, eight parameters)")
+        f1 = fit(sim, point, cov, secs, to_x(start), fixed=fixed, log=log)
         out["m1"] = fit_json(f1, point)
         log(f"M1: J {f1.j_stat:.2f} on {f1.j_df}, {f1.evaluations} evaluations")
-        params0 = PARAMETERS[1:]
-        log("fitting M0 (touch-join probability 0)")
-        f0 = fit(sim, point, cov, secs, to_x(start, params0), params=params0,
-                 fixed={"touch_join": 0.0}, log=log)
+        params0 = COMPARISON_PARAMETERS
+        log("fitting M0 (orders that do not follow, six parameters)")
+        f0 = fit(sim0, point, cov, secs, to_x(start0, params0), params=params0, log=log)
         out["m0"] = fit_json(f0, point, params0)
         log(f"M0: J {f0.j_stat:.2f} on {f0.j_df}, {f0.evaluations} evaluations")
     finally:
         sim.close()
+        sim0.close()
     return out
 
 
@@ -624,12 +677,13 @@ def _validation_job(args):
     seed, steps, params = args
     from sentinel_analysis import engine
 
-    r = engine.run_simulation(seed=seed, steps=steps, preset="estimated", spoofer="absent",
+    r = engine.run_simulation(seed=seed, steps=steps, preset=PRESET, spoofer="absent",
                               params=params)
     return run_sums(r), (r.bid_depth + r.ask_depth) * len(r.mids)
 
 
-def validate(repo: Path, raw: Path, processed: Path, fit_result: dict, workers: int) -> dict:
+def validate(repo: Path, raw: Path, processed: Path, fit_result: dict, workers: int,
+             unseen_raw: Path | None = None, unseen: Path | None = None) -> dict:
     values = fit_result["m1"]["values"]
     ac.ensure_depth(raw, processed, TRAIN_DAYS + TEST_DAYS, workers)
     base = ac.validation_data(processed, repo)
@@ -646,7 +700,7 @@ def validate(repo: Path, raw: Path, processed: Path, fit_result: dict, workers: 
     tau = float(pcs[:, C_SAMPLES].sum() / test[:, C_SAMPLES].sum())
     g = point - m
     j_test = float(g @ np.linalg.inv((1 + 1 / tau) * cov) @ g)
-    return {
+    out = {
         "fit": "docs/evidence/simulated-moments.json (m1)",
         "values": values,
         "data": base,
@@ -660,6 +714,13 @@ def validate(repo: Path, raw: Path, processed: Path, fit_result: dict, workers: 
                        "bootstrap_valid": ok},
         "note": "simulation (model) against Deribit test days; nothing fitted on them",
     }
+    if unseen is not None and unseen_raw is not None:
+        data = ac.unseen_data(unseen_raw, unseen, repo, workers)
+        out["unseen_days"] = ac.UNSEEN_DAYS
+        out["data"]["unseen"] = data
+        # the limits' values as used on the test days, fixed before these days were downloaded
+        out["criteria_unseen"] = ac.criteria_at(model, data, out["criteria_test"])
+    return out
 
 
 def model_summary(pcs: np.ndarray) -> dict:
@@ -690,6 +751,8 @@ def main(argv=None) -> None:
     ap.add_argument("--processed", type=Path, default=Path("data/processed/tardis/deribit"))
     ap.add_argument("--repo", type=Path, default=Path("."))
     ap.add_argument("--fit-result", type=Path)
+    ap.add_argument("--unseen-raw", type=Path, help="validation: folder of the raw unseen days")
+    ap.add_argument("--unseen", type=Path, help="validation: folder of the processed unseen days")
     ap.add_argument("--replications", type=int, default=RECOVERY_REPLICATIONS)
     ap.add_argument("--data-seconds", type=float,
                     help="observed seconds of the training data (recovery); "
@@ -711,7 +774,9 @@ def main(argv=None) -> None:
         if a.fit_result is None:
             ap.error("--validate needs --fit-result")
         fr = json.loads(a.fit_result.read_text(encoding="utf-8"))
-        result = validate(a.repo, a.raw, a.processed, fr, a.workers)
+        if (a.unseen is None) != (a.unseen_raw is None):
+            ap.error("--unseen and --unseen-raw go together")
+        result = validate(a.repo, a.raw, a.processed, fr, a.workers, a.unseen_raw, a.unseen)
     ac.write_json(a.out, result)
 
 

@@ -5,6 +5,7 @@ and the model side's agreement with the estimated configuration's validation sta
 import itertools
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -111,7 +112,7 @@ class LinearSim:
 
 def linear_problem(k=3, seed=2):
     rng = np.random.default_rng(seed)
-    params = tuple(sm.PARAMETERS[i] for i in range(1, 1 + k))
+    params = tuple(sm.COMPARISON_PARAMETERS[i] for i in range(1, 1 + k))
     a = rng.normal(size=(10, k))
     b = rng.normal(size=10)
     truth = {p.name: v for p, v in zip(params, (0.8, 25.0, 0.03))}
@@ -180,8 +181,32 @@ def test_recovery_criteria():
 def test_transforms_round_trip():
     v = {"touch_join": 0.3, "mean_lifetime": 0.6, "noise_mu": 34.5, "p_cross": 0.01,
          "informed_mu": 1.0, "sigma_sq": 204.0}
-    back = sm.from_x(sm.to_x(v))
+    back = sm.from_x(sm.to_x(v, sm.COMPARISON_PARAMETERS), sm.COMPARISON_PARAMETERS)
     assert all(back[k] == pytest.approx(v[k]) for k in v)
+    v = {"touch_join": 0.3, "p_cross": 0.01, "informed_mu": 0.1, "sigma_sq": 204.0,
+         "follow_rate": 0.7, "follow_fraction": 0.8, "placement_exponent": -1.5,
+         "crossing_run_exponent": 1.2}
+    back = sm.from_x(sm.to_x(v), fixed={"noise_mu": 34.5})
+    assert back.pop("noise_mu") == 34.5
+    assert set(back) == set(v) and all(back[k] == pytest.approx(v[k]) for k in v)
+
+
+def test_both_models_start_inside_their_parameters_and_differ_in_preset():
+    if not _engine_available():
+        pytest.skip("engine library not built")
+    from sentinel_analysis import engine
+
+    repo = Path(__file__).resolve().parents[2]
+    for params, starts, preset in (
+        (sm.PARAMETERS, sm.STARTS, sm.PRESET),
+        (sm.COMPARISON_PARAMETERS, sm.COMPARISON_STARTS, sm.COMPARISON_PRESET),
+    ):
+        v = sm.start_values(repo, starts)
+        assert {p.name for p in params} <= set(v) <= set(engine.AGENT_PARAMETERS)
+        assert np.all(np.isfinite(sm.to_x(v, params)))
+        want = sm.run_sums(engine.run_simulation(seed=5, steps=20_000, preset=preset,
+                                                 spoofer="absent", params=v))
+        assert np.array_equal(sm._run_job((5, 20_000, preset, v)), want)
 
 
 def _engine_available():
@@ -269,7 +294,7 @@ class SteepSim(LinearSim):
 
 
 def test_a_step_that_raises_the_objective_is_rejected():
-    params = (sm.PARAMETERS[5],)
+    params = (sm.Parameter("sigma_sq", "log"),)
     a = np.abs(np.random.default_rng(4).normal(size=(10, 1))) + 0.5
     sim = SteepSim(a, np.zeros(10), params)
     truth = {"sigma_sq": 1.0}
@@ -280,3 +305,131 @@ def test_a_step_that_raises_the_objective_is_rejected():
     accepted = [float(x.split("objective ")[1].split(",")[0]) for x in lines]
     assert all(b < a for a, b in itertools.pairwise(accepted))
     assert abs(f.x[0]) < 0.01
+
+
+def test_jacobian_uses_the_first_runs_and_the_moments_all():
+    params, a, b, truth = linear_problem()
+    sim = LinearSim(a, b, params)
+    sim.jacobian_seeds = (1, 2)
+    asked = []
+    plain = sim.pieces
+
+    def pieces(values, seeds=None):
+        asked.append(seeds)
+        out = plain(values)
+        if seeds is not None:
+            out[:, 15:25] += 5.0  # an offset that differences remove and moments would show
+        return out
+
+    sim.pieces = pieces
+    data = a @ sm.to_x(truth, params) + b
+    f = sm.fit(sim, data, np.eye(10) * 0.01, 36_000.0, sm.to_x(truth, params) + 0.5,
+               params=params, log=lambda *_: None, moment_fn=stat)
+    assert np.allclose(f.x, sm.to_x(truth, params), atol=0.02)
+    assert np.allclose(f.jacobian, a, atol=1e-8)
+    assert f.j_stat < 0.05
+    assert set(asked) == {None, (1, 2)}
+    assert asked.count((1, 2)) % 6 == 0  # two sides of three parameters each time
+    assert f.evaluations == len(asked)
+
+
+def test_simulator_seeds_for_moments_and_jacobian():
+    sim = sm.Simulator(1)
+    try:
+        assert sim.seeds == tuple(range(7001, 7385))
+        assert sim.jacobian_seeds == tuple(range(7001, 7097))
+        sim.use(range(5, 105))
+        assert sim.seeds == tuple(range(5, 105))
+        assert sim.jacobian_seeds == tuple(range(5, 101))
+        sim.use(range(10))
+        assert sim.jacobian_seeds is None
+    finally:
+        sim.close()
+
+
+def test_replications_share_no_seed():
+    seen = set()
+    for r in range(1, sm.RECOVERY_REPLICATIONS + 1):
+        own, base = sm.replication_seeds(r)
+        assert len(own) == len(sm.ESTIMATION_SEEDS)
+        for part in (set(own), set(range(base + 1, base + 1001))):
+            assert not seen & part
+            seen |= part
+    assert not seen & set(sm.ESTIMATION_SEEDS)
+
+
+def test_recovery_fits_each_data_set_with_its_own_runs(monkeypatch):
+    used = []
+
+    class Fake:
+        def __init__(self, workers):
+            self.seeds = ()
+
+        def use(self, seeds):
+            self.seeds = tuple(seeds)
+
+        def pieces(self, params, seeds=None):
+            used.append(("data", tuple(seeds)))
+            out = np.ones((len(seeds), sm.COLUMNS))
+            out[:, sm.C_SAMPLES] = 1000.0
+            return out
+
+        def close(self):
+            pass
+
+    class Done:
+        evaluations, seconds, j_stat = 1, 1.0, 1.0
+
+    def fake_fit(sim, *_, **__):
+        used.append(("fit", sim.seeds))
+        return Done()
+
+    monkeypatch.setattr(sm, "Simulator", Fake)
+    monkeypatch.setattr(sm, "fit", fake_fit)
+    monkeypatch.setattr(sm, "bootstrap", lambda p: (None, None, 1))
+    monkeypatch.setattr(sm, "fit_json", lambda f, p: {})
+    monkeypatch.setattr(sm, "recovery_criteria", lambda reps, x: {})
+    sm.recovery(Path(__file__).resolve().parents[2], None, 1, 2, 400.0, log=lambda *_: None)
+    fits = [s for k, s in used if k == "fit"]
+    assert fits == [tuple(sm.replication_seeds(r)[0]) for r in (1, 2)]
+    data = [s for k, s in used if k == "data"][1:]  # the first call measures a run's length
+    assert data == [tuple(20_000_000 + 100_000 * r + j for j in range(1, 5)) for r in (1, 2)]
+
+
+def eight(**change):
+    d = {"depth_profile": [0.5, 0.3, 0.2], "total_depth_lots": 50_000.0,
+         "mean_next_level_gap": 4.0, "next_level_share": 0.9, "wide_spread_share": 0.01,
+         "ofi_r2_1s": 0.3, "rv_1s": 100.0, "rv_60s": 150.0}
+    return {**d, **change}
+
+
+def test_fixed_limits_are_those_of_the_earlier_judgement():
+    """Limits widened by a train/test difference keep their values on other days."""
+    train, test = eight(rv_1s=300.0, ofi_r2_1s=0.5), eight()
+    ref = ac.criteria(eight(), train, test)
+    assert ref["rv_1s"]["log_limit"] == pytest.approx(2 * math.log(3))
+    again = ac.criteria_at(eight(), test, ref)
+    assert {k: v["pass"] for k, v in ref.items() if isinstance(v, dict)} == {
+        k: v["pass"] for k, v in again.items() if isinstance(v, dict)}
+    data = eight(rv_1s=100.0 / 8.9, ofi_r2_1s=0.69)  # inside both widened limits
+    assert ac.criteria_at(eight(), data, ref)["passed"] == 8
+    data = eight(rv_1s=100.0 / 9.1, ofi_r2_1s=0.71)  # outside both
+    out = ac.criteria_at(eight(), data, ref)
+    assert (out["rv_1s"]["pass"], out["ofi_r2_1s"]["pass"]) == (False, False)
+    assert (out["passed"], out["all_pass"]) == (6, False)
+
+
+@pytest.mark.parametrize("change,check", [
+    ({"depth_profile": [0.39, 0.3, 0.31]}, "depth_profile"),
+    ({"total_depth_lots": 24_000.0}, "total_depth"),
+    ({"mean_next_level_gap": 8.2}, "next_level_gap"),
+    ({"next_level_share": 0.79}, "next_level_share"),
+    ({"wide_spread_share": 0.021}, "wide_spread"),
+    ({"ofi_r2_1s": 0.19}, "ofi_r2_1s"),
+    ({"rv_1s": 49.0}, "rv_1s"),
+    ({"rv_60s": 301.0}, "rv_60s"),
+])
+def test_each_fixed_limit_fails_alone(change, check):
+    ref = ac.criteria(eight(), eight(), eight())
+    out = ac.criteria_at(eight(), eight(**change), ref)
+    assert [k for k, v in out.items() if isinstance(v, dict) and not v["pass"]] == [check]

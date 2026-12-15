@@ -61,11 +61,11 @@ criteria. The [README](../README.md#limitations) has the short version.
   days (the distance to the next price level and the response to order-flow imbalance), and the
   spread is wider than one tick in 74 % of samples (2.4 % in the data)
   ([details](stylised-facts.md#a-configuration-with-parameters-estimated-from-data)).
-  A joint fit of six of its parameters to ten statistics of the data, by simulated moments, was
-  made before a defect that capped the fundamental value's variance was fixed, and is planned to
-  be repeated: that model is rejected (J = 5,065 on 4 degrees of freedom), the best fit matches
-  the book's depth but gives the mid a twentieth of the data's variance, and order-flow imbalance
-  explains none of its changes
+  With a noise trader whose orders follow the price and eight parameters fitted jointly by
+  simulated moments, seven of eight checks pass on those days and on six further days that the
+  model had not used, not all eight as required, and the model is rejected (J = 178 on 2 degrees
+  of freedom). Its mid has 2.2 to 2.6 times the variance of the training days. No configuration of
+  the simulator is calibrated
   ([details](stylised-facts.md#the-agent-model-fitted-by-simulated-moments)).
 - The level-2 replay disagrees with every one of the 147 mid-day snapshots in the 12 days of
   Deribit data: each follows a receive gap of at least 0.39 s in which nothing was received, so the

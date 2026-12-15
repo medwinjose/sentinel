@@ -34,6 +34,7 @@ from scipy.optimize import minimize_scalar
 
 from sentinel_analysis.data.replay_check import find_binary
 from sentinel_analysis.empirical.microstructure import TEST_DAYS, TRAIN_DAYS
+from sentinel_analysis.empirical.touch_transitions import UNSEEN_DAYS
 from sentinel_analysis.empirical.queue_reactive import agent_intervals
 from sentinel_analysis.hawkes.calibration import calibrate_hawkes, spread_ties
 
@@ -462,6 +463,42 @@ def criteria(model: dict, train: dict, test: dict) -> dict:
     out["all_pass"] = all(v["pass"] for v in out.values())
     out["passed"] = sum(v["pass"] for k, v in out.items() if isinstance(v, dict))
     return out
+
+
+def criteria_at(model: dict, data: dict, reference: dict) -> dict:
+    """The eight checks against other days, with the numerical limits of an earlier judgement
+    (`reference`, an output of `criteria`) instead of limits computed from those days."""
+    out = {}
+    tv = total_variation(model["depth_profile"], data["depth_profile"])
+    limit = reference["depth_profile"]["limit"]
+    out["depth_profile"] = {"tv": tv, "limit": limit, "pass": bool(tv <= limit)}
+    for check, key in (("total_depth", "total_depth_lots"),
+                       ("next_level_gap", "mean_next_level_gap"),
+                       ("wide_spread", "wide_spread_share"),
+                       ("rv_1s", "rv_1s"), ("rv_60s", "rv_60s")):
+        ratio, limit = model[key] / data[key], reference[check]["log_limit"]
+        out[check] = {"ratio": ratio, "log_limit": limit,
+                      "pass": bool(abs(math.log(ratio)) <= limit)}
+    for check in ("next_level_share", "ofi_r2_1s"):
+        dlt, limit = model[check] - data[check], reference[check]["limit"]
+        out[check] = {"difference": dlt, "limit": limit, "pass": bool(abs(dlt) <= limit)}
+    out["all_pass"] = all(v["pass"] for v in out.values())
+    out["passed"] = sum(v["pass"] for v in out.values() if isinstance(v, dict))
+    return out
+
+
+def unseen_data(raw: Path, processed: Path, repo: Path, workers: int) -> dict:
+    """The data side of the eight checks, for the six days no estimate or check has used."""
+    ensure_depth(raw, processed, UNSEEN_DAYS, workers)
+    d = depth_statistics(pooled(load_stats(processed, UNSEEN_DAYS)))
+    tt = json.loads(
+        (repo / "docs/evidence/touch-transitions-unseen.json").read_text(encoding="utf-8"))
+    if tt["unseen_days"] != UNSEEN_DAYS:
+        raise ValueError("the recorded statistics are of other days")
+    for k in ("ofi_r2_1s", "rv_1s", "rv_60s"):
+        d[k] = tt["data"]["fixed"][k]
+        d[k + "_ci"] = tt["data"]["fixed"][k + "_ci"]
+    return d
 
 
 def validation_data(processed: Path, repo: Path) -> dict:

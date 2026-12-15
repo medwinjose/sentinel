@@ -1,10 +1,10 @@
 # Book shape and stylised facts
 
 How the simulated book and mid-price compare with regularities reported for real limit order
-books, and how a configuration with parameters estimated from Deribit data, and a joint fit of
-six of them by simulated moments, compare with those data. The simulator is not calibrated: the
-estimated configuration fails two of its eight held-out checks, and the joint fit is rejected by its
-over-identification test. This is a check of the model's shape, not a claim about any market. All figures for the
+books, and how a configuration with parameters estimated from Deribit data, and a joint fit by
+simulated moments of a model whose orders follow the price, compare with those data. The
+simulator is not calibrated: the estimated configuration fails two of its eight held-out checks,
+and the joint fit fails one of eight and is rejected by its over-identification test. This is a check of the model's shape, not a claim about any market. All figures for the
 model are simulation output.
 
 ## Setup
@@ -132,32 +132,37 @@ seeds, days and tolerances are the same. A joint fit by simulated moments follow
 
 ## The agent model fitted by simulated moments
 
-This section's fit, recovery and validation were made before the variance defect described above
-was fixed; a fit of the corrected model is planned. Values of the fundamental's variance above
-10 reached only the market maker's σ².
+In the estimated configuration the noise trader's orders stay where they were placed when the
+fundamental value moves, so the book opens. The `following` configuration changes three things,
+all off in the others:
 
-Six parameters of the estimated configuration are fitted jointly so that ten statistics of the
-simulated book match the same statistics of the six training days: the share of the depth within
-20 ticks that sits at the best prices, that depth (log), the distance to the next level (log),
-the share of spreads of two ticks or more, the mid's variance at 1 s and 60 s (log), the R² of
-1 s mid changes on order-flow imbalance, the rate of aggressive orders (log) and their sign
-autocorrelation at lags 1 and 10. The parameters are the share of the noise trader's passive
-orders placed at its side's best price (`touch_join`, a new option, 0 in the other
-configurations), its orders' mean lifetime, its arrival baseline and crossing probability, the
-informed trader's arrival baseline and the fundamental's variance (also the market maker's σ²).
-Everything else stays as in the estimated configuration.
+- *Following.* At the events of a Poisson stream the noise trader moves its whole book of resting
+  orders towards the fundamental value by a set fraction of the distance between the mid and that
+  value. Moved orders never trade at once. A passive order that joins the best price while the
+  spread is wide is placed next to the fundamental value, inside the spread.
+- *Runs of crossing orders.* Its crossing orders come in runs on one side, as pieces of a large
+  order, with run lengths from a power law.
+- *Fair value.* The market maker quotes around the other agents' micro-price, not the last trade.
+
+The noise trader observes the fundamental value here. It stands for the crowd of quoting orders
+that keep up with the price, and no single uninformed trader is meant.
+
+Eight parameters are fitted jointly so that ten statistics of the simulated book match the same
+statistics of the six training days: the share of the depth within 20 ticks that sits at the best
+prices, that depth (log), the distance to the next level (log), the share of spreads of two ticks
+or more, the mid's variance at 1 s and 60 s (log), the R² of 1 s mid changes on order-flow
+imbalance, the rate of aggressive orders (log) and their sign autocorrelation at lags 1 and 10.
+The noise trader's arrival baseline (34.5 per second) and its orders' mean lifetime (0.59 s) stay
+at their measured values, and everything else as in the estimated configuration.
 
 Each statistic is a function of sums over 30-minute pieces of data, and one simulated run of
 400,000 events is one piece of the model, so the data's covariance comes from a block bootstrap
 over pieces (2,000 draws) and the model's statistics from the same function. The weighting
-matrix is the inverse of that covariance. The 96 simulated runs keep their seeds for every
-parameter value (common random numbers), the minimiser is Levenberg–Marquardt in log or logit
-coordinates with a central-difference Jacobian, and the standard errors and the
+matrix is the inverse of that covariance. The 384 simulated runs keep their seeds for every
+parameter value (common random numbers), the minimiser is Levenberg–Marquardt with a
+central-difference Jacobian taken from the first 96 runs, and the standard errors and the
 over-identification statistic J take the simulation noise into account (factor 1 + 1/τ, τ the
-simulated over the observed time). A first recovery run with a Nelder–Mead minimiser was stopped
-because the minimiser stalled far from the minimum (objective 1,704 after 200 evaluations,
-against 4.95 at the true values), and the minimiser was changed before the recovery was run
-again.
+simulated over the observed time).
 
 ```bash
 cd engine && cargo build --release -p sentinel-backtest -p sentinel-ffi && cd ../analysis
@@ -167,48 +172,88 @@ python -m sentinel_analysis.empirical.simulated_moments --fit --repo .. \
     --processed ../data/processed/tardis/deribit --out ../docs/evidence/simulated-moments.json
 python -m sentinel_analysis.empirical.simulated_moments --validate --repo .. \
     --raw ../data/raw/tardis/deribit --processed ../data/processed/tardis/deribit \
+    --unseen-raw ../data/raw/tardis/deribit-unseen \
+    --unseen ../data/processed/tardis/deribit-unseen \
     --fit-result ../docs/evidence/simulated-moments.json \
     --out ../docs/evidence/simulated-moments-validation.json
 ```
 
 **Recovery on simulated data.** Ten pseudo-data sets from known parameters, each with as much
-simulated time as the training days have observed time (191 runs), each fitted from a start 0.5
+simulated time as the training days have observed time (192 runs), each fitted from a start 0.5
 away from the truth in every transformed coordinate. The criteria were written before the runs:
-every parameter's mean bias within its mean standard error (passed for all six), each 95 %
-interval covering the truth in at least 8 of 10 data sets (passed; four parameters exactly at 8),
-and J rejecting at the 5 % level in at most 3 of 10 (0 of 10). The spread of the estimates is
-0.7 to 1.2 times the standard errors. One fit takes 11 to 17 minutes on 12 threads.
+every parameter's mean bias within its mean standard error (passed for all eight), each 95 %
+interval covering the truth in at least 8 of 10 data sets (passed, 9 or 10 of 10), and J rejecting
+at the 5 % level in at most 3 of 10 (2 of 10). Five of the ten fits ended because no further step
+lowered the objective, not by the convergence rule. A first recovery failed the bias criterion
+for one parameter: all ten data sets were compared with the same 96 simulated runs, whose chance
+error entered every estimate alike (it predicts a bias of −0.031; −0.032 was observed). The
+number of runs was raised to 384 and each data set was given runs of its own, with the criteria
+unchanged, before the real data were fitted. One fit takes 20 to 45 minutes on 9 threads.
 
 **Fit to the training days.**
 
-| Parameter | Joint fit | 95 % interval | Estimated configuration |
-|---|---|---|---|
-| Share of passive orders at the best price | 0.49 | [0.48, 0.51] | 0 |
-| Mean lifetime of a resting order | 2.2 s | [1.6, 3.1] | 0.59 s |
-| Noise trader's arrival baseline | 9.3 /s | [6.5, 13.2] | 34.5 /s |
-| Share of arrivals that cross | 0.0024 | [0.0016, 0.0035] | 0.0101 |
-| Informed trader's arrival baseline | 0.14 /s | [0.13, 0.15] | 1.0 /s |
-| Variance of the fundamental value | 11 ticks² per second | [5.7, 21.6] | 204 |
+| Parameter | Joint fit | 95 % interval |
+|---|---|---|
+| Share of passive orders at the best price | 0.50 | [0.49, 0.51] |
+| Share of arrivals that cross | 0.014 | [0.013, 0.016] |
+| Informed trader's arrival baseline | 0.008 /s | [0.001, 0.052], weakly identified |
+| Variance of the fundamental value | 586 ticks² per second | [510, 675] |
+| Rate of following | 0.19 /s | [0.16, 0.23] |
+| Fraction of the distance moved | 0.99 | [0.54, 1.00], weakly identified |
+| Placement exponent | −1.58 | [−1.65, −1.52] |
+| Exponent of the runs of crossing orders | 1.45 | [1.41, 1.49] |
 
-The over-identification test rejects the model: J = 5,065 on 4 degrees of freedom (the same
-fit with the share at the best price held at 0: J = 47,536 on 5). The intervals above are
-therefore those of the best-fitting parameters of a model the data reject, not estimates of
-true values. The fit matches the depth (51,000 lots) and comes closer on the touch's share
-(0.57 against 0.50), but it buys the book's shape with the price's behaviour: the mid's variance
-at 1 s is 7.3 ticks² per second against 149, order-flow imbalance explains none of the mid's
-changes (R² 0.0002 against 0.37), the next level is too close (1.5 against 3.9 ticks), aggressive
-orders arrive at a third of the data's rate and their signs stay correlated for longer (0.57
-against 0.28 at lag 10). A reading found after the results and not tested: in this model a
-variance near the data's widens the spread and the gaps, because the noise trader's orders do not
-follow the fundamental value, so the fit lowers the variance to keep the book's shape.
+| Statistic | Joint fit | Training days |
+|---|---|---|
+| Share of the depth at the best prices | 0.499 | 0.496 |
+| Depth within 20 ticks | 48,400 lots | 51,300 |
+| Distance to the next level (exponential of the log statistic) | 4.25 ticks | 3.88 |
+| Share of spreads of two ticks or more | 0.99 % | 0.43 % |
+| Mid variance at 1 s | 351 ticks² per second | 149 |
+| Mid variance at 60 s | 560 ticks² per second | 204 |
+| R² on order-flow imbalance | 0.28 | 0.37 |
+| Aggressive orders per second | 1.00 | 0.70 |
+| Sign autocorrelation at lags 1 and 10 | 0.63, 0.23 | 0.64, 0.28 |
 
-**Validation on the six held-out days** (twenty runs, seeds 3200 to 3219, the eight checks and
-tolerances above): four of eight pass, as before, but not the same four. The depth profile, the
-total depth, the share of samples with a next level, and the share of wide spreads pass (0.09 %
-against 2.4 %, inside the tolerance only because that tolerance is twice the large difference
-between training and test days); the next-level gap, the order-flow imbalance R² and both
-variances fail (variance ratios 0.06 and 0.05). On the training days two of eight pass. The
-model with the jointly fitted values is not added as a configuration of the simulator.
+The over-identification test still rejects the model: J = 178 on 2 degrees of freedom. The
+estimated configuration without following, with six free parameters, gives J = 7,399 on 4: its
+best fit has an eighth of the data's variance at 1 s and no response to order-flow imbalance. With following the book's shape, the
+persistence of the order signs and most of the response to order flow hold together, and the
+mid's variance is 2.4 to 2.7 times too large. The intervals are those of the best-fitting parameters of
+a model the data reject, not estimates of true values. A check on the training days after the
+result shows the trade: with the fundamental's variance set back to 204 ticks² per second the
+mid's variance agrees with the data, but the share of wide spreads moves from 11 to 16 standard
+errors above the data's and the objective rises from 266 to 4,866. The fit buys a closed spread
+with too much variance.
+
+**Validation** (twenty runs, seeds 3300 to 3319, the eight checks and tolerances above). Two sets
+of days: the six test days, which had already judged two earlier versions of the model, and six
+days that no estimate of this model had used (the first days of 2025-07 to 2025-11 and of
+2026-12), judged with the tolerances' numerical values from the test days, as fixed before those
+days were downloaded. All eight had to pass.
+
+| Check | Test days | Unseen days |
+|---|---|---|
+| Depth profile (total variation distance, limit 0.343) | 0.174, pass | 0.119, pass |
+| Depth within 20 ticks (ratio, 0.50 to 2.0) | 0.80, pass | 0.43, **fail** |
+| Distance to the next level (ratio, 0.50 to 2.0) | 1.34, pass | 1.38, pass |
+| Share with a next level (difference, limit 0.10) | 0.003, pass | 0.011, pass |
+| Wide spreads (ratio, 0.03 to 32) | 0.40, pass | 7.5, pass |
+| R² on order-flow imbalance (difference, limit 0.208) | 0.022, pass | −0.104, pass |
+| Mid variance at 1 s (ratio, 0.19 to 5.2) | 5.03, pass | 3.57, pass |
+| Mid variance at 60 s (ratio, 0.15 to 6.5) | 6.57, **fail** | 3.17, pass |
+| Passed | 7 of 8 | 7 of 8 |
+
+**Both validations fail.** Several passes are weak: the tolerances for the variances and for wide
+spreads are twice the large differences between the training and the test days, so a variance
+five times the data's still passes. On the training days, where the tolerances are narrowest, five
+of eight pass, and both variances and the wide spreads fail. The unseen days hold about twice the
+depth of the training days, which fixed parameters cannot follow. The fitted values are not
+added as a configuration of the simulator, the values in `following` are set by hand, and the
+simulator is not called calibrated.
+
+These results replace a fit of six parameters without following (J = 5,065 on 4, four of eight
+checks on the test days), made before the variance defect described above was fixed.
 
 ## Sources
 

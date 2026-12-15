@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows
   come in runs on one side, and a market maker that quotes around the other agents' micro-price.
   Off in every other configuration, whose runs are unchanged. The C and Python interfaces
   (interface version 3) set its rate, fraction, placement exponent and run exponent.
+- The fit by simulated moments now covers that model's eight parameters with 384 simulated runs,
+  and gives each simulated data set of the recovery check runs of its own; `--validate` also
+  judges six unseen days with the test days' tolerances (`--unseen`, `--unseen-raw`). The new
+  fit fails its validation and replaces the results in `docs/evidence/simulated-moments*.json`.
 - A check of the second touch model on six days that no model or choice had used
   (`touch_transitions --unseen`), which both of its versions fail. Results in
   `docs/evidence/touch-transitions-unseen.json`, described in `docs/empirical-microstructure.md`.

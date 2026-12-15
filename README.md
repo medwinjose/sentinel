@@ -117,7 +117,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 | Model or check | Outcome |
 |---|---|
 | Simulator with parameters estimated from the data | Fails 2 of 8 checks on the test days, and its spread is wide 74 % of the time against 2.4 % in the data. It is **not calibrated** ([details](docs/stylised-facts.md#a-configuration-with-parameters-estimated-from-data)) |
-| Joint fit of six agent parameters | Rejected by its own test (J = 5,065 on 4 degrees of freedom). It ran before a defect in the simulator was fixed; a new fit is planned ([details](docs/stylised-facts.md#the-agent-model-fitted-by-simulated-moments)) |
+| Joint fit of eight agent parameters, with orders that follow the price | Passes 7 of 8 checks on the test days and on six further days kept aside; all 8 were required. Its price varies more than twice as much as the data's, and its own test rejects it (J = 178 on 2 degrees of freedom) ([details](docs/stylised-facts.md#the-agent-model-fitted-by-simulated-moments)) |
 | Queue-reactive models of the best quotes | The first fails all 5 criteria on the test days, the second 3 of 5. On six further days kept aside, the second fails 4 of 5, and 2 of 5 when re-estimated on the three days before ([details](docs/empirical-microstructure.md#a-queue-reactive-model-of-the-touch)) |
 | Exponential fill intensity, the market maker's own assumption | Rejected by the data ([details](docs/empirical-microstructure.md#fill-intensity-against-distance)) |
 | Model checking of the replicated sequencer | Safety holds on the full small model when every batch is synced; the check with batched syncs and the planned liveness check did not finish ([details](docs/formal-verification.md)) |
@@ -125,7 +125,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 
 ## Engineering
 
-- **Tests:** 280 Rust and 247 Python tests: unit, property-based, differential (the book
+- **Tests:** 289 Rust and 262 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
