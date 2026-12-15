@@ -641,3 +641,24 @@ fn honest_order_lifetimes_overlap_the_spoofers_layers() {
         noise.len()
     );
 }
+
+/// Each aggressive order is recorded with its own side: when the only agent
+/// that crosses buys (sells) every time, every sign is +1 (−1); one sign per
+/// incoming order that traded, so never more signs than trades.
+#[test]
+fn aggressor_signs_follow_the_incoming_side() {
+    for (p_bid, want) in [(1.0, 1i8), (0.0, -1i8)] {
+        let mut cfg = SimConfig::standard(5, 4_000);
+        cfg.spoofer = None;
+        cfg.informed = None;
+        if let Some(n) = cfg.noise.as_mut() {
+            n.p_bid = p_bid;
+            n.imbalance_reaction = 0.0;
+        }
+        let r = run(&cfg);
+        let s = &r.book_shape.aggressor_signs;
+        assert!(s.len() >= 50, "{} aggressive orders", s.len());
+        assert!(s.iter().all(|&x| x == want), "p_bid {p_bid}");
+        assert!(s.len() as u64 <= r.stats.trades);
+    }
+}

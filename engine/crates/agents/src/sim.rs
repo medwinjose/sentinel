@@ -86,6 +86,9 @@ pub struct NoiseSetup {
     pub max_passive_distance: i64,
     /// μ in P(d) ∝ (d + 1)^−(1+μ), d = 0 … D, the distance of a passive order.
     pub placement_exponent: f64,
+    /// q: probability that a passive order joins its side's best price
+    /// before its distance is drawn from the placement law; 0 never draws.
+    pub touch_join: f64,
     /// Size range of passive orders in lots; equal to the crossing orders'
     /// range when it is (`min_qty`, `max_qty`).
     pub passive_min_qty: u64,
@@ -212,6 +215,7 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     mean_lifetime: DEFAULT_NOISE_LIFETIME,
     max_passive_distance: DEFAULT_MAX_PASSIVE_DISTANCE,
     placement_exponent: DEFAULT_PLACEMENT_EXPONENT,
+    touch_join: 0.0,
     passive_min_qty: 10,
     passive_max_qty: 50,
     passive_size_table: None,
@@ -660,6 +664,9 @@ pub struct BookShape {
     /// rise of the best bid's queue or price and a fall of the best ask's
     /// count positive.
     pub ofi: Vec<f64>,
+    /// The side of each incoming order that traded at least once, in event
+    /// order: +1 a buy, −1 a sell (aggressive orders).
+    pub aggressor_signs: Vec<i8>,
 }
 
 /// Best bid price and quantity, best ask price and quantity, after an event.
@@ -947,6 +954,7 @@ impl Simulation {
                 n.placement_exponent,
                 rng_noise_placement,
             )
+            .with_touch_join(n.touch_join)
             .with_passive_sizes(n.passive_min_qty, n.passive_max_qty);
             let agent = match (n.passive_size_table, n.crossing_size_table) {
                 (Some(p), Some(x)) => agent.with_size_tables(p, x),
@@ -1230,6 +1238,12 @@ impl Simulation {
                     }
                     Ok(fills) => {
                         self.per_agent[slot(id)].orders_placed += 1;
+                        if !fills.is_empty() {
+                            self.shape.shape.aggressor_signs.push(match order.side {
+                                Side::Bid => 1,
+                                Side::Ask => -1,
+                            });
+                        }
                         if id != MM_ID && self.exchange.book().order(order.id).is_some() {
                             self.placed_at.insert(order.id, order.timestamp);
                         }

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A touch-join probability for the noise trader's passive orders
+  (`NoiseTrader::with_touch_join`, `NoiseSetup::touch_join`, 0 by default and then no draw is
+  taken, so existing runs are unchanged), and the side of every incoming order that traded
+  (`BookShape::aggressor_signs`).
 - A linearizability check of client histories (`sentinel_gateway::linearizability`): a
   sequential model of the exchange written separately from the order book, and a search for an
   order of the clients' requests that respects real time and reproduces every report they

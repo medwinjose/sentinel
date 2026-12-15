@@ -30,6 +30,8 @@ use std::collections::{BinaryHeap, HashSet};
 /// ticks behind the best price on its side instead of joining it, d drawn
 /// from a truncated power law P(d) ∝ (d + 1)^−(1+μ), d = 0 … D, from a
 /// generator of its own. Without it, every passive order joins the best price.
+/// With [`with_touch_join`](Self::with_touch_join) q > 0, a passive order
+/// joins the best price with probability q and otherwise draws d as above.
 pub struct NoiseTrader {
     hawkes: HawkesSimulator,
     p_bid: f64,
@@ -50,6 +52,8 @@ pub struct NoiseTrader {
     /// Cumulative probabilities of d = 0 … D and the generator of d; `None`:
     /// every passive order joins the best price.
     placement: Option<(Vec<f64>, StdRng)>,
+    /// Probability that a passive order joins the best price before d is drawn.
+    touch_join: f64,
     /// Size range of passive orders; `None`: the same as crossing orders.
     passive_qty: Option<(u64, u64)>,
     /// Quantile tables of passive and crossing order sizes; when set, they replace the
@@ -80,6 +84,7 @@ impl NoiseTrader {
             expiries: BinaryHeap::new(),
             resting: HashSet::new(),
             placement: None,
+            touch_join: 0.0,
             passive_qty: None,
             size_tables: None,
         }
@@ -116,6 +121,18 @@ impl NoiseTrader {
         self
     }
 
+    /// Join the best price with probability `q` (clamped to 0 … 1) before
+    /// drawing d from the placement law, with the placement's generator. At
+    /// q = 0 no draw is made, so the placement's stream is unchanged.
+    pub fn with_touch_join(mut self, q: f64) -> Self {
+        self.touch_join = if q.is_finite() {
+            q.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
     /// Draw the sizes of passive orders uniformly from `min_qty` … `max_qty`
     /// lots instead of the crossing orders' range. One draw either way, so
     /// the order stream's generator advances as before.
@@ -129,6 +146,9 @@ impl NoiseTrader {
         match self.placement.as_mut() {
             None => 0,
             Some((cumulative, rng)) => {
+                if self.touch_join > 0.0 && rng.random::<f64>() < self.touch_join {
+                    return 0;
+                }
                 let u: f64 = rng.random();
                 // The last entry is 1 up to rounding; an index past it is D.
                 cumulative
@@ -505,6 +525,54 @@ mod tests {
             assert!((share(d) - p).abs() < 0.01, "d = {d}: {}", share(d));
         }
         assert!(counts.iter().all(|&c| c > 0));
+    }
+
+    /// Passive distances of `agent` for its first `n` passive orders on the
+    /// book of `two_sided_book` (99,990 / 100,010).
+    fn passive_distances(mut agent: NoiseTrader, n: usize) -> Vec<i64> {
+        let book = two_sided_book();
+        let mut rng = StdRng::seed_from_u64(5);
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            let Some(AgentAction::PlaceOrder(o)) = agent.pop_action(&mut rng, &book) else {
+                continue;
+            };
+            match o.side {
+                Side::Bid if o.price <= 99_990 => out.push(99_990 - o.price),
+                Side::Ask if o.price >= 100_010 => out.push(o.price - 100_010),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// With touch-join probability q, P(0) = q + (1 − q)·P_law(0) and
+    /// P(d) = (1 − q)·P_law(d) for d ≥ 1. For q = 0.4, D = 20, μ = 0.6:
+    /// P(0) = 0.6968, P(1) = 0.0979, P(20) = 0.0023 (from the law's values
+    /// above); 40,000 passive orders, each share within 0.01. At q = 0 the
+    /// distances equal those without the option, draw for draw.
+    #[test]
+    fn touch_join_moves_passive_orders_to_the_best_price() {
+        let make = || {
+            NoiseTrader::new(HawkesSimulator::new(1.0, 0.5, 1.5), 0.5, 0.2, 10, 50, 1)
+                .with_placement(20, 0.6, StdRng::seed_from_u64(11))
+        };
+        let d = passive_distances(make().with_touch_join(0.4), 40_000);
+        let share = |k: i64| d.iter().filter(|&&x| x == k).count() as f64 / d.len() as f64;
+        for (k, p) in [(0, 0.6968), (1, 0.0979), (20, 0.0023)] {
+            assert!(
+                (share(k) - p).abs() < 0.01,
+                "d = {k}: {} against {p}",
+                share(k)
+            );
+        }
+        assert_eq!(
+            passive_distances(make().with_touch_join(0.0), 5_000),
+            passive_distances(make(), 5_000)
+        );
+        assert!(passive_distances(make().with_touch_join(1.0), 2_000)
+            .iter()
+            .all(|&x| x == 0));
     }
 
     /// The placement changes only the price of passive orders: times, sides,
