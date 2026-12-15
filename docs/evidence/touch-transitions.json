@@ -1,0 +1,338 @@
+{
+ "data": {
+  "test": {
+   "aggressive_orders": 361767,
+   "observed_hours": 141.130566,
+   "ofi_r2_1s": 0.262444,
+   "ofi_r2_1s_ci": [
+    0.236613,
+    0.287724
+   ],
+   "response_1": 3.019664,
+   "response_1_ci": [
+    2.875839,
+    3.169696
+   ],
+   "rv_1s": 64.932655,
+   "rv_1s_ci": [
+    55.270205,
+    74.576992
+   ],
+   "rv_60s": 80.026306,
+   "rv_60s_ci": [
+    69.816881,
+    90.7208
+   ],
+   "sign_autocorrelation_10": 0.137428,
+   "sign_autocorrelation_10_ci": [
+    0.117341,
+    0.15794
+   ],
+   "size_distribution": [
+    0.196533,
+    0.110907,
+    0.191704,
+    0.226995,
+    0.170255,
+    0.103606
+   ],
+   "size_median": 57876.198835,
+   "wide_spread_share": 0.024205,
+   "wide_spread_share_ci": [
+    0.013186,
+    0.041723
+   ]
+  },
+  "train": {
+   "aggressive_orders": 360930,
+   "observed_hours": 143.984701,
+   "ofi_r2_1s": 0.36668,
+   "ofi_r2_1s_ci": [
+    0.344293,
+    0.389325
+   ],
+   "response_1": 4.442947,
+   "response_1_ci": [
+    4.097954,
+    4.807529
+   ],
+   "rv_1s": 148.695332,
+   "rv_1s_ci": [
+    124.86326,
+    178.796908
+   ],
+   "rv_60s": 204.459379,
+   "rv_60s_ci": [
+    175.219884,
+    242.819877
+   ],
+   "sign_autocorrelation_10": 0.278553,
+   "sign_autocorrelation_10_ci": [
+    0.257311,
+    0.300482
+   ],
+   "size_distribution": [
+    0.218614,
+    0.107415,
+    0.172962,
+    0.235923,
+    0.207882,
+    0.057204
+   ],
+   "size_median": 89125.093813,
+   "wide_spread_share": 0.004332,
+   "wide_spread_share_ci": [
+    0.003446,
+    0.005427
+   ]
+  }
+ },
+ "fallback_states_train": [
+  296,
+  82,
+  54,
+  288
+ ],
+ "median_touch_train": 89125.093813,
+ "models": {
+  "fixed_on_test": {
+   "criteria": {
+    "all_pass": false,
+    "ofi_r2_difference": -0.010134,
+    "ofi_r2_pass": true,
+    "passed": 2,
+    "response_pass": false,
+    "response_ratio": 1.506666,
+    "rv_1s_ratio": 2.000873,
+    "rv_60s_ratio": 2.181197,
+    "rv_pass": false,
+    "sign_autocorrelation_10_data": 0.137428,
+    "sign_autocorrelation_10_model": 0.012165,
+    "size_distribution_pass": true,
+    "size_tv": 0.106142,
+    "size_tv_limit": 0.137273,
+    "size_tv_train_test": 0.068636,
+    "wide_spread_pass": false,
+    "wide_spread_ratio": 0.174697
+   },
+   "rows": 19365107,
+   "statistics": {
+    "aggressive_orders": 305321,
+    "observed_hours": 141.129692,
+    "ofi_r2_1s": 0.25231,
+    "ofi_r2_1s_ci": [
+     0.247286,
+     0.257225
+    ],
+    "response_1": 4.549625,
+    "response_1_ci": [
+     4.495503,
+     4.604038
+    ],
+    "rv_1s": 129.921967,
+    "rv_1s_ci": [
+     127.275822,
+     132.057613
+    ],
+    "rv_60s": 174.55315,
+    "rv_60s_ci": [
+     168.572966,
+     180.970486
+    ],
+    "sign_autocorrelation_10": 0.012165,
+    "sign_autocorrelation_10_ci": [
+     0.007789,
+     0.016115
+    ],
+    "size_distribution": [
+     0.207325,
+     0.114109,
+     0.176495,
+     0.319143,
+     0.157404,
+     0.025522
+    ],
+    "size_median": 104712.854805,
+    "wide_spread_share": 0.004229,
+    "wide_spread_share_ci": [
+     0.004173,
+     0.004286
+    ]
+   }
+  },
+  "fixed_on_train": {
+   "criteria": {
+    "all_pass": false,
+    "ofi_r2_difference": -0.115985,
+    "ofi_r2_pass": false,
+    "passed": 4,
+    "response_pass": true,
+    "response_ratio": 1.027286,
+    "rv_1s_ratio": 0.899845,
+    "rv_60s_ratio": 0.868235,
+    "rv_pass": true,
+    "sign_autocorrelation_10_data": 0.278553,
+    "sign_autocorrelation_10_model": 0.013472,
+    "size_distribution_pass": true,
+    "size_tv": 0.095337,
+    "size_tv_limit": 0.1,
+    "size_tv_train_test": 0.0,
+    "wide_spread_pass": true,
+    "wide_spread_ratio": 0.987788
+   },
+   "rows": 19787548,
+   "statistics": {
+    "aggressive_orders": 316143,
+    "observed_hours": 143.984293,
+    "ofi_r2_1s": 0.250695,
+    "ofi_r2_1s_ci": [
+     0.245768,
+     0.25535
+    ],
+    "response_1": 4.564175,
+    "response_1_ci": [
+     4.511038,
+     4.617283
+    ],
+    "rv_1s": 133.802821,
+    "rv_1s_ci": [
+     131.158417,
+     136.609384
+    ],
+    "rv_60s": 177.518868,
+    "rv_60s_ci": [
+     171.07791,
+     184.670322
+    ],
+    "sign_autocorrelation_10": 0.013472,
+    "sign_autocorrelation_10_ci": [
+     0.008741,
+     0.018001
+    ],
+    "size_distribution": [
+     0.207482,
+     0.11404,
+     0.176953,
+     0.320644,
+     0.155125,
+     0.025757
+    ],
+    "size_median": 105317.368713,
+    "wide_spread_share": 0.004279,
+    "wide_spread_share_ci": [
+     0.004227,
+     0.004333
+    ]
+   }
+  },
+  "walk_forward_on_test": {
+   "criteria": {
+    "all_pass": true,
+    "ofi_r2_difference": -0.038987,
+    "ofi_r2_pass": true,
+    "passed": 5,
+    "response_pass": true,
+    "response_ratio": 1.198443,
+    "rv_1s_ratio": 0.968152,
+    "rv_60s_ratio": 1.041792,
+    "rv_pass": true,
+    "sign_autocorrelation_10_data": 0.137428,
+    "sign_autocorrelation_10_model": 0.013901,
+    "size_distribution_pass": true,
+    "size_tv": 0.062104,
+    "size_tv_limit": 0.137273,
+    "size_tv_train_test": 0.068636,
+    "wide_spread_pass": true,
+    "wide_spread_ratio": 0.573984
+   },
+   "rows": 14580484,
+   "statistics": {
+    "aggressive_orders": 186791,
+    "observed_hours": 141.129259,
+    "ofi_r2_1s": 0.223457,
+    "ofi_r2_1s_ci": [
+     0.214761,
+     0.231509
+    ],
+    "response_1": 3.618896,
+    "response_1_ci": [
+     3.53999,
+     3.701085
+    ],
+    "rv_1s": 62.864663,
+    "rv_1s_ci": [
+     60.527367,
+     65.414598
+    ],
+    "rv_60s": 83.370737,
+    "rv_60s_ci": [
+     79.597949,
+     87.149569
+    ],
+    "sign_autocorrelation_10": 0.013901,
+    "sign_autocorrelation_10_ci": [
+     0.007952,
+     0.019209
+    ],
+    "size_distribution": [
+     0.209586,
+     0.111757,
+     0.177029,
+     0.237315,
+     0.208136,
+     0.056178
+    ],
+    "size_median": 76295.689116,
+    "wide_spread_share": 0.013894,
+    "wide_spread_share_ci": [
+     0.012091,
+     0.015817
+    ]
+   }
+  }
+ },
+ "note": "passes refers to fixed_on_test; walk_forward_on_test is secondary: chosen after the test days' statistics were known, and its windows hold earlier test days",
+ "passes": false,
+ "test_days": [
+  "2026-06-01",
+  "2026-07-01",
+  "2026-08-01",
+  "2026-09-01",
+  "2026-10-01",
+  "2026-11-01"
+ ],
+ "train_days": [
+  "2025-12-01",
+  "2026-01-01",
+  "2026-02-01",
+  "2026-03-01",
+  "2026-04-01",
+  "2026-05-01"
+ ],
+ "training_data_as_the_model": {
+  "all_pass": false,
+  "ofi_r2_difference": 0.104236,
+  "ofi_r2_pass": false,
+  "passed": 2,
+  "response_pass": true,
+  "response_ratio": 1.471338,
+  "rv_1s_ratio": 2.289993,
+  "rv_60s_ratio": 2.554902,
+  "rv_pass": false,
+  "sign_autocorrelation_10_data": 0.137428,
+  "sign_autocorrelation_10_model": 0.278553,
+  "size_distribution_pass": true,
+  "size_tv": 0.068636,
+  "size_tv_limit": 0.137273,
+  "size_tv_train_test": 0.068636,
+  "wide_spread_pass": false,
+  "wide_spread_ratio": 0.178957
+ },
+ "window_days": 3,
+ "window_losses": {
+  "1": 1.530902,
+  "2": 1.238843,
+  "3": 1.171358,
+  "5": 1.173707
+ }
+}

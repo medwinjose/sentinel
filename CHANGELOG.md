@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A second model of the best quotes (`sentinel_analysis.empirical.touch_transitions`): changes of
+  both quotes as one event, rates that depend on both touch sizes, the spread and the last mid
+  move, outcomes drawn from the observed changes, a recovery check (`--recovery`) and the same
+  held-out criteria as the first model, which it fails. Results in
+  `docs/evidence/touch-transitions*.json`, described in `docs/empirical-microstructure.md`.
 - A fit of the agent model by the method of simulated moments
   (`sentinel_analysis.empirical.simulated_moments`): ten statistics of the book, the mid and the
   order flow per 30-minute piece of data or simulated run, a block-bootstrap weighting matrix,

@@ -327,7 +327,9 @@ Planned:
   depend on the sizes of the two best queues), fitted to six days of Deribit data, fails on the
   six held-out days: it gives about a third of the mid's variance (23 against 65 ticks² per
   second at 1 s) and of its response to an aggressive order, and a quarter of the variance that
-  order-flow imbalance explains
+  order-flow imbalance explains. A second model with joint moves of both quotes and a memory of
+  the last move describes the training days but also fails on the held-out days (two of five
+  criteria), which have less than half the variance of the training days
   ([details](docs/empirical-microstructure.md#a-queue-reactive-model-of-the-touch)).
 - A configuration of the agent model with its arrival rates, order sizes, placement, lifetimes
   and imbalance reactions estimated from six days of Deribit data matches the data's total depth

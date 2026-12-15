@@ -667,6 +667,50 @@ an OFI R² of 0.089 at 1 s, and a mid variance that falls from 4.3 ticks²/s at 
 
 ![Touch intensities and held-out validation](figures/queue-reactive.svg)
 
+### A second model: joint moves and memory
+
+The model above treats the two sides separately, moves a queue one unit at a time and remembers
+nothing. On three training days, rows in which both quotes change price carry 10 to 35 % of the
+squared mid changes, and successive mid moves have the same sign in 77 to 83 % of cases. In the
+second model one event is one change of the best quotes, both sides together. Its rate depends on
+both touch sizes (6 classes each), the spread (5 classes), the sign of the last mid move and
+whether that move is less than a second old, and its outcome (price changes, sizes, the
+aggressive order behind it) is drawn from the changes observed in the same state.
+
+```bash
+python -m sentinel_analysis.empirical.touch_transitions --recovery \
+    --processed data/processed/tardis/deribit --out docs/evidence/touch-transitions-recovery.json
+python -m sentinel_analysis.empirical.touch_transitions \
+    --processed data/processed/tardis/deribit --out docs/evidence/touch-transitions.json
+```
+
+On simulated data its rates come back within 5 % in 96.6 % of the 178 states with at least 1,000
+events, the 95 % intervals cover the truth in 91.7 % of 252 states, and 99.7 % of aggressive
+orders are matched to their row (a first run failed this last check, which led to a correction of
+the orders' sizes). The criteria and their limits on the held-out days are those of the first
+model. The held-out days had already judged the first model, so this is a second look at them.
+
+| Statistic | Limit | First model | Second model, training days | Second model, test days |
+|---|---|---|---|---|
+| Touch-size distribution (total variation) | 0.137 (0.10 on training days) | 0.157 | 0.095 | 0.106 |
+| Wide-spread share, model / data | 0.5 to 2 | 0.12 | 0.99 | **0.17** |
+| OFI R² at 1 s, difference | ± 0.10 | −0.186 | **−0.116** | −0.010 |
+| Mid variance at 1 s, ratio | 0.5 to 2 | 0.35 | 0.90 | **2.001** |
+| Mid variance at 60 s, ratio | 0.5 to 2 | 0.29 | 0.87 | **2.18** |
+| Response to an aggressive order, ratio | 0.67 to 1.5 | 0.29 | 1.03 | **1.507** |
+
+**The second model fails on the test days** (two of five criteria; bold: outside the limit). It
+describes the training days it was estimated on, apart from the variance that order-flow
+imbalance explains, but the market changed: the test days have 2.3 to 2.6 times less variance
+and 5.6 times more time at a wide spread. The training data themselves, taken as the model, fail
+three of the five criteria. Neither model reproduces the persistence of order signs
+(autocorrelation at lag 10 of 0.01, 0.14 in the data).
+
+As a secondary result, the same model estimated on the three days before each test day (a window
+chosen on the training days) meets all five criteria: 0.062, 0.57, −0.039, 0.97 and 1.04, 1.20.
+This is not a validation: the choice to re-estimate was made after the test days' statistics were
+known, and its windows hold earlier test days. It needs a check on days not used here.
+
 ## Data properties found here
 
 - **Trades inside the recorded spread.** 9.3 % of aggressive orders (66,878 of 722,697) print

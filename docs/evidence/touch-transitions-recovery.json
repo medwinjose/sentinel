@@ -1,0 +1,15 @@
+{
+ "aggressive_orders": 311956,
+ "matched_share": 0.997086,
+ "matching_pass": true,
+ "rates": {
+  "coverage_95": 0.916667,
+  "coverage_pass": true,
+  "max_relative_error_1000": 0.066329,
+  "rates_pass": true,
+  "share_within_5_percent": 0.966292,
+  "states_100": 252,
+  "states_1000": 178
+ },
+ "simulated_rows": 19743654
+}
