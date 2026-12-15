@@ -251,6 +251,67 @@ quotes.
 - Removing the one piece whose median spread exceeds ten ticks (the sparse hour of 2026-10-01)
   leaves the estimates unchanged (131.6).
 
+## Forecasting the next half hour's variance
+
+```bash
+python -m sentinel_analysis.empirical.volatility_forecast --recovery docs/evidence/volatility-forecast-recovery.json
+python -m sentinel_analysis.empirical.volatility_forecast \
+    --processed data/processed/tardis/deribit --out docs/evidence/volatility-forecast.json
+```
+
+**Method.** The target is the realised variance of the mid over the next 30-minute clock block,
+from overlapping 60 s returns. The days are a month apart, so there is no daily or weekly lag:
+the heterogeneous autoregression (HAR; Corsi 2009) is used within the day, a regression of the
+log variance on the logs of the last block and of the means of the last 4 and 8 blocks (2 and
+4 hours). Variants add a jump term (realised over bipower variation), replace the last block's
+variance by its upward and downward semivariances (Patton and Sheppard 2015), or add a daily
+pattern. Benchmarks: the last block's value, the training mean, and a GARCH(1,1) on 60 s
+returns. Every model is fitted once on the six training days (205 forecasts) and judged on the
+six test days (129).
+
+The primary loss is QLIKE, RV/h − log(RV/h) − 1, which like the squared error keeps the ranking
+of forecasts under an unbiased noisy measure of variance (Patton 2011). Six comparisons were
+fixed before the estimation, with Holm's correction at 5 %. Their test takes the day as the
+unit, a t test on six daily means, because forecast errors share a level within a day: on
+simulated losses with such a level the Diebold-Mariano test rejected a true null in 24 % of
+1,000 sets at a nominal 5 %, and the day test in 6 %. The other checks on simulated data also
+passed (coefficients of a known HAR, bipower variation with and without a jump, GARCH
+persistence, and a model confidence set that kept both best models in 94 % of 300 sets).
+
+**Results** on the test days:
+
+| Forecast | QLIKE | Squared error (10³ ticks⁴/s²) | In the 90 % confidence set (QLIKE / squared error) |
+|---|---|---|---|
+| HAR | 0.332 | 5.11 | yes / yes |
+| HAR with semivariances | 0.335 | 4.95 | yes / yes |
+| HAR with jumps | 0.353 | 4.95 | yes / yes |
+| HAR with a daily pattern | 0.379 | 5.42 | yes / yes |
+| Last value | 0.432 | 6.96 | yes / no |
+| GARCH(1,1) | 0.448 | 6.93 | yes / no |
+| Training mean | 1.283 | 28.26 | no / no |
+
+| Comparison (QLIKE, mean of six daily differences) | Difference | Days lower | p | Rejected |
+|---|---|---|---|---|
+| HAR − last value | −0.096 [−0.138, −0.055] | 6 of 6 | 0.002 | yes |
+| HAR − training mean | −0.779 [−1.685, 0.128] | 6 of 6 | 0.078 | no |
+| HAR − GARCH | −0.106 [−0.285, 0.073] | 4 of 6 | 0.188 | no |
+| With jumps − HAR | 0.018 [−0.024, 0.060] | 1 of 6 | 0.323 | no |
+| With semivariances − HAR | 0.003 [−0.008, 0.015] | 2 of 6 | 0.494 | no |
+| With a daily pattern − HAR | 0.044 [−0.011, 0.099] | 1 of 6 | 0.094 | no |
+
+- **One of the six comparisons is supported:** averaging over the last hours forecasts better
+  than repeating the last half hour. An advantage over GARCH is not shown, and jumps,
+  semivariances and the daily pattern do not help.
+- The training mean is far worse on average (the training days had three times the variance of
+  the test days, 211 against 64 ticks² per second) and worse on every day, but by such different
+  amounts that six days do not reject equality.
+- **A constant σ² is a poor input for a market maker here.** The simulator's standard value,
+  1 tick² per second, has a QLIKE of 59.5, and the value estimated from the training days, 204,
+  has 1.26, against 0.33 for the HAR.
+- Six test days give little power, so "not shown" is not "equal". Of the 240 half hours after
+  the first four hours of the test days, 129 could be forecast; the rest lack an unbroken book
+  for at least 25 minutes or enough history, and two days contribute only 9 and 11.
+
 ## Clustering of aggressive orders: a multivariate Hawkes model
 
 ```bash

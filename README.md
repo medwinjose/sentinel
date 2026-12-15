@@ -107,6 +107,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 | How much of the order flow follows from earlier orders? | About 85 % (branching ratio 0.853 [0.831, 0.861]; test days 0.852), nearly all on the same side |
 | Does the impact of an order last? | It decays: 4.7 ticks after one order, 2.7 [2.4, 2.9] after 100; it hardly grows with size (exponent 0.08 [0.07, 0.09]) |
 | How volatile is the mid? | About 131 ticks² per second [115, 150], 43 % a year, and likely somewhat more, since the estimate rises with its bandwidth; its returns are positively autocorrelated, so the usual independent-noise model does not fit |
+| Can the next half hour's variance be forecast? | Better than by repeating the last value: a regression on the last 0.5, 2 and 4 hours lowers the QLIKE loss by 0.096 ([0.055, 0.138], a t interval over the six test days), on every one of them. No advantage over GARCH, and none from jumps or semivariances, is shown on six days |
 | Can the next move be predicted? | Its direction, in part: boosted trees reach an AUC of 0.788 at 1 s, 0.030 [0.026, 0.034] above the micro-price. Its size, hardly: the best forecast lowers the squared error by about 2 %, at 10 s. No trading cost is included |
 
 ![Predictors of the mid-price compared out of sample](docs/figures/prediction-skill.svg)
@@ -124,7 +125,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 
 ## Engineering
 
-- **Tests:** 280 Rust and 227 Python tests: unit, property-based, differential (the book
+- **Tests:** 280 Rust and 243 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
@@ -198,7 +199,7 @@ Planned:
 1. A simulated market whose noise traders follow a moving price, fitted to the data again.
 2. The trust defence on single orders, its accuracy as a detector, and the pre-registered
    experiment, including a spoofer that adapts to the defence.
-3. Market-making and execution research on the backtester, and volatility forecasting.
+3. Market-making and execution research on the backtester.
 4. The agents as network clients of the replicated exchange, pre-trade risk limits, metrics under
    load, and one command that starts the whole system.
 

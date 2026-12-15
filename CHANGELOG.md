@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Out-of-sample forecasts of the next half hour's realised variance
+  (`sentinel_analysis.empirical.volatility_forecast`): intraday HAR regressions with optional
+  jumps, semivariances and a daily pattern, a GARCH(1,1), a test whose unit is the day, a
+  Diebold-Mariano test and a model confidence set; `--recovery` checks them on simulated data.
+  Results in `docs/evidence/volatility-forecast*.json`, described in
+  `docs/empirical-microstructure.md`.
 - A second model of the best quotes (`sentinel_analysis.empirical.touch_transitions`): changes of
   both quotes as one event, rates that depend on both touch sizes, the spread and the last mid
   move, outcomes drawn from the observed changes, a recovery check (`--recovery`) and the same
