@@ -1,0 +1,2076 @@
+{
+ "criteria": {
+  "bias": {
+   "informed_mu": {
+    "bias": 0.00484028,
+    "mean_se": 0.005875961,
+    "pass": true
+   },
+   "mean_lifetime": {
+    "bias": -0.025611908,
+    "mean_se": 0.046881617,
+    "pass": true
+   },
+   "noise_mu": {
+    "bias": 0.024691542,
+    "mean_se": 0.045479498,
+    "pass": true
+   },
+   "p_cross": {
+    "bias": -0.022203971,
+    "mean_se": 0.047196245,
+    "pass": true
+   },
+   "sigma_sq": {
+    "bias": 0.015618333,
+    "mean_se": 0.031006889,
+    "pass": true
+   },
+   "touch_join": {
+    "bias": -0.002645922,
+    "mean_se": 0.004058797,
+    "pass": true
+   }
+  },
+  "bias_pass": true,
+  "coverage": {
+   "informed_mu": {
+    "covered": 10,
+    "pass": true,
+    "required": 8
+   },
+   "mean_lifetime": {
+    "covered": 8,
+    "pass": true,
+    "required": 8
+   },
+   "noise_mu": {
+    "covered": 8,
+    "pass": true,
+    "required": 8
+   },
+   "p_cross": {
+    "covered": 9,
+    "pass": true,
+    "required": 8
+   },
+   "sigma_sq": {
+    "covered": 8,
+    "pass": true,
+    "required": 8
+   },
+   "touch_join": {
+    "covered": 8,
+    "pass": true,
+    "required": 8
+   }
+  },
+  "coverage_pass": true,
+  "replications": 10,
+  "test_size": {
+   "allowed": 3,
+   "pass": true,
+   "rejected": 0
+  }
+ },
+ "data_seconds": 518356.6,
+ "replications": [
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 161,
+    "intervals_95": {
+     "informed_mu": [
+      0.989482969,
+      1.012030595
+     ],
+     "mean_lifetime": [
+      0.542166363,
+      0.63795046
+     ],
+     "noise_mu": [
+      31.796975315,
+      37.223316502
+     ],
+     "p_cross": [
+      0.009322249,
+      0.010974738
+     ],
+     "sigma_sq": [
+      188.94540112,
+      221.083159309
+     ],
+     "touch_join": [
+      0.298264391,
+      0.301574498
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.744488261,
+    "j_statistic": 1.952537667,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.579483063,
+      "mean_lifetime": 0.200716046,
+      "noise_mu": 0.563156271,
+      "p_cross": 0.357436619,
+      "sigma_sq": -0.021527646,
+      "touch_join": 0.045389343
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.012018687,
+      "mean_lifetime": 0.992194753,
+      "noise_mu": 1.00580571,
+      "p_cross": -0.015761063,
+      "sigma_sq": 5.4685e-05,
+      "touch_join": -0.001804914
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.010070502,
+      "mean_lifetime": -0.596047551,
+      "noise_mu": -0.611728997,
+      "p_cross": 0.019822286,
+      "sigma_sq": 0.019583878,
+      "touch_join": 0.154300471
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.060405405,
+      "mean_lifetime": -1.383149071,
+      "noise_mu": -1.499439808,
+      "p_cross": 0.254415607,
+      "sigma_sq": 0.425098548,
+      "touch_join": 0.184612836
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.130768355,
+      "mean_lifetime": -1.408645076,
+      "noise_mu": -1.548258133,
+      "p_cross": 0.201829305,
+      "sigma_sq": 0.250428387,
+      "touch_join": -0.01584175
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.013805298,
+      "mean_lifetime": -0.031680441,
+      "noise_mu": -0.031283465,
+      "p_cross": 0.001963752,
+      "sigma_sq": -0.004675431,
+      "touch_join": -0.010907706
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.242338307,
+      "mean_lifetime": 0.098563244,
+      "noise_mu": -0.164167964,
+      "p_cross": -0.250754588,
+      "sigma_sq": -0.00282225,
+      "touch_join": 0.016875421
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.200890087,
+      "mean_lifetime": 0.208329124,
+      "noise_mu": -0.009266171,
+      "p_cross": -0.216326502,
+      "sigma_sq": 0.002479435,
+      "touch_join": 0.040452506
+     },
+     "touch_share": {
+      "informed_mu": -0.008676659,
+      "mean_lifetime": 0.002937347,
+      "noise_mu": 0.011285099,
+      "p_cross": -0.003586067,
+      "sigma_sq": 0.005538351,
+      "touch_join": 0.175348808
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.090713516,
+      "mean_lifetime": -0.145319371,
+      "noise_mu": -0.195373755,
+      "p_cross": -0.04024251,
+      "sigma_sq": 0.141084537,
+      "touch_join": -0.092372914
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.685133471,
+      "model": 0.683452997
+     },
+     "log_depth_lots": {
+      "data": 10.807445258,
+      "model": 10.807123939
+     },
+     "log_next_level_gap": {
+      "data": 0.338985416,
+      "model": 0.339285416
+     },
+     "log_rv_1s": {
+      "data": 1.754574762,
+      "model": 1.744540424
+     },
+     "log_rv_60s": {
+      "data": 1.943641082,
+      "model": 1.947424604
+     },
+     "ofi_r2_1s": {
+      "data": 0.009457053,
+      "model": 0.009333669
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.445479408,
+      "model": 0.444369815
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.365470211,
+      "model": 0.365065188
+     },
+     "touch_share": {
+      "data": 0.400239249,
+      "model": 0.400462827
+     },
+     "wide_spread_share": {
+      "data": 0.685600888,
+      "model": 0.68309236
+     }
+    },
+    "objective": 5.82518895,
+    "simulated_hours": 72.5185,
+    "singular_values": [
+     3052.215938492,
+     856.248311489,
+     543.126966658,
+     281.468922799,
+     59.25336023,
+     22.563789038
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.005747839,
+     "mean_lifetime": 0.041501973,
+     "noise_mu": 0.040194945,
+     "p_cross": 0.042056545,
+     "sigma_sq": 0.04007164,
+     "touch_join": 0.004021671
+    },
+    "tau": 0.504186286,
+    "transformed": {
+     "informed_mu": 0.000693039,
+     "mean_lifetime": -0.530838514,
+     "noise_mu": 3.538153261,
+     "p_cross": -4.583554592,
+     "sigma_sq": 5.319998504,
+     "touch_join": -0.847693919
+    },
+    "values": {
+     "informed_mu": 1.000693279,
+     "mean_lifetime": 0.588111623,
+     "noise_mu": 34.403326525,
+     "p_cross": 0.010115147,
+     "sigma_sq": 204.383576191,
+     "touch_join": 0.299916834
+    },
+    "wall_seconds": 900.992328405,
+    "weakly_identified": []
+   },
+   "replication": 1
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": false,
+    "evaluations": 142,
+    "intervals_95": {
+     "informed_mu": [
+      0.994703339,
+      1.016060437
+     ],
+     "mean_lifetime": [
+      0.587918801,
+      0.688755237
+     ],
+     "noise_mu": [
+      29.508474587,
+      34.373449897
+     ],
+     "p_cross": [
+      0.010059617,
+      0.011834755
+     ],
+     "sigma_sq": [
+      191.074788582,
+      211.366006839
+     ],
+     "touch_join": [
+      0.299230596,
+      0.302111611
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.118894214,
+    "j_statistic": 7.341731069,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.570304568,
+      "mean_lifetime": 0.197896161,
+      "noise_mu": 0.569116103,
+      "p_cross": 0.348254315,
+      "sigma_sq": -0.031222237,
+      "touch_join": 0.02400982
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.012809889,
+      "mean_lifetime": 0.992261547,
+      "noise_mu": 1.007693999,
+      "p_cross": -0.016866264,
+      "sigma_sq": 0.000349776,
+      "touch_join": -0.001047801
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.011327757,
+      "mean_lifetime": -0.601445189,
+      "noise_mu": -0.606119551,
+      "p_cross": 0.021266615,
+      "sigma_sq": 0.020164156,
+      "touch_join": 0.153553989
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.387380368,
+      "mean_lifetime": -1.442974868,
+      "noise_mu": -1.049503563,
+      "p_cross": 0.111553956,
+      "sigma_sq": 0.345061459,
+      "touch_join": 0.286052129
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.611924254,
+      "mean_lifetime": -1.520604817,
+      "noise_mu": -1.379266837,
+      "p_cross": 0.229788935,
+      "sigma_sq": 0.194812714,
+      "touch_join": 0.052675435
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.014811402,
+      "mean_lifetime": -0.034163859,
+      "noise_mu": -0.03625302,
+      "p_cross": 0.003347348,
+      "sigma_sq": -0.004727111,
+      "touch_join": -0.012683655
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.232448886,
+      "mean_lifetime": 0.099705763,
+      "noise_mu": -0.171455311,
+      "p_cross": -0.249918653,
+      "sigma_sq": -0.001750646,
+      "touch_join": 0.010398446
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.190273213,
+      "mean_lifetime": 0.213295341,
+      "noise_mu": -0.008420352,
+      "p_cross": -0.220034027,
+      "sigma_sq": 0.007762471,
+      "touch_join": 0.02960532
+     },
+     "touch_share": {
+      "informed_mu": -0.008292326,
+      "mean_lifetime": 0.002859501,
+      "noise_mu": 0.013167995,
+      "p_cross": -0.003506873,
+      "sigma_sq": 0.005990814,
+      "touch_join": 0.175093051
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.085913791,
+      "mean_lifetime": -0.156984626,
+      "noise_mu": -0.232199897,
+      "p_cross": -0.073669074,
+      "sigma_sq": 0.174398286,
+      "touch_join": -0.065261398
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.687781157,
+      "model": 0.684377378
+     },
+     "log_depth_lots": {
+      "data": 10.807329495,
+      "model": 10.806883538
+     },
+     "log_next_level_gap": {
+      "data": 0.339068714,
+      "model": 0.34046985
+     },
+     "log_rv_1s": {
+      "data": 1.72790701,
+      "model": 1.711125885
+     },
+     "log_rv_60s": {
+      "data": 1.92395452,
+      "model": 1.901426407
+     },
+     "ofi_r2_1s": {
+      "data": 0.009579993,
+      "model": 0.010426726
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.447335596,
+      "model": 0.446992409
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.368278891,
+      "model": 0.366604148
+     },
+     "touch_share": {
+      "data": 0.400223803,
+      "model": 0.399889671
+     },
+     "wide_spread_share": {
+      "data": 0.680190297,
+      "model": 0.6784498
+     }
+    },
+    "objective": 20.900417391,
+    "simulated_hours": 77.911111111,
+    "singular_values": [
+     3075.33204617,
+     904.395540058,
+     446.658433772,
+     305.973971282,
+     66.681065789,
+     24.05719334
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.005419278,
+     "mean_lifetime": 0.040381918,
+     "noise_mu": 0.038930348,
+     "p_cross": 0.041914855,
+     "sigma_sq": 0.025746517,
+     "touch_join": 0.003495335
+    },
+    "tau": 0.541478053,
+    "transformed": {
+     "informed_mu": 0.005311047,
+     "mean_lifetime": -0.452017874,
+     "noise_mu": 3.460980979,
+     "p_cross": -4.506962498,
+     "sigma_sq": 5.303128087,
+     "touch_join": -0.844113523
+    },
+    "values": {
+     "informed_mu": 1.005325176,
+     "mean_lifetime": 0.636342795,
+     "noise_mu": 31.848203603,
+     "p_cross": 0.010911544,
+     "sigma_sq": 200.964462207,
+     "touch_join": 0.300669136
+    },
+    "wall_seconds": 995.41166687,
+    "weakly_identified": []
+   },
+   "replication": 2
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 147,
+    "intervals_95": {
+     "informed_mu": [
+      0.995332328,
+      1.01461278
+     ],
+     "mean_lifetime": [
+      0.511962371,
+      0.63815489
+     ],
+     "noise_mu": [
+      31.796730715,
+      39.357234388
+     ],
+     "p_cross": [
+      0.008853648,
+      0.010940237
+     ],
+     "sigma_sq": [
+      195.100289077,
+      225.332270485
+     ],
+     "touch_join": [
+      0.297274029,
+      0.301548358
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.34874225,
+    "j_statistic": 4.448130444,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.587023843,
+      "mean_lifetime": 0.195592135,
+      "noise_mu": 0.563122678,
+      "p_cross": 0.349142346,
+      "sigma_sq": -0.025560049,
+      "touch_join": 0.025806278
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.011579968,
+      "mean_lifetime": 0.992584626,
+      "noise_mu": 1.007328865,
+      "p_cross": -0.015150192,
+      "sigma_sq": -0.000139271,
+      "touch_join": -0.000854837
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.010717294,
+      "mean_lifetime": -0.596343671,
+      "noise_mu": -0.606689065,
+      "p_cross": 0.013771815,
+      "sigma_sq": 0.018242903,
+      "touch_join": 0.155018089
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.053876053,
+      "mean_lifetime": -1.411302823,
+      "noise_mu": -1.575592107,
+      "p_cross": 0.013384576,
+      "sigma_sq": 0.485471871,
+      "touch_join": 0.245481182
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.128228225,
+      "mean_lifetime": -1.306018863,
+      "noise_mu": -1.3862261,
+      "p_cross": -0.059125113,
+      "sigma_sq": 0.236973608,
+      "touch_join": 0.096626727
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.015013156,
+      "mean_lifetime": -0.033034464,
+      "noise_mu": -0.026005017,
+      "p_cross": 0.004020851,
+      "sigma_sq": -0.004604142,
+      "touch_join": -0.014033907
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.24839945,
+      "mean_lifetime": 0.09815539,
+      "noise_mu": -0.16198668,
+      "p_cross": -0.265291462,
+      "sigma_sq": -0.000310133,
+      "touch_join": 0.013402096
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.216929275,
+      "mean_lifetime": 0.209469416,
+      "noise_mu": -0.012531947,
+      "p_cross": -0.227088836,
+      "sigma_sq": 0.01151825,
+      "touch_join": 0.020682372
+     },
+     "touch_share": {
+      "informed_mu": -0.007582022,
+      "mean_lifetime": 0.003192166,
+      "noise_mu": 0.011261741,
+      "p_cross": -0.00517692,
+      "sigma_sq": 0.005219645,
+      "touch_join": 0.176439014
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.022028034,
+      "mean_lifetime": -0.183855874,
+      "noise_mu": -0.209949789,
+      "p_cross": 0.000151933,
+      "sigma_sq": 0.155772115,
+      "touch_join": -0.08905968
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.687601141,
+      "model": 0.684511737
+     },
+     "log_depth_lots": {
+      "data": 10.807934812,
+      "model": 10.807868142
+     },
+     "log_next_level_gap": {
+      "data": 0.338773587,
+      "model": 0.339360373
+     },
+     "log_rv_1s": {
+      "data": 1.746068916,
+      "model": 1.724520131
+     },
+     "log_rv_60s": {
+      "data": 1.953763993,
+      "model": 1.928019508
+     },
+     "ofi_r2_1s": {
+      "data": 0.010208646,
+      "model": 0.010732125
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.445941303,
+      "model": 0.445258186
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.367764928,
+      "model": 0.36456932
+     },
+     "touch_share": {
+      "data": 0.400091019,
+      "model": 0.400426773
+     },
+     "wide_spread_share": {
+      "data": 0.680596237,
+      "model": 0.681934952
+     }
+    },
+    "objective": 13.504143498,
+    "simulated_hours": 70.640861111,
+    "singular_values": [
+     3015.677409868,
+     895.395034888,
+     504.151159304,
+     339.22390807,
+     61.594390081,
+     17.735218765
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.004894296,
+     "mean_lifetime": 0.056206607,
+     "noise_mu": 0.054417431,
+     "p_cross": 0.054521759,
+     "sigma_sq": 0.036750597,
+     "touch_join": 0.005198239
+    },
+    "tau": 0.491179774,
+    "transformed": {
+     "informed_mu": 0.004914221,
+     "mean_lifetime": -0.559339201,
+     "noise_mu": 3.566021641,
+     "p_cross": -4.611169974,
+     "sigma_sq": 5.3455449,
+     "touch_join": -0.850124099
+    },
+    "values": {
+     "informed_mu": 1.004926316,
+     "mean_lifetime": 0.571586643,
+     "noise_mu": 35.375576088,
+     "p_cross": 0.009842347,
+     "sigma_sq": 209.672103796,
+     "touch_join": 0.299406826
+    },
+    "wall_seconds": 815.43306303,
+    "weakly_identified": []
+   },
+   "replication": 3
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 115,
+    "intervals_95": {
+     "informed_mu": [
+      0.987285198,
+      1.008674501
+     ],
+     "mean_lifetime": [
+      0.541613789,
+      0.66369269
+     ],
+     "noise_mu": [
+      30.610241794,
+      37.243987107
+     ],
+     "p_cross": [
+      0.009409696,
+      0.011468897
+     ],
+     "sigma_sq": [
+      198.056308207,
+      220.705040211
+     ],
+     "touch_join": [
+      0.298440173,
+      0.302192984
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.383384683,
+    "j_statistic": 4.170793217,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.566830029,
+      "mean_lifetime": 0.198414409,
+      "noise_mu": 0.571534981,
+      "p_cross": 0.368064322,
+      "sigma_sq": -0.024839272,
+      "touch_join": 0.023650274
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.011980376,
+      "mean_lifetime": 0.992208205,
+      "noise_mu": 1.007979741,
+      "p_cross": -0.015975029,
+      "sigma_sq": 2.7074e-05,
+      "touch_join": -0.000744987
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.012684188,
+      "mean_lifetime": -0.598804937,
+      "noise_mu": -0.60909664,
+      "p_cross": 0.011732081,
+      "sigma_sq": 0.019973985,
+      "touch_join": 0.155517756
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.392760299,
+      "mean_lifetime": -1.662653207,
+      "noise_mu": -1.499196517,
+      "p_cross": 0.238869244,
+      "sigma_sq": 0.434931968,
+      "touch_join": 0.017516642
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.647049292,
+      "mean_lifetime": -1.676049836,
+      "noise_mu": -1.657120608,
+      "p_cross": 0.059878229,
+      "sigma_sq": 0.296337174,
+      "touch_join": -0.007468614
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.010633895,
+      "mean_lifetime": -0.032370518,
+      "noise_mu": -0.02932417,
+      "p_cross": 0.001683859,
+      "sigma_sq": -0.004321413,
+      "touch_join": -0.00966705
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.240584902,
+      "mean_lifetime": 0.091591486,
+      "noise_mu": -0.16048097,
+      "p_cross": -0.251752153,
+      "sigma_sq": -0.001597893,
+      "touch_join": 0.011126436
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.190157549,
+      "mean_lifetime": 0.203061767,
+      "noise_mu": -0.01228936,
+      "p_cross": -0.220011711,
+      "sigma_sq": 0.009696326,
+      "touch_join": 0.023004937
+     },
+     "touch_share": {
+      "informed_mu": -0.007300798,
+      "mean_lifetime": 0.002124339,
+      "noise_mu": 0.011914453,
+      "p_cross": -0.004255308,
+      "sigma_sq": 0.005502043,
+      "touch_join": 0.176100052
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.067721118,
+      "mean_lifetime": -0.204344549,
+      "noise_mu": -0.20705872,
+      "p_cross": -0.047107016,
+      "sigma_sq": 0.156691882,
+      "touch_join": -0.047502768
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.686158288,
+      "model": 0.684717119
+     },
+     "log_depth_lots": {
+      "data": 10.807289435,
+      "model": 10.807268545
+     },
+     "log_next_level_gap": {
+      "data": 0.3396547,
+      "model": 0.339384335
+     },
+     "log_rv_1s": {
+      "data": 1.784683852,
+      "model": 1.773127959
+     },
+     "log_rv_60s": {
+      "data": 1.972776334,
+      "model": 1.946259423
+     },
+     "ofi_r2_1s": {
+      "data": 0.009719014,
+      "model": 0.00974132
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.44420794,
+      "model": 0.442383673
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.366898438,
+      "model": 0.362516133
+     },
+     "touch_share": {
+      "data": 0.400466344,
+      "model": 0.400158777
+     },
+     "wide_spread_share": {
+      "data": 0.685133949,
+      "model": 0.685281039
+     }
+    },
+    "objective": 12.300507053,
+    "simulated_hours": 73.8005,
+    "singular_values": [
+     3006.952287135,
+     963.473749214,
+     515.95846906,
+     294.50210264,
+     62.222367713,
+     19.446648826
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.005467709,
+     "mean_lifetime": 0.051853583,
+     "noise_mu": 0.05003976,
+     "p_cross": 0.051015043,
+     "sigma_sq": 0.027621371,
+     "touch_join": 0.004556107
+    },
+    "tau": 0.513030754,
+    "transformed": {
+     "informed_mu": -0.002079617,
+     "mean_lifetime": -0.511569075,
+     "noise_mu": 3.519412582,
+     "p_cross": -4.556570848,
+     "sigma_sq": 5.342689263,
+     "touch_join": -0.845806721
+    },
+    "values": {
+     "informed_mu": 0.997922544,
+     "mean_lifetime": 0.599554095,
+     "noise_mu": 33.76458871,
+     "p_cross": 0.010388934,
+     "sigma_sq": 209.07421043,
+     "touch_join": 0.300313233
+    },
+    "wall_seconds": 645.810472965,
+    "weakly_identified": []
+   },
+   "replication": 4
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 157,
+    "intervals_95": {
+     "informed_mu": [
+      0.99898586,
+      1.023593421
+     ],
+     "mean_lifetime": [
+      0.493431182,
+      0.594549746
+     ],
+     "noise_mu": [
+      34.033519656,
+      40.791646174
+     ],
+     "p_cross": [
+      0.008478874,
+      0.01025434
+     ],
+     "sigma_sq": [
+      206.055269687,
+      229.665430727
+     ],
+     "touch_join": [
+      0.296748043,
+      0.299910971
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.604759259,
+    "j_statistic": 2.725503515,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.560880708,
+      "mean_lifetime": 0.2099444,
+      "noise_mu": 0.581735522,
+      "p_cross": 0.363182539,
+      "sigma_sq": -0.026315188,
+      "touch_join": 0.03293827
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.010931769,
+      "mean_lifetime": 0.992679775,
+      "noise_mu": 1.002434546,
+      "p_cross": -0.01476027,
+      "sigma_sq": 6.5502e-05,
+      "touch_join": -0.001094412
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.010772305,
+      "mean_lifetime": -0.59989702,
+      "noise_mu": -0.610677428,
+      "p_cross": 0.011655048,
+      "sigma_sq": 0.019515051,
+      "touch_join": 0.151371996
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.130248987,
+      "mean_lifetime": -1.558687365,
+      "noise_mu": -1.828204708,
+      "p_cross": 0.184642044,
+      "sigma_sq": 0.249135134,
+      "touch_join": 0.135064695
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.252848907,
+      "mean_lifetime": -1.563216646,
+      "noise_mu": -1.708940684,
+      "p_cross": 0.042678003,
+      "sigma_sq": 0.08818036,
+      "touch_join": 0.104482784
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.011690527,
+      "mean_lifetime": -0.037124752,
+      "noise_mu": -0.029669527,
+      "p_cross": 0.003363785,
+      "sigma_sq": -0.003528193,
+      "touch_join": -0.00848819
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.233804809,
+      "mean_lifetime": 0.104356358,
+      "noise_mu": -0.174331819,
+      "p_cross": -0.260906934,
+      "sigma_sq": -0.005036102,
+      "touch_join": 0.018874305
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.186112209,
+      "mean_lifetime": 0.20745452,
+      "noise_mu": -0.003482259,
+      "p_cross": -0.214359254,
+      "sigma_sq": 0.005702233,
+      "touch_join": 0.024380884
+     },
+     "touch_share": {
+      "informed_mu": -0.007689372,
+      "mean_lifetime": 0.002387874,
+      "noise_mu": 0.01014228,
+      "p_cross": -0.004031177,
+      "sigma_sq": 0.005002153,
+      "touch_join": 0.176875405
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.060621681,
+      "mean_lifetime": -0.196447463,
+      "noise_mu": -0.213880519,
+      "p_cross": -0.05112121,
+      "sigma_sq": 0.156002678,
+      "touch_join": -0.089194592
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.688347459,
+      "model": 0.686260007
+     },
+     "log_depth_lots": {
+      "data": 10.807344541,
+      "model": 10.807472272
+     },
+     "log_next_level_gap": {
+      "data": 0.338732752,
+      "model": 0.339391103
+     },
+     "log_rv_1s": {
+      "data": 1.813062443,
+      "model": 1.839971811
+     },
+     "log_rv_60s": {
+      "data": 2.00729031,
+      "model": 2.018236904
+     },
+     "ofi_r2_1s": {
+      "data": 0.009324246,
+      "model": 0.009234168
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.447731715,
+      "model": 0.447502003
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.37028922,
+      "model": 0.368241291
+     },
+     "touch_share": {
+      "data": 0.399926658,
+      "model": 0.399891225
+     },
+     "wide_spread_share": {
+      "data": 0.687762926,
+      "model": 0.693664743
+     }
+    },
+    "objective": 8.551477182,
+    "simulated_hours": 67.276055556,
+    "singular_values": [
+     2935.6890306,
+     911.736571543,
+     505.53089155,
+     273.510019094,
+     64.741507912,
+     21.471158278
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.006207667,
+     "mean_lifetime": 0.047556375,
+     "noise_mu": 0.046206989,
+     "p_cross": 0.048958058,
+     "sigma_sq": 0.027673257,
+     "touch_join": 0.003854578
+    },
+    "tau": 0.467819402,
+    "transformed": {
+     "informed_mu": 0.011152371,
+     "mean_lifetime": -0.613161384,
+     "noise_mu": 3.617911611,
+     "p_cross": -4.665704751,
+     "sigma_sq": 5.382384017,
+     "touch_join": -0.855276817
+    },
+    "values": {
+     "informed_mu": 1.011214791,
+     "mean_lifetime": 0.541635841,
+     "noise_mu": 37.259673802,
+     "p_cross": 0.009324841,
+     "sigma_sq": 217.540277343,
+     "touch_join": 0.298327098
+    },
+    "wall_seconds": 840.531893492,
+    "weakly_identified": []
+   },
+   "replication": 5
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 172,
+    "intervals_95": {
+     "informed_mu": [
+      0.991964631,
+      1.016380889
+     ],
+     "mean_lifetime": [
+      0.520129133,
+      0.632687495
+     ],
+     "noise_mu": [
+      32.070743544,
+      38.809380911
+     ],
+     "p_cross": [
+      0.009004998,
+      0.010926273
+     ],
+     "sigma_sq": [
+      189.503733223,
+      218.09283378
+     ],
+     "touch_join": [
+      0.297527941,
+      0.30105198
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.790355852,
+    "j_statistic": 1.701991401,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.567760051,
+      "mean_lifetime": 0.200884837,
+      "noise_mu": 0.568744048,
+      "p_cross": 0.358349272,
+      "sigma_sq": -0.019155863,
+      "touch_join": 0.037804808
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.011420155,
+      "mean_lifetime": 0.992782016,
+      "noise_mu": 1.003222448,
+      "p_cross": -0.014921821,
+      "sigma_sq": -0.000165913,
+      "touch_join": -0.000733193
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.009863951,
+      "mean_lifetime": -0.595861424,
+      "noise_mu": -0.606310958,
+      "p_cross": 0.010737376,
+      "sigma_sq": 0.020805564,
+      "touch_join": 0.15548004
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.338577206,
+      "mean_lifetime": -1.26313077,
+      "noise_mu": -1.906635532,
+      "p_cross": 0.332474453,
+      "sigma_sq": 0.346242611,
+      "touch_join": 0.08343093
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.475497557,
+      "mean_lifetime": -1.207751361,
+      "noise_mu": -1.901725317,
+      "p_cross": 0.193537262,
+      "sigma_sq": 0.165447818,
+      "touch_join": -0.061383518
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.00802317,
+      "mean_lifetime": -0.036924921,
+      "noise_mu": -0.024800401,
+      "p_cross": -0.000751875,
+      "sigma_sq": -0.003842384,
+      "touch_join": -0.009608656
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.239802745,
+      "mean_lifetime": 0.096981312,
+      "noise_mu": -0.168980294,
+      "p_cross": -0.255463929,
+      "sigma_sq": -0.001469068,
+      "touch_join": 0.013109768
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.196618994,
+      "mean_lifetime": 0.204801011,
+      "noise_mu": -0.010999459,
+      "p_cross": -0.218431364,
+      "sigma_sq": 0.010749077,
+      "touch_join": 0.03357821
+     },
+     "touch_share": {
+      "informed_mu": -0.007532659,
+      "mean_lifetime": 0.002324089,
+      "noise_mu": 0.011423492,
+      "p_cross": -0.001462583,
+      "sigma_sq": 0.005716924,
+      "touch_join": 0.177108998
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.032007528,
+      "mean_lifetime": -0.174393626,
+      "noise_mu": -0.241021259,
+      "p_cross": -0.044795764,
+      "sigma_sq": 0.143757777,
+      "touch_join": -0.082981835
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.686048011,
+      "model": 0.686553423
+     },
+     "log_depth_lots": {
+      "data": 10.808249096,
+      "model": 10.808267338
+     },
+     "log_next_level_gap": {
+      "data": 0.338761607,
+      "model": 0.338475708
+     },
+     "log_rv_1s": {
+      "data": 1.854942985,
+      "model": 1.743659104
+     },
+     "log_rv_60s": {
+      "data": 1.964331526,
+      "model": 1.953039956
+     },
+     "ofi_r2_1s": {
+      "data": 0.008767193,
+      "model": 0.010126744
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.444484831,
+      "model": 0.445042334
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.36483867,
+      "model": 0.365227668
+     },
+     "touch_share": {
+      "data": 0.400250906,
+      "model": 0.400098928
+     },
+     "wide_spread_share": {
+      "data": 0.686925873,
+      "model": 0.686413063
+     }
+    },
+    "objective": 5.156936165,
+    "simulated_hours": 70.830083333,
+    "singular_values": [
+     2679.712486095,
+     913.504353901,
+     499.792129446,
+     267.592453584,
+     58.522560711,
+     19.777821356
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.00620306,
+     "mean_lifetime": 0.049974362,
+     "noise_mu": 0.048652499,
+     "p_cross": 0.04982936,
+     "sigma_sq": 0.035844921,
+     "touch_join": 0.004286748
+    },
+    "tau": 0.492624779,
+    "transformed": {
+     "informed_mu": 0.004090171,
+     "mean_lifetime": -0.555728417,
+     "noise_mu": 3.563303096,
+     "p_cross": -4.603264203,
+     "sigma_sq": 5.31466477,
+     "touch_join": -0.850695462
+    },
+    "values": {
+     "informed_mu": 1.004098547,
+     "mean_lifetime": 0.573654249,
+     "noise_mu": 35.279536594,
+     "p_cross": 0.009919692,
+     "sigma_sq": 203.296350657,
+     "touch_join": 0.299286989
+    },
+    "wall_seconds": 859.344720125,
+    "weakly_identified": []
+   },
+   "replication": 6
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": false,
+    "evaluations": 163,
+    "intervals_95": {
+     "informed_mu": [
+      0.993798531,
+      1.018218424
+     ],
+     "mean_lifetime": [
+      0.543867147,
+      0.613337516
+     ],
+     "noise_mu": [
+      33.009151194,
+      37.093923393
+     ],
+     "p_cross": [
+      0.009303835,
+      0.010588919
+     ],
+     "sigma_sq": [
+      191.129561264,
+      214.019377109
+     ],
+     "touch_join": [
+      0.298164662,
+      0.30068795
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.557192203,
+    "j_statistic": 3.00378492,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.578600319,
+      "mean_lifetime": 0.206549621,
+      "noise_mu": 0.58172106,
+      "p_cross": 0.351943898,
+      "sigma_sq": -0.024739213,
+      "touch_join": 0.043198997
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.011389803,
+      "mean_lifetime": 0.992487207,
+      "noise_mu": 1.005890469,
+      "p_cross": -0.015661307,
+      "sigma_sq": 6.3979e-05,
+      "touch_join": -0.001267185
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.009867087,
+      "mean_lifetime": -0.596075075,
+      "noise_mu": -0.604441455,
+      "p_cross": 0.01936082,
+      "sigma_sq": 0.01783146,
+      "touch_join": 0.154184966
+     },
+     "log_rv_1s": {
+      "informed_mu": -0.079445467,
+      "mean_lifetime": -1.412212445,
+      "noise_mu": -1.494449319,
+      "p_cross": 0.164847267,
+      "sigma_sq": 0.436436605,
+      "touch_join": 0.158882339
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.133756557,
+      "mean_lifetime": -1.531328596,
+      "noise_mu": -1.182871257,
+      "p_cross": 0.063733573,
+      "sigma_sq": 0.211192998,
+      "touch_join": -0.017305314
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.015708818,
+      "mean_lifetime": -0.034051491,
+      "noise_mu": -0.029637637,
+      "p_cross": 0.005118692,
+      "sigma_sq": -0.004676936,
+      "touch_join": -0.011371231
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.238029284,
+      "mean_lifetime": 0.104624003,
+      "noise_mu": -0.168042312,
+      "p_cross": -0.249100195,
+      "sigma_sq": -0.001365228,
+      "touch_join": 0.018975095
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.195360066,
+      "mean_lifetime": 0.218036078,
+      "noise_mu": -0.000331137,
+      "p_cross": -0.222863196,
+      "sigma_sq": 0.008728926,
+      "touch_join": 0.038975839
+     },
+     "touch_share": {
+      "informed_mu": -0.007989732,
+      "mean_lifetime": 0.003067721,
+      "noise_mu": 0.011017083,
+      "p_cross": -0.003999867,
+      "sigma_sq": 0.004972771,
+      "touch_join": 0.175027379
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.016144981,
+      "mean_lifetime": -0.141731188,
+      "noise_mu": -0.244604387,
+      "p_cross": -0.067926879,
+      "sigma_sq": 0.186395962,
+      "touch_join": -0.103957788
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.688688193,
+      "model": 0.688227309
+     },
+     "log_depth_lots": {
+      "data": 10.807593043,
+      "model": 10.807145254
+     },
+     "log_next_level_gap": {
+      "data": 0.338487311,
+      "model": 0.33852586
+     },
+     "log_rv_1s": {
+      "data": 1.761058106,
+      "model": 1.678438336
+     },
+     "log_rv_60s": {
+      "data": 1.982697538,
+      "model": 1.927136365
+     },
+     "ofi_r2_1s": {
+      "data": 0.009455654,
+      "model": 0.010050846
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.449086126,
+      "model": 0.448159539
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.369998522,
+      "model": 0.367189884
+     },
+     "touch_share": {
+      "data": 0.400260358,
+      "model": 0.399999919
+     },
+     "wide_spread_share": {
+      "data": 0.679993574,
+      "model": 0.680997204
+     }
+    },
+    "objective": 9.058206316,
+    "simulated_hours": 71.371805556,
+    "singular_values": [
+     3106.775861657,
+     901.958855635,
+     542.489740414,
+     316.290810602,
+     63.79363975,
+     31.534327962
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.006192662,
+     "mean_lifetime": 0.030665913,
+     "noise_mu": 0.02976233,
+     "p_cross": 0.033336573,
+     "sigma_sq": 0.028855875,
+     "touch_join": 0.003068591
+    },
+    "tau": 0.496130798,
+    "transformed": {
+     "informed_mu": 0.00591684,
+     "mean_lifetime": -0.548945088,
+     "noise_mu": 3.555118999,
+     "p_cross": -4.602641509,
+     "sigma_sq": 5.309509044,
+     "touch_join": -0.850038487
+    },
+    "values": {
+     "informed_mu": 1.005934379,
+     "mean_lifetime": 0.577558763,
+     "noise_mu": 34.991983734,
+     "p_cross": 0.009925809,
+     "sigma_sq": 202.250907659,
+     "touch_join": 0.299424784
+    },
+    "wall_seconds": 857.142689228,
+    "weakly_identified": []
+   },
+   "replication": 7
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 188,
+    "intervals_95": {
+     "informed_mu": [
+      0.997537512,
+      1.020066755
+     ],
+     "mean_lifetime": [
+      0.516169323,
+      0.607094907
+     ],
+     "noise_mu": [
+      33.349969237,
+      39.021464635
+     ],
+     "p_cross": [
+      0.008930563,
+      0.010448714
+     ],
+     "sigma_sq": [
+      194.969183038,
+      215.393314822
+     ],
+     "touch_join": [
+      0.298203714,
+      0.300697464
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.823379948,
+    "j_statistic": 1.518384629,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.563400901,
+      "mean_lifetime": 0.191176976,
+      "noise_mu": 0.573873965,
+      "p_cross": 0.350642916,
+      "sigma_sq": -0.024201038,
+      "touch_join": 0.031059769
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.010276771,
+      "mean_lifetime": 0.99299005,
+      "noise_mu": 1.005951545,
+      "p_cross": -0.014648583,
+      "sigma_sq": 1.1474e-05,
+      "touch_join": -0.000741106
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.009577938,
+      "mean_lifetime": -0.598483308,
+      "noise_mu": -0.609404311,
+      "p_cross": 0.015807566,
+      "sigma_sq": 0.019008762,
+      "touch_join": 0.149981352
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.139448626,
+      "mean_lifetime": -1.328409755,
+      "noise_mu": -1.278137512,
+      "p_cross": 0.274990183,
+      "sigma_sq": 0.378376937,
+      "touch_join": 0.198774321
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.224895543,
+      "mean_lifetime": -1.227694508,
+      "noise_mu": -1.425226469,
+      "p_cross": 0.16222988,
+      "sigma_sq": 0.187499104,
+      "touch_join": -0.011171516
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.010686474,
+      "mean_lifetime": -0.031975313,
+      "noise_mu": -0.030607931,
+      "p_cross": 0.003862326,
+      "sigma_sq": -0.003929656,
+      "touch_join": -0.012878678
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.227738983,
+      "mean_lifetime": 0.093671789,
+      "noise_mu": -0.156086524,
+      "p_cross": -0.257500831,
+      "sigma_sq": -0.002303353,
+      "touch_join": 0.014712995
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.189395171,
+      "mean_lifetime": 0.200429068,
+      "noise_mu": -0.010850432,
+      "p_cross": -0.23050126,
+      "sigma_sq": 0.013114698,
+      "touch_join": 0.026648966
+     },
+     "touch_share": {
+      "informed_mu": -0.007262288,
+      "mean_lifetime": 0.002760608,
+      "noise_mu": 0.01110967,
+      "p_cross": -0.002739775,
+      "sigma_sq": 0.005538564,
+      "touch_join": 0.175054999
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.038574603,
+      "mean_lifetime": -0.199022385,
+      "noise_mu": -0.194487689,
+      "p_cross": -0.065367796,
+      "sigma_sq": 0.185576846,
+      "touch_join": -0.137443121
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.685397596,
+      "model": 0.686264937
+     },
+     "log_depth_lots": {
+      "data": 10.80739543,
+      "model": 10.807137028
+     },
+     "log_next_level_gap": {
+      "data": 0.338798245,
+      "model": 0.338864868
+     },
+     "log_rv_1s": {
+      "data": 1.768467109,
+      "model": 1.713236771
+     },
+     "log_rv_60s": {
+      "data": 1.989418863,
+      "model": 1.937472521
+     },
+     "ofi_r2_1s": {
+      "data": 0.010071426,
+      "model": 0.010530842
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.445758457,
+      "model": 0.446199741
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.36500835,
+      "model": 0.365703314
+     },
+     "touch_share": {
+      "data": 0.400171442,
+      "model": 0.400321211
+     },
+     "wide_spread_share": {
+      "data": 0.686640519,
+      "model": 0.687753583
+     }
+    },
+    "objective": 4.667302202,
+    "simulated_hours": 69.353166667,
+    "singular_values": [
+     3181.072791823,
+     904.879488528,
+     519.164105765,
+     303.404597522,
+     68.920594534,
+     24.930863311
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.005697346,
+     "mean_lifetime": 0.041390377,
+     "noise_mu": 0.040065056,
+     "p_cross": 0.040441947,
+     "sigma_sq": 0.025414341,
+     "touch_join": 0.003032528
+    },
+    "tau": 0.482192561,
+    "transformed": {
+     "informed_mu": 0.008701273,
+     "mean_lifetime": -0.580195284,
+     "noise_mu": 3.58558436,
+     "p_cross": -4.630038888,
+     "sigma_sq": 5.322653619,
+     "touch_join": -0.849922559
+    },
+    "values": {
+     "informed_mu": 1.008739239,
+     "mean_lifetime": 0.559789038,
+     "noise_mu": 36.074432015,
+     "p_cross": 0.009660151,
+     "sigma_sq": 204.926959238,
+     "touch_join": 0.299449103
+    },
+    "wall_seconds": 960.348588705,
+    "weakly_identified": []
+   },
+   "replication": 8
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 185,
+    "intervals_95": {
+     "informed_mu": [
+      0.995225646,
+      1.02337298
+     ],
+     "mean_lifetime": [
+      0.474002074,
+      0.620143019
+     ],
+     "noise_mu": [
+      32.662881466,
+      42.443706926
+     ],
+     "p_cross": [
+      0.008174565,
+      0.010702435
+     ],
+     "sigma_sq": [
+      193.52830328,
+      219.822311679
+     ],
+     "touch_join": [
+      0.297046024,
+      0.301539834
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.593536796,
+    "j_statistic": 2.790134938,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.566449494,
+      "mean_lifetime": 0.211964088,
+      "noise_mu": 0.567732966,
+      "p_cross": 0.367616312,
+      "sigma_sq": -0.029351589,
+      "touch_join": 0.029648003
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.011258012,
+      "mean_lifetime": 0.992972342,
+      "noise_mu": 1.001586212,
+      "p_cross": -0.014885518,
+      "sigma_sq": 0.000118132,
+      "touch_join": -0.001270282
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.011887685,
+      "mean_lifetime": -0.596427607,
+      "noise_mu": -0.600694591,
+      "p_cross": 0.010429772,
+      "sigma_sq": 0.01841019,
+      "touch_join": 0.154791433
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.202744335,
+      "mean_lifetime": -1.678688135,
+      "noise_mu": -1.513185388,
+      "p_cross": 0.128649289,
+      "sigma_sq": 0.197146983,
+      "touch_join": 0.034277198
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.298323246,
+      "mean_lifetime": -1.725304344,
+      "noise_mu": -1.636382099,
+      "p_cross": 0.040752479,
+      "sigma_sq": 0.095802802,
+      "touch_join": -0.095881737
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.011550138,
+      "mean_lifetime": -0.033577124,
+      "noise_mu": -0.027475658,
+      "p_cross": 0.003163927,
+      "sigma_sq": -0.003366699,
+      "touch_join": -0.009821251
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.233668043,
+      "mean_lifetime": 0.104527634,
+      "noise_mu": -0.173723823,
+      "p_cross": -0.258690066,
+      "sigma_sq": -0.005033452,
+      "touch_join": 0.019910158
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.186596937,
+      "mean_lifetime": 0.212904048,
+      "noise_mu": -0.017678553,
+      "p_cross": -0.225449517,
+      "sigma_sq": 0.006468334,
+      "touch_join": 0.029608688
+     },
+     "touch_share": {
+      "informed_mu": -0.007205009,
+      "mean_lifetime": 0.001923489,
+      "noise_mu": 0.011134567,
+      "p_cross": -0.003047977,
+      "sigma_sq": 0.004887623,
+      "touch_join": 0.174812367
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.026867482,
+      "mean_lifetime": -0.221808745,
+      "noise_mu": -0.264591869,
+      "p_cross": -0.043089502,
+      "sigma_sq": 0.161322631,
+      "touch_join": -0.077250034
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.690384074,
+      "model": 0.689343111
+     },
+     "log_depth_lots": {
+      "data": 10.807299918,
+      "model": 10.807773436
+     },
+     "log_next_level_gap": {
+      "data": 0.338471594,
+      "model": 0.337374359
+     },
+     "log_rv_1s": {
+      "data": 1.723927786,
+      "model": 1.669859318
+     },
+     "log_rv_60s": {
+      "data": 1.944099418,
+      "model": 1.887248836
+     },
+     "ofi_r2_1s": {
+      "data": 0.009808159,
+      "model": 0.009936976
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.446701227,
+      "model": 0.446885859
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.369776199,
+      "model": 0.368989691
+     },
+     "touch_share": {
+      "data": 0.400527544,
+      "model": 0.400639795
+     },
+     "wide_spread_share": {
+      "data": 0.681141556,
+      "model": 0.680672737
+     }
+    },
+    "objective": 8.749744,
+    "simulated_hours": 67.322,
+    "singular_values": [
+     2988.580785634,
+     894.184136586,
+     528.936016177,
+     305.037243442,
+     59.528037311,
+     14.870180216
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.007114745,
+     "mean_lifetime": 0.068555722,
+     "noise_mu": 0.066821262,
+     "p_cross": 0.069386662,
+     "sigma_sq": 0.032498922,
+     "touch_join": 0.005466405
+    },
+    "tau": 0.468174155,
+    "transformed": {
+     "informed_mu": 0.009159113,
+     "mean_lifetime": -0.612174366,
+     "noise_mu": 3.617208982,
+     "p_cross": -4.662521769,
+     "sigma_sq": 5.329121659,
+     "touch_join": -0.850690177
+    },
+    "values": {
+     "informed_mu": 1.009201186,
+     "mean_lifetime": 0.542170709,
+     "noise_mu": 37.233503304,
+     "p_cross": 0.009354291,
+     "sigma_sq": 206.256730805,
+     "touch_join": 0.299288097
+    },
+    "wall_seconds": 969.333070517,
+    "weakly_identified": []
+   },
+   "replication": 9
+  },
+  {
+   "bootstrap_valid": 2000,
+   "fit": {
+    "converged": true,
+    "evaluations": 126,
+    "intervals_95": {
+     "informed_mu": [
+      0.9892056,
+      1.012013342
+     ],
+     "mean_lifetime": [
+      0.490295215,
+      0.575170609
+     ],
+     "noise_mu": [
+      35.138231344,
+      41.055747879
+     ],
+     "p_cross": [
+      0.008546494,
+      0.010002331
+     ],
+     "sigma_sq": [
+      206.889210061,
+      232.335372238
+     ],
+     "touch_join": [
+      0.296890911,
+      0.299851556
+     ]
+    },
+    "j_degrees_of_freedom": 4,
+    "j_p_value": 0.505056208,
+    "j_statistic": 3.324523007,
+    "jacobian": {
+     "log_aggressive_rate": {
+      "informed_mu": 0.565558287,
+      "mean_lifetime": 0.211670487,
+      "noise_mu": 0.57655774,
+      "p_cross": 0.36426208,
+      "sigma_sq": -0.023201172,
+      "touch_join": 0.034507021
+     },
+     "log_depth_lots": {
+      "informed_mu": -0.010129108,
+      "mean_lifetime": 0.993010229,
+      "noise_mu": 1.001600795,
+      "p_cross": -0.014087869,
+      "sigma_sq": -5.9189e-05,
+      "touch_join": -0.001220992
+     },
+     "log_next_level_gap": {
+      "informed_mu": 0.008397035,
+      "mean_lifetime": -0.599526451,
+      "noise_mu": -0.60924179,
+      "p_cross": 0.013383274,
+      "sigma_sq": 0.019565527,
+      "touch_join": 0.157116701
+     },
+     "log_rv_1s": {
+      "informed_mu": 0.124016481,
+      "mean_lifetime": -1.431316361,
+      "noise_mu": -1.888418429,
+      "p_cross": 0.226387011,
+      "sigma_sq": 0.169998592,
+      "touch_join": -0.280041187
+     },
+     "log_rv_60s": {
+      "informed_mu": 0.280691162,
+      "mean_lifetime": -1.465072354,
+      "noise_mu": -2.023606544,
+      "p_cross": 0.228439467,
+      "sigma_sq": -0.060617942,
+      "touch_join": -0.363208854
+     },
+     "ofi_r2_1s": {
+      "informed_mu": 0.009138819,
+      "mean_lifetime": -0.033696534,
+      "noise_mu": -0.027281295,
+      "p_cross": 0.002451978,
+      "sigma_sq": -0.001998532,
+      "touch_join": -0.006465942
+     },
+     "sign_autocorrelation_1": {
+      "informed_mu": 0.239235919,
+      "mean_lifetime": 0.101990958,
+      "noise_mu": -0.164760751,
+      "p_cross": -0.260910976,
+      "sigma_sq": -0.003741915,
+      "touch_join": 0.019058919
+     },
+     "sign_autocorrelation_10": {
+      "informed_mu": 0.198735086,
+      "mean_lifetime": 0.204694863,
+      "noise_mu": -0.015936893,
+      "p_cross": -0.22480173,
+      "sigma_sq": 0.008486357,
+      "touch_join": 0.02686696
+     },
+     "touch_share": {
+      "informed_mu": -0.007053745,
+      "mean_lifetime": 0.001241491,
+      "noise_mu": 0.011930629,
+      "p_cross": -0.002337363,
+      "sigma_sq": 0.00494617,
+      "touch_join": 0.176108191
+     },
+     "wide_spread_share": {
+      "informed_mu": 0.057381716,
+      "mean_lifetime": -0.219900347,
+      "noise_mu": -0.226587771,
+      "p_cross": -0.035308041,
+      "sigma_sq": 0.138478001,
+      "touch_join": -0.078810362
+     }
+    },
+    "moments": {
+     "log_aggressive_rate": {
+      "data": 0.687741196,
+      "model": 0.68502819
+     },
+     "log_depth_lots": {
+      "data": 10.807197887,
+      "model": 10.807635739
+     },
+     "log_next_level_gap": {
+      "data": 0.339450017,
+      "model": 0.339609083
+     },
+     "log_rv_1s": {
+      "data": 1.724726124,
+      "model": 1.739886572
+     },
+     "log_rv_60s": {
+      "data": 1.945160438,
+      "model": 1.935136217
+     },
+     "ofi_r2_1s": {
+      "data": 0.010450538,
+      "model": 0.009877529
+     },
+     "sign_autocorrelation_1": {
+      "data": 0.445269694,
+      "model": 0.442455405
+     },
+     "sign_autocorrelation_10": {
+      "data": 0.368284139,
+      "model": 0.363941688
+     },
+     "touch_share": {
+      "data": 0.400217189,
+      "model": 0.400351673
+     },
+     "wide_spread_share": {
+      "data": 0.69550702,
+      "model": 0.696069303
+     }
+    },
+    "objective": 10.563766673,
+    "simulated_hours": 66.080305556,
+    "singular_values": [
+     3144.853291592,
+     978.665708152,
+     498.143273709,
+     296.653579344,
+     61.314242106,
+     25.464090742
+    ],
+    "standard_errors_transformed": {
+     "informed_mu": 0.005815009,
+     "mean_lifetime": 0.040729342,
+     "noise_mu": 0.039704362,
+     "p_cross": 0.040501644,
+     "sigma_sq": 0.029591445,
+     "touch_join": 0.003607769
+    },
+    "tau": 0.459236235,
+    "transformed": {
+     "informed_mu": 0.000544336,
+     "mean_lifetime": -0.632918081,
+     "noise_mu": 3.637110299,
+     "p_cross": -4.674267669,
+     "sigma_sq": 5.390182665,
+     "touch_join": -0.855076061
+    },
+    "values": {
+     "informed_mu": 1.000544485,
+     "mean_lifetime": 0.53103992,
+     "noise_mu": 37.981921581,
+     "p_cross": 0.009246069,
+     "sigma_sq": 219.243430077,
+     "touch_join": 0.298369123
+    },
+    "wall_seconds": 639.222947598,
+    "weakly_identified": []
+   },
+   "replication": 10
+  }
+ ],
+ "runs_per_data_set": 191,
+ "truth": {
+  "informed_mu": 1.0,
+  "mean_lifetime": 0.586210218,
+  "noise_mu": 34.514828363,
+  "p_cross": 0.010076061,
+  "sigma_sq": 204.459379,
+  "touch_join": 0.3
+ },
+ "truth_transformed": {
+  "informed_mu": 0.0,
+  "mean_lifetime": -0.53407682,
+  "noise_mu": 3.541389039,
+  "p_cross": -4.587465698,
+  "sigma_sq": 5.32036932,
+  "touch_join": -0.84729786
+ }
+}

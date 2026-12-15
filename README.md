@@ -112,7 +112,7 @@ Results: planned.
 
 ## Engineering
 
-- **Tests.** 273 Rust tests and 203 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 278 Rust tests and 215 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -334,6 +334,11 @@ Planned:
   but fails on the six held-out days: the spread is wider than one tick in 79 % of samples
   (2.4 % in the data) and the mid's variance is a tenth of the data's
   ([details](docs/stylised-facts.md#a-configuration-with-parameters-estimated-from-data)).
+  Fitting six of its parameters jointly to ten statistics of the data, by simulated moments, does
+  not repair it: the model is rejected (J = 5,065 on 4 degrees of freedom), the best fit matches
+  the book's depth but gives the mid a twentieth of the data's variance, and order-flow imbalance
+  explains none of its changes
+  ([details](docs/stylised-facts.md#the-agent-model-fitted-by-simulated-moments)).
 - The level-2 replay disagrees with every one of the 147 mid-day snapshots in the 12 days of
   Deribit data: each follows a receive gap of at least 0.39 s in which nothing was received, so the
   book is trusted only between snapshots, and no sequence numbers exist to detect a lost
