@@ -26,7 +26,7 @@ use sentinel_core::book::OrderBook;
 use sentinel_core::order::{AgentId, BookError, Order, Side, Trade};
 
 /// Version of this interface; raised whenever a signature or struct changes.
-pub const SN_ABI_VERSION: u32 = 1;
+pub const SN_ABI_VERSION: u32 = 2;
 
 pub const SN_OK: i32 = 0;
 pub const SN_NULL_POINTER: i32 = 1;
@@ -63,6 +63,16 @@ pub const SN_SERIES_SPREAD_COUNTS: u32 = 4;
 /// Side-samples with a non-empty side, those with a second level within the
 /// profiled distance, and the sum of that level's distance in ticks.
 pub const SN_SERIES_GAP_COUNTS: u32 = 5;
+/// The side of each aggressive order in event order: +1 a buy, −1 a sell.
+pub const SN_SERIES_AGGRESSOR_SIGNS: u32 = 6;
+
+/// Bits of `SnAgentParams::set`: which values replace the preset's.
+pub const SN_PARAM_TOUCH_JOIN: u32 = 1;
+pub const SN_PARAM_MEAN_LIFETIME: u32 = 2;
+pub const SN_PARAM_NOISE_MU: u32 = 4;
+pub const SN_PARAM_P_CROSS: u32 = 8;
+pub const SN_PARAM_INFORMED_MU: u32 = 16;
+pub const SN_PARAM_SIGMA_SQ: u32 = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -100,6 +110,23 @@ pub struct SnSimConfig {
     /// When non-zero, `imbalance_weight` replaces the market maker's ψ.
     pub override_imbalance_weight: u8,
     pub imbalance_weight: f64,
+}
+
+/// Agent parameters that replace the preset's where their bit is set in
+/// `set`: the noise trader's touch-join probability, mean order lifetime
+/// (seconds), arrival baseline (per second) and crossing probability; the
+/// informed trader's arrival baseline (per second); and σ² of the
+/// fundamental, also given to the market maker (ticks² per second).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SnAgentParams {
+    pub set: u32,
+    pub touch_join: f64,
+    pub mean_lifetime: f64,
+    pub noise_mu: f64,
+    pub p_cross: f64,
+    pub informed_mu: f64,
+    pub sigma_sq: f64,
 }
 
 /// Scalar results of a run. Money is in ticks × lots, inventory in lots,
@@ -521,6 +548,58 @@ pub fn config_from(c: &SnSimConfig) -> Result<SimConfig, i32> {
     Ok(cfg)
 }
 
+/// Replaces the parameters `p` sets; `SN_INVALID_ARGUMENT` for a value out
+/// of range or a parameter of an agent the run does not have.
+pub fn apply_params(cfg: &mut SimConfig, p: &SnAgentParams) -> Result<(), i32> {
+    let has = |bit: u32| p.set & bit != 0;
+    let known = SN_PARAM_TOUCH_JOIN
+        | SN_PARAM_MEAN_LIFETIME
+        | SN_PARAM_NOISE_MU
+        | SN_PARAM_P_CROSS
+        | SN_PARAM_INFORMED_MU
+        | SN_PARAM_SIGMA_SQ;
+    let unit = |x: f64| x.is_finite() && (0.0..=1.0).contains(&x);
+    let positive = |x: f64| x.is_finite() && x > 0.0;
+    let ok = p.set & !known == 0
+        && (!has(SN_PARAM_TOUCH_JOIN) || unit(p.touch_join))
+        && (!has(SN_PARAM_MEAN_LIFETIME)
+            || (p.mean_lifetime.is_finite() && p.mean_lifetime >= 0.0))
+        && (!has(SN_PARAM_NOISE_MU) || positive(p.noise_mu))
+        && (!has(SN_PARAM_P_CROSS) || unit(p.p_cross))
+        && (!has(SN_PARAM_INFORMED_MU) || positive(p.informed_mu))
+        && (!has(SN_PARAM_SIGMA_SQ) || (p.sigma_sq.is_finite() && p.sigma_sq >= 0.0));
+    if !ok {
+        return Err(SN_INVALID_ARGUMENT);
+    }
+    let noise_bits =
+        SN_PARAM_TOUCH_JOIN | SN_PARAM_MEAN_LIFETIME | SN_PARAM_NOISE_MU | SN_PARAM_P_CROSS;
+    if p.set & noise_bits != 0 {
+        let n = cfg.noise.as_mut().ok_or(SN_INVALID_ARGUMENT)?;
+        if has(SN_PARAM_TOUCH_JOIN) {
+            n.touch_join = p.touch_join;
+        }
+        if has(SN_PARAM_MEAN_LIFETIME) {
+            n.mean_lifetime = p.mean_lifetime;
+        }
+        if has(SN_PARAM_NOISE_MU) {
+            n.hawkes.mu = p.noise_mu;
+        }
+        if has(SN_PARAM_P_CROSS) {
+            n.p_cross_spread = p.p_cross;
+        }
+    }
+    if has(SN_PARAM_INFORMED_MU) {
+        cfg.informed.as_mut().ok_or(SN_INVALID_ARGUMENT)?.hawkes.mu = p.informed_mu;
+    }
+    if has(SN_PARAM_SIGMA_SQ) {
+        cfg.fundamental.sigma_sq = p.sigma_sq;
+        if let Some(mm) = cfg.mm.as_mut() {
+            mm.sigma_sq = p.sigma_sq;
+        }
+    }
+    Ok(())
+}
+
 /// Runs a simulation and stores its result in `*out`, to be freed with
 /// `sn_sim_free`. On an error `*out` is null.
 ///
@@ -528,6 +607,24 @@ pub fn config_from(c: &SnSimConfig) -> Result<SimConfig, i32> {
 /// `config` must be valid for a read and `out` for a write.
 #[no_mangle]
 pub unsafe extern "C" fn sn_sim_run(config: *const SnSimConfig, out: *mut *mut SnSim) -> i32 {
+    // SAFETY: by the caller's contract; no parameters replaced.
+    unsafe { sn_sim_run_with(config, std::ptr::null(), out) }
+}
+
+/// [`sn_sim_run`] with the agent parameters `params` sets (null: none).
+///
+/// # Safety
+/// `config` must be valid for a read, `params` null or valid for a read,
+/// and `out` valid for a write.
+///
+/// # Safety
+/// `config` must be valid for a read and `out` for a write.
+#[no_mangle]
+pub unsafe extern "C" fn sn_sim_run_with(
+    config: *const SnSimConfig,
+    params: *const SnAgentParams,
+    out: *mut *mut SnSim,
+) -> i32 {
     guarded(|| {
         if config.is_null() || out.is_null() {
             return SN_NULL_POINTER;
@@ -535,10 +632,16 @@ pub unsafe extern "C" fn sn_sim_run(config: *const SnSimConfig, out: *mut *mut S
         // SAFETY: by the caller's contract.
         unsafe { *out = std::ptr::null_mut() };
         // SAFETY: by the caller's contract.
-        let cfg = match config_from(unsafe { &*config }) {
+        let mut cfg = match config_from(unsafe { &*config }) {
             Ok(cfg) => cfg,
             Err(status) => return status,
         };
+        if !params.is_null() {
+            // SAFETY: non-null and valid by the caller's contract.
+            if let Err(status) = apply_params(&mut cfg, unsafe { &*params }) {
+                return status;
+            }
+        }
         let sim = Box::new(SnSim { result: run(&cfg) });
         // SAFETY: by the caller's contract.
         unsafe { *out = Box::into_raw(sim) };
@@ -703,6 +806,14 @@ pub unsafe extern "C" fn sn_sim_series(
                     found,
                     shape.mean_next_level_gap * found,
                 ];
+                &counts
+            }
+            SN_SERIES_AGGRESSOR_SIGNS => {
+                counts = shape
+                    .aggressor_signs
+                    .iter()
+                    .map(|&s| f64::from(s))
+                    .collect();
                 &counts
             }
             _ => return SN_INVALID_ARGUMENT,

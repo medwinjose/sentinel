@@ -117,6 +117,24 @@ def test_result_shapes_and_options():
     psi0 = engine.run_simulation(seed=3, steps=1000, imbalance_weight=0.0)
     psi2 = engine.run_simulation(seed=3, steps=1000)
     assert psi0.summary != psi2.summary
+    # One sign per aggressive order; never more aggressive orders than trades.
+    assert set(np.unique(r.aggressor_signs)) <= {-1.0, 1.0}
+    assert 0 < len(r.aggressor_signs) <= r.summary["trades"]
+
+
+def test_agent_parameters():
+    base = engine.run_simulation(seed=4, steps=5000, preset="estimated", spoofer="absent")
+    same = engine.run_simulation(seed=4, steps=5000, preset="estimated", spoofer="absent", params={})
+    assert same.summary == base.summary
+    for name, value in (("touch_join", 0.5), ("mean_lifetime", 2.0), ("noise_mu", 10.0),
+                        ("p_cross", 0.05), ("informed_mu", 4.0), ("sigma_sq", 20.0)):
+        r = engine.run_simulation(seed=4, steps=5000, preset="estimated", spoofer="absent",
+                                  params={name: value})
+        assert r.summary != base.summary, name
+    with pytest.raises(ValueError):
+        engine.run_simulation(seed=4, steps=10, params={"gamma": 1.0})
+    with pytest.raises(engine.EngineError):
+        engine.run_simulation(seed=4, steps=10, params={"touch_join": 2.0})
 
 
 @pytest.mark.parametrize(

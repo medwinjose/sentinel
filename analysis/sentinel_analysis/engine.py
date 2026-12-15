@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ABI_VERSION = 1
+ABI_VERSION = 2
 
 _STATUS = {
     0: "ok",
@@ -43,7 +43,24 @@ _OK, _EMPTY, _NOT_FOUND = 0, 3, 13
 
 PRESETS = {"standard": 0, "adaptive": 1, "adaptive_vs_mm": 2, "estimated": 3}
 SPOOFER_MODES = {"preset": 0, "absent": 1, "no_layering": 2}
-_SERIES = {"mids": 0, "ofi": 1, "bid_depth": 2, "ask_depth": 3, "spread_counts": 4, "gap_counts": 5}
+_SERIES = {
+    "mids": 0,
+    "ofi": 1,
+    "bid_depth": 2,
+    "ask_depth": 3,
+    "spread_counts": 4,
+    "gap_counts": 5,
+    "aggressor_signs": 6,
+}
+# Agent parameters a run can replace (`SnAgentParams`): name -> bit of `set`.
+AGENT_PARAMETERS = {
+    "touch_join": 1,
+    "mean_lifetime": 2,
+    "noise_mu": 4,
+    "p_cross": 8,
+    "informed_mu": 16,
+    "sigma_sq": 32,
+}
 
 
 class Side(enum.IntEnum):
@@ -85,6 +102,10 @@ class _CTrade(ctypes.Structure):
         ("quantity", ctypes.c_uint64),
         ("timestamp", ctypes.c_uint64),
     ]
+
+
+class _CAgentParams(ctypes.Structure):
+    _fields_ = [("set", ctypes.c_uint32)] + [(k, ctypes.c_double) for k in AGENT_PARAMETERS]
 
 
 class _CSimConfig(ctypes.Structure):
@@ -204,6 +225,7 @@ def _declare(lib: ctypes.CDLL) -> None:
             c.c_int32,
         ),
         "sn_sim_run": ([_P(_CSimConfig), _P(c.c_void_p)], c.c_int32),
+        "sn_sim_run_with": ([_P(_CSimConfig), _P(_CAgentParams), _P(c.c_void_p)], c.c_int32),
         "sn_sim_free": ([c.c_void_p], None),
         "sn_sim_summary": ([c.c_void_p, _P(_CSimSummary)], c.c_int32),
         "sn_sim_agents": ([c.c_void_p, _P(_CAgentStats), _size, _P(_size)], c.c_int32),
@@ -412,6 +434,7 @@ class SimulationResult:
     ask_depth: np.ndarray
     spread_counts: np.ndarray  # two-sided samples by spread, 0 … 50 ticks (last: ≥ 50)
     gap_counts: np.ndarray  # side-samples, those with a second level, sum of its distance
+    aggressor_signs: np.ndarray  # +1 / -1 per aggressive order, in event order
     cancel_lifetimes_us: dict[int, np.ndarray] = field(default_factory=dict)
 
 
@@ -422,12 +445,15 @@ def run_simulation(
     trust_modifier_strength: float = 0.0,
     spoofer: str = "preset",
     imbalance_weight: float | None = None,
+    params: dict[str, float] | None = None,
 ) -> SimulationResult:
     """Runs `sim::run` on a preset configuration.
 
     preset: "standard", "adaptive", "adaptive_vs_mm" or "estimated" (the Rust
     `SimConfig` constructors). spoofer: "preset", "absent" or "no_layering".
     imbalance_weight: replaces the market maker's ψ when given.
+    params: agent parameters that replace the preset's, keys from
+    ``AGENT_PARAMETERS`` (σ² goes to the fundamental and the market maker).
     """
     lib = load_library()
     if preset not in PRESETS:
@@ -443,8 +469,14 @@ def run_simulation(
         0 if imbalance_weight is None else 1,
         0.0 if imbalance_weight is None else imbalance_weight,
     )
+    p = _CAgentParams()
+    for name, value in (params or {}).items():
+        if name not in AGENT_PARAMETERS:
+            raise ValueError(f"unknown agent parameter {name!r}")
+        p.set |= AGENT_PARAMETERS[name]
+        setattr(p, name, float(value))
     h = ctypes.c_void_p()
-    _check(lib.sn_sim_run(ctypes.byref(cfg), ctypes.byref(h)))
+    _check(lib.sn_sim_run_with(ctypes.byref(cfg), ctypes.byref(p), ctypes.byref(h)))
     try:
         s = _CSimSummary()
         _check(lib.sn_sim_summary(h, ctypes.byref(s)))

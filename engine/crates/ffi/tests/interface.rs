@@ -53,6 +53,7 @@ struct Run {
     bid_depth: Vec<f64>,
     spread_counts: Vec<f64>,
     gap_counts: Vec<f64>,
+    aggressor_signs: Vec<f64>,
     lifetimes_noise: Option<Vec<u64>>,
 }
 
@@ -71,8 +72,13 @@ fn series(sim: *const SnSim, which: u32) -> Vec<f64> {
 }
 
 fn run_c(cfg: &SnSimConfig) -> Run {
+    run_c_with(cfg, None)
+}
+
+fn run_c_with(cfg: &SnSimConfig, params: Option<&SnAgentParams>) -> Run {
     let mut sim: *mut SnSim = std::ptr::null_mut();
-    assert_eq!(unsafe { sn_sim_run(cfg, &mut sim) }, SN_OK);
+    let p = params.map_or(std::ptr::null(), |p| p as *const SnAgentParams);
+    assert_eq!(unsafe { sn_sim_run_with(cfg, p, &mut sim) }, SN_OK);
     assert!(!sim.is_null());
     let mut summary = SnSimSummary::default();
     assert_eq!(unsafe { sn_sim_summary(sim, &mut summary) }, SN_OK);
@@ -106,6 +112,7 @@ fn run_c(cfg: &SnSimConfig) -> Run {
         bid_depth: series(sim, SN_SERIES_BID_DEPTH),
         spread_counts: series(sim, SN_SERIES_SPREAD_COUNTS),
         gap_counts: series(sim, SN_SERIES_GAP_COUNTS),
+        aggressor_signs: series(sim, SN_SERIES_AGGRESSOR_SIGNS),
         lifetimes_noise,
     };
     unsafe { sn_sim_free(sim) };
@@ -224,6 +231,8 @@ fn assert_same(c: &Run, r: &SimResult) {
         bits(&c.gap_counts),
         bits(&[s.side_samples as f64, found, s.mean_next_level_gap * found])
     );
+    let signs: Vec<f64> = s.aggressor_signs.iter().map(|&x| f64::from(x)).collect();
+    assert_eq!(bits(&c.aggressor_signs), bits(&signs));
     assert_eq!(
         c.lifetimes_noise,
         r.stats.agent(1).map(|a| a.cancel_lifetimes_us.clone())
@@ -275,6 +284,127 @@ fn imbalance_weight_override_reaches_the_market_maker() {
         SN_SPOOFER_PRESET,
     ));
     assert_ne!(got.summary, default.summary);
+}
+
+/// Every agent parameter the interface can set reaches the run: the run
+/// equals a direct run of the configuration changed the same way, and
+/// differs from the preset's run.
+#[test]
+fn agent_parameters_reach_the_run() {
+    let c = c_config(SN_PRESET_ESTIMATED, 8, 20_000, 0.0, SN_SPOOFER_ABSENT);
+    let p = SnAgentParams {
+        set: 63,
+        touch_join: 0.3,
+        mean_lifetime: 1.5,
+        noise_mu: 20.0,
+        p_cross: 0.02,
+        informed_mu: 3.0,
+        sigma_sq: 50.0,
+    };
+    let mut cfg = SimConfig::estimated(8, 20_000);
+    cfg.spoofer = None;
+    if let Some(n) = cfg.noise.as_mut() {
+        n.touch_join = 0.3;
+        n.mean_lifetime = 1.5;
+        n.hawkes.mu = 20.0;
+        n.p_cross_spread = 0.02;
+    }
+    if let Some(i) = cfg.informed.as_mut() {
+        i.hawkes.mu = 3.0;
+    }
+    cfg.fundamental.sigma_sq = 50.0;
+    if let Some(mm) = cfg.mm.as_mut() {
+        mm.sigma_sq = 50.0;
+    }
+    let got = run_c_with(&c, Some(&p));
+    assert_same(&got, &run(&cfg));
+    let preset = run_c(&c);
+    assert_ne!(got.summary, preset.summary);
+    // Each parameter alone changes the run.
+    for bit in [1u32, 2, 4, 8, 16, 32] {
+        let one = run_c_with(&c, Some(&SnAgentParams { set: bit, ..p }));
+        assert_ne!(one.summary, preset.summary, "parameter bit {bit}");
+    }
+    // No bit set: the preset's run.
+    assert_eq!(
+        run_c_with(&c, Some(&SnAgentParams { set: 0, ..p })).summary,
+        preset.summary
+    );
+    assert!(!got.aggressor_signs.is_empty());
+    assert!(got.aggressor_signs.iter().all(|&s| s == 1.0 || s == -1.0));
+}
+
+#[test]
+fn bad_agent_parameters_are_rejected() {
+    let c = c_config(SN_PRESET_ESTIMATED, 1, 100, 0.0, SN_SPOOFER_ABSENT);
+    let base = SnAgentParams::default();
+    let bad = [
+        SnAgentParams {
+            set: 1,
+            touch_join: 1.5,
+            ..base
+        },
+        SnAgentParams {
+            set: 1,
+            touch_join: f64::NAN,
+            ..base
+        },
+        SnAgentParams {
+            set: 2,
+            mean_lifetime: -1.0,
+            ..base
+        },
+        SnAgentParams {
+            set: 4,
+            noise_mu: 0.0,
+            ..base
+        },
+        SnAgentParams {
+            set: 8,
+            p_cross: -0.1,
+            ..base
+        },
+        SnAgentParams {
+            set: 16,
+            informed_mu: f64::INFINITY,
+            ..base
+        },
+        SnAgentParams {
+            set: 32,
+            sigma_sq: -2.0,
+            ..base
+        },
+        SnAgentParams { set: 64, ..base },
+    ];
+    for p in bad {
+        let mut sim: *mut SnSim = std::ptr::null_mut();
+        assert_eq!(
+            unsafe { sn_sim_run_with(&c, &p, &mut sim) },
+            SN_INVALID_ARGUMENT,
+            "{p:?}"
+        );
+        assert!(sim.is_null());
+    }
+    // A parameter of an agent the run does not have.
+    let two = c_config(SN_PRESET_ADAPTIVE_VS_MM, 1, 100, 0.0, SN_SPOOFER_PRESET);
+    for p in [
+        SnAgentParams {
+            set: 16,
+            informed_mu: 1.0,
+            ..base
+        },
+        SnAgentParams {
+            set: 1,
+            touch_join: 0.5,
+            ..base
+        },
+    ] {
+        let mut sim: *mut SnSim = std::ptr::null_mut();
+        assert_eq!(
+            unsafe { sn_sim_run_with(&two, &p, &mut sim) },
+            SN_INVALID_ARGUMENT
+        );
+    }
 }
 
 #[test]

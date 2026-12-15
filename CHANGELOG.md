@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Agent parameters through the C and Python interfaces (interface version 2): `sn_sim_run_with`
+  and `run_simulation(params=...)` override the noise trader's touch-join probability, order
+  lifetime, arrival baseline and crossing probability, the informed trader's arrival baseline
+  and the fundamental's variance of a preset, with range checks; the series of aggressor signs
+  (`SN_SERIES_AGGRESSOR_SIGNS`, `SimulationResult.aggressor_signs`).
 - A touch-join probability for the noise trader's passive orders
   (`NoiseTrader::with_touch_join`, `NoiseSetup::touch_join`, 0 by default and then no draw is
   taken, so existing runs are unchanged), and the side of every incoming order that traded

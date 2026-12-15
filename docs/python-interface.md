@@ -29,6 +29,7 @@ r = engine.run_simulation(seed=42, steps=2000, trust_modifier_strength=10.0)
 r.summary["mm_adverse_selection"]   # ticks x lots, simulation
 r.agents                            # one row per agent: counts, trust score, markouts
 r.mids, r.ofi                       # numpy arrays, one value per 0.1 s sample
+r.aggressor_signs                   # +1 / -1 for each incoming order that traded
 r.cancel_lifetimes_us[1]            # the noise trader's cancelled-order lifetimes
 
 with Book() as b:
@@ -40,12 +41,18 @@ with Book() as b:
 `run_simulation` takes a preset (`"standard"`, `"adaptive"`, `"adaptive_vs_mm"` or
 `"estimated"`, the `SimConfig` constructors of the same names), the seed, the number of events, the trust modifier
 strength, the spoofer mode (`"preset"`, `"absent"`, or `"no_layering"`, the control without
-layer orders) and optionally the market maker's imbalance weight ψ. Other parameters are set in
-Rust; the interface exposes only these today.
+layer orders), optionally the market maker's imbalance weight ψ, and optionally `params`, a
+dictionary that overrides six agent parameters of the chosen preset: `touch_join` (the share of
+the noise trader's passive orders placed at its side's best price, 0 by default), `mean_lifetime`
+(seconds), `noise_mu` and `informed_mu` (the arrival baselines, per second), `p_cross` (the
+noise trader's crossing probability) and `sigma_sq` (the fundamental's variance, ticks² per
+second, also the market maker's σ²). A value out of range, or a parameter of an agent the preset
+does not have, is rejected. Other parameters are set in Rust.
 
 ## The C interface
 
-- Opaque handles: `sn_book_new` / `sn_book_free` and `sn_sim_run` / `sn_sim_free`. A handle is
+- Opaque handles: `sn_book_new` / `sn_book_free` and `sn_sim_run` (or `sn_sim_run_with`, which
+  also takes the agent parameters as a struct with a bit per parameter set) / `sn_sim_free`. A handle is
   used from one thread at a time and freed once by its owner; the Python classes do this.
 - Every function returns a status code: 0 ok, 1 null pointer, 2 invalid argument, 3 empty side,
   10–13 the book's errors (invalid price, invalid quantity, duplicate id, order not found), 99 a
@@ -59,7 +66,8 @@ Rust; the interface exposes only these today.
 - `engine/crates/ffi/tests/interface.rs`: 42 runs through the interface (seven configurations,
   three seeds, trust modifier 0 and 10) equal direct calls of `sim::run` in every field the
   interface returns, floats bit for bit; book calls with hand-computed fills; every rejected
-  input returns its status code.
+  input returns its status code; agent parameters set through the interface equal a direct run
+  of the changed configuration, each changes the run alone, and bad values are rejected.
 - `analysis/tests/test_engine.py`: the two fixed runs of `engine/crates/agents/tests/golden.rs`
   give the same fingerprints from Python; runs are deterministic; the book agrees after every
   action with a linear-scan reference written in Python on 2,000 seeded random orders and
