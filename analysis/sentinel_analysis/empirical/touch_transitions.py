@@ -551,6 +551,11 @@ def analyse(processed: Path, workers: int, log=print) -> dict:
     return out
 
 
+def point_statistics(day) -> dict:
+    """Statistics of one day without intervals, for which one day has too few blocks."""
+    return {k: v for k, v in qr.statistics([day], boot=2).items() if not k.endswith("_ci")}
+
+
 def analyse_unseen(processed: Path, unseen: Path, workers: int, log=print) -> dict:
     """Both versions of the model on days that played no part in them: the one fixed on the
     training days on all six, the walk-forward one on those with three days before them."""
@@ -568,7 +573,7 @@ def analyse_unseen(processed: Path, unseen: Path, workers: int, log=print) -> di
         out = {"train_days": TRAIN_DAYS, "unseen_days": UNSEEN_DAYS, "windows": windows,
                "size_limit": UNSEEN_SIZE_LIMIT, "median_touch_train": fixed.median,
                "fallback_states_train": np.bincount(fixed.level, minlength=4).tolist(),
-               "data_by_day": {d: qr.statistics([stats[d]], boot=2) for d in UNSEEN_DAYS},
+               "data_by_day": {d: point_statistics(stats[d]) for d in UNSEEN_DAYS},
                "data": {}, "models": {}}
         for name, days, tag, model in (
             ("fixed", UNSEEN_DAYS, 4, lambda d: fixed),

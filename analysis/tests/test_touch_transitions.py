@@ -272,6 +272,7 @@ def test_unseen_study_reads_each_day_from_its_own_folder(monkeypatch):
     monkeypatch.setattr(qr, "_pool", lambda _: Pool())
     monkeypatch.setattr(tt, "_stats_job", lambda a: read.append(a) or a[1])
     monkeypatch.setattr(qr, "statistics", lambda days, boot=0: list(days))
+    monkeypatch.setattr(tt, "point_statistics", lambda day: day)
     monkeypatch.setattr(tt, "_sim_job", lambda a: (f"simulated {a[2]} from {a[0]} in {a[1]}", 1))
     monkeypatch.setattr(qr, "criteria", lambda s, d, t, lim: judged.append((s, d, t, lim)))
 
@@ -300,3 +301,8 @@ def test_unseen_study_reads_each_day_from_its_own_folder(monkeypatch):
     ]
     assert judged[1][1] == ["2025-10-01", "2025-11-01", "2026-12-01"]
     assert all(j[2] == tt.TRAIN_DAYS and j[3] == 0.137273 for j in judged)
+
+
+def test_one_day_has_statistics_but_no_intervals(monkeypatch):
+    monkeypatch.setattr(qr, "statistics", lambda days, boot: {"rv_1s": days[0], "rv_1s_ci": [1, 2]})
+    assert tt.point_statistics(3.0) == {"rv_1s": 3.0}

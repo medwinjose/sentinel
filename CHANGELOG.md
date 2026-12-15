@@ -282,6 +282,8 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- `docs/evidence/touch-transitions-unseen.json` no longer gives intervals for single days; they
+  were drawn from two bootstrap resamples and meant nothing. No text quoted them.
 - The fundamental value's variance per second now equals σ² at any size. It moved at most one tick
   per 0.1 s, so any σ² above 10 ticks² per second was silently cut to 10, also in the estimated
   configuration (σ² = 204); its validation was run again with the same parameters, seeds, days
