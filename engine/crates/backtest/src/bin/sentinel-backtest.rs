@@ -350,8 +350,9 @@ fn joined<T: std::fmt::Display>(v: impl IntoIterator<Item = T>) -> String {
 }
 
 /// Full-depth statistics of one day (`depth` module); one `key=value` per line. With
-/// `--series-out`, the kept samples as little-endian (receive time µs i64, segment i64, mid
-/// ticks f64, imbalance f64).
+/// `--series-out`, the kept samples as little-endian (receive time µs i64, segment i64, then
+/// f64: mid ticks, imbalance, touch depth, depth within 20 ticks, spread ticks, bid and ask
+/// next-level distance, 0 for none).
 fn cmd_depth(a: &Args) -> Res<()> {
     a.check_known(&["l2", "trades", "interval-us", "series-out"])?;
     let mut stream = open_stream(a)?;
@@ -365,6 +366,11 @@ fn cmd_depth(a: &Args) -> Res<()> {
                 p.segment.to_le_bytes(),
                 p.mid.to_le_bytes(),
                 p.imbalance.to_le_bytes(),
+                p.touch.to_le_bytes(),
+                p.depth.to_le_bytes(),
+                p.spread.to_le_bytes(),
+                p.bid_gap.to_le_bytes(),
+                p.ask_gap.to_le_bytes(),
             ] {
                 w.write_all(&b).map_err(|e| e.to_string())?;
             }

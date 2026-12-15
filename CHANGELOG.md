@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `sentinel-backtest depth --series-out` also writes each sample's quantity at the best prices,
+  quantity within 20 ticks, spread and distance to the next level on each side.
 - Agent parameters through the C and Python interfaces (interface version 2): `sn_sim_run_with`
   and `run_simulation(params=...)` override the noise trader's touch-join probability, order
   lifetime, arrival baseline and crossing probability, the informed trader's arrival baseline

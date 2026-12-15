@@ -38,6 +38,15 @@ pub struct Sample {
     /// (B − A) / (B + A) within `IMBALANCE_TICKS`; never NaN for a kept sample, since both
     /// sides are non-empty.
     pub imbalance: f64,
+    /// Quantity at the two best prices, and within `MAX_DISTANCE` ticks of them, both sides.
+    pub touch: f64,
+    pub depth: f64,
+    /// Best ask − best bid, ticks.
+    pub spread: f64,
+    /// Distance from each best price to its side's next level within `MAX_DISTANCE` ticks;
+    /// 0 when there is none.
+    pub bid_gap: f64,
+    pub ask_gap: f64,
 }
 
 /// Sums over a day.
@@ -210,11 +219,18 @@ impl DepthSampler {
         s.spread_counts[spread.min(SPREAD_CAP)] += 1;
         let near = |p: &[i64; LEVELS]| p[..=IMBALANCE_TICKS as usize].iter().sum::<i64>() as f64;
         let (b, a) = (near(&bid), near(&ask));
+        let next = |p: &[i64; LEVELS]| (1..LEVELS).find(|&k| p[k] > 0).map_or(0.0, |k| k as f64);
+        let total = |p: &[i64; LEVELS]| p.iter().sum::<i64>() as f64;
         self.series.push(Sample {
             local_ts: t,
             segment: d.replay.segment(),
             mid: (bp + ap) as f64 / 2.0,
             imbalance: (b - a) / (b + a),
+            touch: (bid[0] + ask[0]) as f64,
+            depth: total(&bid) + total(&ask),
+            spread: (ap - bp) as f64,
+            bid_gap: next(&bid),
+            ask_gap: next(&ask),
         });
         true
     }
@@ -416,6 +432,27 @@ mod tests {
             (s.series[4].mid, s.series[4].imbalance, s.series[4].segment),
             (51.0, 0.0, 1)
         );
+        same_sums(&s);
+    }
+
+    /// The series' per-sample depth fields add up to the day's sums.
+    fn same_sums(s: &DepthSampler) {
+        let st = &s.stats;
+        let sum = |f: fn(&Sample) -> f64| s.series.iter().map(f).sum::<f64>();
+        assert_eq!(sum(|p| p.touch), st.bid_depth[0] + st.ask_depth[0]);
+        let all: f64 = st.bid_depth.iter().chain(st.ask_depth.iter()).sum();
+        assert_eq!(sum(|p| p.depth), all);
+        let gaps = |p: &Sample| [p.bid_gap, p.ask_gap];
+        let found = s.series.iter().flat_map(gaps).filter(|&g| g > 0.0).count();
+        assert_eq!(found as u64, st.next_level_found);
+        assert_eq!(
+            s.series.iter().flat_map(gaps).sum::<f64>(),
+            st.gap_sum as f64
+        );
+        for (k, &n) in st.spread_counts.iter().enumerate() {
+            let here = s.series.iter().filter(|p| p.spread as usize == k).count();
+            assert_eq!(here as u64, n, "spread {k}");
+        }
     }
 
     /// A sample due at the time of an event is taken after it; samples before the first
@@ -465,7 +502,26 @@ mod tests {
         assert_eq!(st.decreased_within, 3);
         assert_eq!((st.aggressive_orders, st.aggressive_buys), (1, 0));
         assert!(s.opening.is_empty());
+        same_sums(&s);
         assert!((s.series[0].imbalance - 1.0 / 21.0).abs() < 1e-12);
+    }
+
+    /// The series' fields of one sample by hand: a level one tick behind the best bid and
+    /// three behind the best ask.
+    #[test]
+    fn series_fields_by_hand() {
+        let events = [
+            book(0, true, Bid, 100, 5),
+            book(0, true, Bid, 99, 2), // 1 tick
+            book(0, true, Ask, 101, 10),
+            book(0, true, Ask, 104, 3), // 3 ticks
+            book(150_000, false, Ask, 110, 1),
+        ];
+        let s = replay(&events);
+        let p = &s.series[0];
+        assert_eq!((p.bid_gap, p.ask_gap), (1.0, 3.0));
+        assert_eq!((p.touch, p.depth, p.spread), (15.0, 20.0, 1.0));
+        same_sums(&s);
     }
 
     #[test]

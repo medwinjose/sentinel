@@ -78,7 +78,19 @@ def parse_depth(text: str) -> dict:
     return out
 
 
-SERIES_DTYPE = np.dtype([("ts", "<i8"), ("segment", "<i8"), ("mid", "<f8"), ("imbalance", "<f8")])
+SERIES_DTYPE = np.dtype(
+    [
+        ("ts", "<i8"),
+        ("segment", "<i8"),
+        ("mid", "<f8"),
+        ("imbalance", "<f8"),
+        ("touch", "<f8"),
+        ("depth", "<f8"),
+        ("spread", "<f8"),
+        ("bid_gap", "<f8"),
+        ("ask_gap", "<f8"),
+    ]
+)
 
 
 def read_series(path: Path) -> np.ndarray:

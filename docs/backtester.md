@@ -130,7 +130,9 @@ target/release/sentinel-backtest run --l2 ... --trades ... --models back,proport
 `depth` replays a day at full depth and prints the book's statistics within 20 ticks of the best
 prices: mean depth by distance, the distance to the next level, the spread, quantity increases
 by distance with their sizes, decreases, and aggressive orders with the imbalance before each
-(`--series-out` also writes the mid and imbalance of every 0.1 s sample). Samples in a feed gap
+(`--series-out` also writes, for every 0.1 s sample, the mid, the imbalance, the quantity at the
+two best prices, the quantity within 20 ticks, the spread and each side's distance to its next
+level, so that statistics can be formed over any part of a day). Samples in a feed gap
 or with an empty side are dropped. The estimated configuration of the simulator takes its
 parameters from it ([stylised-facts.md](stylised-facts.md)).
 
