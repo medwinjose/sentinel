@@ -464,8 +464,8 @@ def criteria(model: dict, train: dict, test: dict) -> dict:
     return out
 
 
-def validate(raw: Path, processed: Path, workers: int, repo: Path, params: dict) -> dict:
-    ensure_depth(raw, processed, TRAIN_DAYS + TEST_DAYS, workers)
+def validation_data(processed: Path, repo: Path) -> dict:
+    """The data side of the eight checks, for the training and the test days."""
     qr = json.loads((repo / "docs/evidence/queue-reactive.json").read_text(encoding="utf-8"))
     data = {}
     for name, days in (("train", TRAIN_DAYS), ("test", TEST_DAYS)):
@@ -474,6 +474,12 @@ def validate(raw: Path, processed: Path, workers: int, repo: Path, params: dict)
             d[k] = qr["data"][name][k]
             d[k + "_ci"] = qr["data"][name][k + "_ci"]
         data[name] = d
+    return data
+
+
+def validate(raw: Path, processed: Path, workers: int, repo: Path, params: dict) -> dict:
+    ensure_depth(raw, processed, TRAIN_DAYS + TEST_DAYS, workers)
+    data = validation_data(processed, repo)
     model = model_statistics(workers)
     return {
         "parameters": "docs/evidence/agent-calibration.json",

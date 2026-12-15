@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A fit of the agent model by the method of simulated moments
+  (`sentinel_analysis.empirical.simulated_moments`): ten statistics of the book, the mid and the
+  order flow per 30-minute piece of data or simulated run, a block-bootstrap weighting matrix,
+  common random numbers, a Levenberg–Marquardt minimiser, standard errors and the
+  over-identification test; `--recovery` checks it on simulated data and `--validate` against
+  held-out days. Results in `docs/evidence/simulated-moments*.json`, described in
+  `docs/stylised-facts.md`. `agent_calibration.validation_data` returns the data side of the
+  eight validation checks.
 - `sentinel-backtest depth --series-out` also writes each sample's quantity at the best prices,
   quantity within 20 ticks, spread and distance to the next level on each side.
 - Agent parameters through the C and Python interfaces (interface version 2): `sn_sim_run_with`
