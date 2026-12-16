@@ -196,12 +196,13 @@ ignoring depth will be reported in the same way as a win.
 
 Planned:
 
-1. A simulated market whose noise traders follow a moving price, fitted to the data again.
-2. The trust defence on single orders, its accuracy as a detector, and the pre-registered
+1. The trust defence on single orders, its accuracy as a detector, and the pre-registered
    experiment, including a spoofer that adapts to the defence.
-3. Market-making and execution research on the backtester.
-4. The agents as network clients of the replicated exchange, pre-trade risk limits, metrics under
+2. Market-making and execution research on the backtester.
+3. The agents as network clients of the replicated exchange, pre-trade risk limits, metrics under
    load, and one command that starts the whole system.
+4. A scheduler on the replicated log that runs the experiments across worker processes and resumes
+   them after a worker or the leader fails. The workers will share one laptop and its one GPU.
 
 ## Limitations
 
