@@ -72,7 +72,7 @@ which run as libraries with their own tests and benchmarks.
 | Topic | Page |
 |---|---|
 | Every component, and the simulation in detail | [architecture](docs/architecture.md) |
-| Network protocol, log, replicas | [protocol](docs/protocol.md) · [durability](docs/durability.md) · [replication](docs/replication.md) |
+| Network protocol, risk checks, log, replicas | [protocol](docs/protocol.md) · [risk](docs/risk.md) · [durability](docs/durability.md) · [replication](docs/replication.md) |
 | Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) |
@@ -125,7 +125,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 
 ## Engineering
 
-- **Tests:** 289 Rust and 262 Python tests: unit, property-based, differential (the book
+- **Tests:** 309 Rust and 262 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
@@ -199,8 +199,9 @@ Planned:
 1. The trust defence on single orders, its accuracy as a detector, and the pre-registered
    experiment, including a spoofer that adapts to the defence.
 2. Market-making and execution research on the backtester.
-3. The agents as network clients of the replicated exchange, pre-trade risk limits, metrics under
-   load, and one command that starts the whole system.
+3. The agents as network clients of the replicated exchange, metrics under load, and one command
+   that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
+   ([docs/risk.md](docs/risk.md)) and are off until switched on.
 4. A scheduler on the replicated log that runs the experiments across worker processes and resumes
    them after a worker or the leader fails. The workers will share one laptop and its one GPU.
 

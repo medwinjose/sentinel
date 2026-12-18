@@ -31,7 +31,7 @@ simulation of a whole cluster) and `consensus_net.rs` (threads and loopback TCP)
   so nothing of a request that was not committed leaves a node.
 - **Client redirection.** A node that is not the leader answers a logon with a logout whose
   reason is "not the leader" and whose body carries the leader's order port when it knows it
-  (protocol version 2, [protocol.md](protocol.md)). The client logs on there and resends what was
+  (protocol version 3, [protocol.md](protocol.md)). The client logs on there and resends what was
   not acknowledged; the session's request numbers make a resent request a duplicate, not a new
   order.
 - **Snapshots and compaction.** Every 10,000 committed records (configurable), a node whose

@@ -72,12 +72,14 @@ replicated log must replace), remove whole segments whose records a snapshot cov
 (`Wal::remove_through`), and restart an empty log at a given number (`Wal::reset`); each leaves the
 segments durable.
 
-**Snapshots** `snap-<sequence number, 20 digits>.bin`: magic `SNTLSNP1`, the sequence number of the
+**Snapshots** `snap-<sequence number, 20 digits>.bin`: magic `SNTLSNP2`, the sequence number of the
 last record the snapshot covers (u64), the payload length (u64), the payload's CRC-32 (u32), then
 the payload. The payload is a canonical encoding of the gateway's state: the order and match id
 counters and the logical clock; every resting order in priority order (bids from the best price,
 then asks; id, client, client order id, side, price, remaining quantity, timestamp); every client
-order id ever used, in ascending order; and for each client with any request or report, its next
+order id ever used, in ascending order; the risk state (the request counter, the last trade
+price and, per client with anything to remember, its position, kill mark and rate entries;
+[risk.md](risk.md)); and for each client with any request or report, its next
 expected request number and its report journal. A snapshot is written to a temporary file,
 synced and renamed. The two newest snapshots are kept.
 

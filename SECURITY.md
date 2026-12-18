@@ -12,7 +12,9 @@ handle credentials.
 - The order-entry gateway (`engine/crates/gateway`, binary `sentinel-gateway`) listens on a TCP
   port and refuses to bind any address that is not a loopback address (127.0.0.1 by default), so
   only processes on the same machine can connect. It has no authentication: any local process can
-  log on as any client id. Its per-client records and inbound queue are held in memory without a
+  log on as any client id, including the operator id that may kill and resume other clients when
+  per-client risk limits are configured ([docs/risk.md](docs/risk.md); the limits are off by
+  default). Its per-client records and inbound queue are held in memory without a
   bound, so a local client can exhaust memory. With `--wal DIR` it writes a log of every applied
   request and snapshots of its state to DIR, without a bound on their size; the files are
   checksummed against accidental corruption but neither encrypted nor authenticated, so anyone

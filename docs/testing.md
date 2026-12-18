@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 289 Rust tests and 262 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 309 Rust tests and 262 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -48,6 +48,15 @@ put into the code or a specification on purpose, one at a time, to see whether a
   that of a gateway fed the recovered requests; under the policy that syncs every batch, no
   acknowledged request was lost. Each of 9 bugs planted in the checks, the sync, the snapshots
   and the order of logging and sending made a test fail ([details](durability.md)).
+- **Pre-trade risk checks.** Each of the seven checks accepts at its limit and refuses one unit
+  beyond it. A reference written apart from the exchange decided every request of 20 seeds × 5 000
+  random requests (all seven refusals at least 50 times) from the reports alone, and positions,
+  resting quantities and kill marks agreed after every request. With the limits on, 180 crash
+  images (20 seeds × 3 sync policies × 3) recovered the state of the requests the log held. Over
+  TCP, with eight clients trading and the operator killing four of them, no killed client's order
+  was acknowledged after its kill, none rested at the end and no fill followed a cancel (40 runs,
+  20 processes in parallel). Each of 22 bugs planted in the checks, the position bookkeeping, the
+  kill switch and the state encoding made a test fail ([details](risk.md)).
 - **Replication.** In 20 seeded runs each with 1, 3 and 5 replicas, every checkpoint's state hash
   equals that of a single gateway fed the same requests. A replica that applies one request
   wrongly is flagged at the first checkpoint after it and rebuilt, in 20 runs; damaged frames

@@ -85,6 +85,10 @@ criteria. The [README](../README.md#limitations) has the short version.
   loses them; with one, the log grows without bound (a single gateway does not compact it), and
   a commit synced on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency has
   not been measured.
+- The pre-trade limits count a client's order rate in exchange requests, not in seconds (the log
+  carries no time), do not distinguish instruments, and trust the operator client id, which is
+  not authenticated. They are off unless switched on, and the replicas and any recovery must run
+  with the same options ([docs/risk.md](risk.md)).
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber whose queue stays full under sustained load stays in recovery until the load drops.

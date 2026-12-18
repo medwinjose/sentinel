@@ -33,14 +33,15 @@ Every message is one frame: a 2-byte length, then the content. All integers are 
 | Field | Size | Value |
 |---|---|---|
 | length | 2 | bytes of content that follow (version, type and body) |
-| version | 1 | 2 |
+| version | 1 | 3 |
 | type | 1 | message type, below |
 | body | fixed per type | fields below, in order |
 
 A length of 0 or 1 or above 128, an unknown version or type, or a body of the wrong size ends the
-connection with a logout giving the reason `Malformed`. Version 2 differs from version 1 only in
-the logout (a fourth byte pair, the leader's port, and reason 8); the market-data feed carries the
-same version number. Version 1 frames are rejected. Prices are signed integer ticks;
+connection with a logout giving the reason `Malformed`. Version 3 adds the kill and resume
+requests, the kill-state report and reject reasons 6 to 13 ([risk.md](risk.md)); version 2 added the
+leader's port and reason 8 to the logout. The market-data feed carries the same version number.
+Frames of versions 1 and 2 are rejected. Prices are signed integer ticks;
 quantities are lots. Side is 0 for a bid and 1 for an ask.
 
 ## Client to server
@@ -53,6 +54,8 @@ quantities are lots. Side is 0 for a bid and 1 for an ask.
 | 0x04 | Replace | 40 | sequence u64, client order id u64, new client order id u64, price i64, quantity u64 |
 | 0x05 | Heartbeat | 0 | |
 | 0x06 | Logout | 0 | |
+| 0x07 | Kill | 12 | sequence u64, target client id u32 |
+| 0x08 | Resume | 12 | sequence u64, target client id u32 |
 
 ## Server to client
 
@@ -65,9 +68,12 @@ quantities are lots. Side is 0 for a bid and 1 for an ask.
 | 0x85 | CancelAck | 24 | report number u64, client order id u64, quantity cancelled u64 |
 | 0x86 | Heartbeat | 0 | |
 | 0x87 | Logout | 4 | reason u16, leader port u16 |
+| 0x88 | KillState | 29 | report number u64, target client id u32, killed u8 (1 after a kill, 0 after a resume), orders cancelled u64, quantity cancelled u64 |
 
 Reject reasons: 1 invalid price (below one tick), 2 invalid quantity (zero or above 2^32 − 1),
-3 invalid side, 4 duplicate client order id, 5 unknown client order id. Logout reasons: 1 client
+3 invalid side, 4 duplicate client order id, 5 unknown client order id, and from the risk checks
+([risk.md](risk.md)): 6 rate limit, 7 order too large, 8 notional too large, 9 price collar,
+10 position limit, 11 open notional limit, 12 kill switch active, 13 not permitted. Logout reasons: 1 client
 request, 2 sequence gap, 3 timeout, 4 malformed, 5 logon required, 6 already logged on, 7 bad
 logon, 8 not the leader: the server is a node of a replicated cluster that is not its leader, and
 the leader port is the leader's order port on the same host if the node knows it (0 otherwise; 0
@@ -85,6 +91,9 @@ with every other reason).
   at the new price and quantity, on the same side; the new order loses time priority. If the new
   order would be rejected, the reject carries the new client order id and the old order stays in
   the book.
+- **Kill and resume.** A kill cancels the target's resting orders (a CancelAck each, to the target)
+  and answers the sender with a KillState; a resume answers with a KillState. See
+  [risk.md](risk.md) for who may send them.
 - A client order id is never reused within a client's session, even after its order is gone.
 
 ## Sessions
@@ -155,9 +164,11 @@ cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0
 - The record of reports per client, the set of used client order ids and the inbound queue are
   held in memory and are not bounded. Without a log directory a restart loses every session and
   the book; with one (`--wal`), every applied request is logged before its reports are sent and
-  the state is recovered at start ([durability.md](durability.md)). Planned: per-client rate and
-  position limits before the book.
-- There is no authentication: any local process can log on as any client id.
+  the state is recovered at start ([durability.md](durability.md)). Per-client limits and the kill
+  switch are in [risk.md](risk.md); they are off by default, and the rate is counted in requests,
+  not seconds.
+- There is no authentication: any local process can log on as any client id, the operator's
+  included.
 - Latency through the gateway has not been measured.
 
 ## Tests
