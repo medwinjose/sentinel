@@ -11,6 +11,14 @@ fn reject_reason() -> impl Strategy<Value = RejectReason> {
         Just(RejectReason::InvalidSide),
         Just(RejectReason::DuplicateClientOrderId),
         Just(RejectReason::UnknownClientOrderId),
+        Just(RejectReason::RateLimit),
+        Just(RejectReason::OrderTooLarge),
+        Just(RejectReason::NotionalTooLarge),
+        Just(RejectReason::PriceCollar),
+        Just(RejectReason::PositionLimit),
+        Just(RejectReason::OpenNotionalLimit),
+        Just(RejectReason::KillSwitchActive),
+        Just(RejectReason::NotPermitted),
     ]
 }
 
@@ -73,6 +81,14 @@ fn client_msg() -> impl Strategy<Value = ClientMsg> {
                     quantity
                 }
             }),
+        (any::<u64>(), any::<u32>()).prop_map(|(seq, target)| ClientMsg::App {
+            seq,
+            request: Request::Kill { target }
+        }),
+        (any::<u64>(), any::<u32>()).prop_map(|(seq, target)| ClientMsg::App {
+            seq,
+            request: Request::Resume { target }
+        }),
         Just(ClientMsg::Heartbeat),
         Just(ClientMsg::Logout),
     ]
@@ -127,6 +143,22 @@ fn server_msg() -> impl Strategy<Value = ServerMsg> {
                 cancelled: q
             }
         }),
+        (
+            any::<u64>(),
+            any::<u32>(),
+            any::<u8>(),
+            any::<u64>(),
+            any::<u64>()
+        )
+            .prop_map(|(seq, target, killed, orders, quantity)| ServerMsg::App {
+                seq,
+                report: Report::KillState {
+                    target,
+                    killed,
+                    orders,
+                    quantity
+                }
+            }),
         Just(ServerMsg::Heartbeat),
         (logout_reason(), any::<u16>()).prop_map(|(reason, leader_port)| ServerMsg::Logout {
             reason,
@@ -199,7 +231,7 @@ fn malformed_frames_are_named() {
     }
     .encode();
     // Version 1, before the not-the-leader logout, is no longer accepted.
-    for v in [0u8, 1, 3] {
+    for v in [0u8, 1, 2, 4] {
         let mut bad_version = content(&logon).to_vec();
         bad_version[0] = v;
         assert_eq!(
@@ -283,6 +315,38 @@ fn layouts_are_fixed() {
         ),
         (ClientMsg::Heartbeat.encode().len(), 4),
         (
+            ClientMsg::App {
+                seq: 0,
+                request: Request::Kill { target: 0 },
+            }
+            .encode()
+            .len(),
+            16,
+        ),
+        (
+            ClientMsg::App {
+                seq: 0,
+                request: Request::Resume { target: 0 },
+            }
+            .encode()
+            .len(),
+            16,
+        ),
+        (
+            ServerMsg::App {
+                seq: 0,
+                report: Report::KillState {
+                    target: 0,
+                    killed: 0,
+                    orders: 0,
+                    quantity: 0,
+                },
+            }
+            .encode()
+            .len(),
+            33,
+        ),
+        (
             ServerMsg::App {
                 seq: 0,
                 report: Report::Fill {
@@ -314,7 +378,7 @@ fn layouts_are_fixed() {
             quantity: 5,
         },
     };
-    let mut want = vec![35, 0, 2, 0x02];
+    let mut want = vec![35, 0, 3, 0x02];
     want.extend_from_slice(&7u64.to_le_bytes());
     want.extend_from_slice(&9u64.to_le_bytes());
     want.push(0);
@@ -326,7 +390,7 @@ fn layouts_are_fixed() {
         reason: LogoutReason::NotLeader,
         leader_port: 7002,
     };
-    let mut want = vec![6, 0, 2, 0x87, 8, 0];
+    let mut want = vec![6, 0, 3, 0x87, 8, 0];
     want.extend_from_slice(&7002u16.to_le_bytes());
     assert_eq!(m.encode(), want);
     assert_eq!(ServerMsg::decode(content(&want)), Ok(m));

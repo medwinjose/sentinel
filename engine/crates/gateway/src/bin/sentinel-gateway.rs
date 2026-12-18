@@ -3,6 +3,12 @@
 //!
 //! sentinel-gateway [--bind 127.0.0.1:7001] [--feed 127.0.0.1:7002]
 //!                  [--wal DIR [--fsync always|never|every:N] [--snapshot-every N]]
+//!                  [--max-order-qty N] [--max-order-notional N] [--max-position N]
+//!                  [--max-open-notional N] [--collar-bps N] [--reference PRICE]
+//!                  [--rate ORDERS:WINDOW] [--operator CLIENT]
+//!
+//! The risk options switch on the checks of `docs/risk.md`; without them every
+//! check is off. A restart must use the same options.
 //!
 //! With `--wal`, the state is recovered from DIR at start and every applied
 //! request is logged there before its reports are sent.
@@ -18,7 +24,10 @@ use sentinel_gateway::wal::SyncPolicy;
 
 const USAGE: &str = concat!(
     "usage: sentinel-gateway [--bind 127.0.0.1:7001] [--feed 127.0.0.1:7002] ",
-    "[--wal DIR [--fsync always|never|every:N] [--snapshot-every N]]"
+    "[--wal DIR [--fsync always|never|every:N] [--snapshot-every N]] ",
+    "[--max-order-qty N] [--max-order-notional N] [--max-position N] ",
+    "[--max-open-notional N] [--collar-bps N] [--reference PRICE] ",
+    "[--rate ORDERS:WINDOW] [--operator CLIENT]"
 );
 
 /// Parses `always`, `never` or `every:N` (N ≥ 1).
@@ -32,6 +41,18 @@ fn parse_policy(v: &str) -> Option<SyncPolicy> {
             .filter(|&n| n >= 1)
             .map(SyncPolicy::EveryN),
     }
+}
+
+/// Parses `ORDERS:WINDOW`, both at least 1.
+fn parse_rate(v: &str) -> Option<(u32, u64)> {
+    let (n, w) = v.split_once(':')?;
+    let (n, w) = (n.parse::<u32>().ok()?, w.parse::<u64>().ok()?);
+    (n >= 1 && w >= 1).then_some((n, w))
+}
+
+fn bad(option: &str, value: &str, why: &dyn std::fmt::Display) -> ExitCode {
+    eprintln!("bad {option} {value}: {why}; {USAGE}");
+    ExitCode::from(2)
 }
 
 fn main() -> ExitCode {
@@ -70,6 +91,38 @@ fn main() -> ExitCode {
                     eprintln!("bad --snapshot-every {v}: {e}");
                     return ExitCode::from(2);
                 }
+            },
+            ("--max-order-qty", Some(v)) => match v.parse::<u64>() {
+                Ok(n) => cfg.gateway.risk.max_order_quantity = n,
+                Err(e) => return bad("--max-order-qty", v, &e),
+            },
+            ("--max-order-notional", Some(v)) => match v.parse::<u128>() {
+                Ok(n) => cfg.gateway.risk.max_order_notional = n,
+                Err(e) => return bad("--max-order-notional", v, &e),
+            },
+            ("--max-position", Some(v)) => match v.parse::<u64>() {
+                Ok(n) => cfg.gateway.risk.max_position = n,
+                Err(e) => return bad("--max-position", v, &e),
+            },
+            ("--max-open-notional", Some(v)) => match v.parse::<u128>() {
+                Ok(n) => cfg.gateway.risk.max_open_notional = n,
+                Err(e) => return bad("--max-open-notional", v, &e),
+            },
+            ("--collar-bps", Some(v)) => match v.parse::<u32>() {
+                Ok(n) => cfg.gateway.risk.collar_bps = Some(n),
+                Err(e) => return bad("--collar-bps", v, &e),
+            },
+            ("--reference", Some(v)) => match v.parse::<i64>() {
+                Ok(n) if n > 0 => cfg.gateway.risk.initial_reference = Some(n),
+                _ => return bad("--reference", v, &"a price above zero"),
+            },
+            ("--rate", Some(v)) => match parse_rate(v) {
+                Some(r) => cfg.gateway.risk.rate = Some(r),
+                None => return bad("--rate", v, &"ORDERS:WINDOW, both at least 1"),
+            },
+            ("--operator", Some(v)) => match v.parse::<u32>() {
+                Ok(n) => cfg.gateway.risk.operator = Some(n),
+                Err(e) => return bad("--operator", v, &e),
             },
             (other, _) => {
                 eprintln!("unknown argument {other}; {USAGE}");

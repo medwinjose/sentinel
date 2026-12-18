@@ -318,7 +318,10 @@ fn fnv(h: &mut u64, bytes: &[u8]) {
 fn is_answer(r: &Report) -> bool {
     matches!(
         r,
-        Report::Ack { .. } | Report::Reject { .. } | Report::CancelAck { .. }
+        Report::Ack { .. }
+            | Report::Reject { .. }
+            | Report::CancelAck { .. }
+            | Report::KillState { .. }
     )
 }
 

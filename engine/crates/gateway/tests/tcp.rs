@@ -125,6 +125,7 @@ fn model(log: &[(u32, Request)]) -> HashMap<u32, Vec<Report>> {
             }
         };
         match req {
+            Request::Kill { .. } | Request::Resume { .. } => unreachable!("not generated"),
             Request::NewOrder {
                 cl_ord_id,
                 side,

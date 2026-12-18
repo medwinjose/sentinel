@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 /// Largest value of the length prefix (version + type + body), in bytes.
 pub const MAX_FRAME: usize = 128;
 
@@ -26,6 +26,22 @@ pub enum RejectReason {
     InvalidSide = 3,
     DuplicateClientOrderId = 4,
     UnknownClientOrderId = 5,
+    /// More order entries within the rate window than the limit allows.
+    RateLimit = 6,
+    /// The order's quantity is above the per-order limit.
+    OrderTooLarge = 7,
+    /// The order's price x quantity is above the per-order limit.
+    NotionalTooLarge = 8,
+    /// The price is too far from the reference price.
+    PriceCollar = 9,
+    /// The order could take the client's position past its limit.
+    PositionLimit = 10,
+    /// The client's resting notional with this order would pass its limit.
+    OpenNotionalLimit = 11,
+    /// The client has been killed and may not enter orders.
+    KillSwitchActive = 12,
+    /// The client may not kill or resume the target.
+    NotPermitted = 13,
 }
 
 /// Why the server ended a session or refused a logon.
@@ -52,6 +68,14 @@ impl RejectReason {
             3 => Self::InvalidSide,
             4 => Self::DuplicateClientOrderId,
             5 => Self::UnknownClientOrderId,
+            6 => Self::RateLimit,
+            7 => Self::OrderTooLarge,
+            8 => Self::NotionalTooLarge,
+            9 => Self::PriceCollar,
+            10 => Self::PositionLimit,
+            11 => Self::OpenNotionalLimit,
+            12 => Self::KillSwitchActive,
+            13 => Self::NotPermitted,
             _ => return None,
         })
     }
@@ -93,6 +117,16 @@ pub enum Request {
         new_cl_ord_id: u64,
         price: i64,
         quantity: u64,
+    },
+    /// Cancel every resting order of `target` and refuse its new orders
+    /// until it is resumed. A client may kill itself; the operator may kill
+    /// anyone.
+    Kill {
+        target: u32,
+    },
+    /// Lift the kill of `target`; only the operator may.
+    Resume {
+        target: u32,
     },
 }
 
@@ -142,6 +176,15 @@ pub enum Report {
     },
     /// The order was cancelled with `cancelled` lots still resting.
     CancelAck { cl_ord_id: u64, cancelled: u64 },
+    /// Answer to a kill or a resume: `killed` is 1 after a kill and 0 after
+    /// a resume; `orders` and `quantity` are what the kill cancelled (0 for
+    /// a resume).
+    KillState {
+        target: u32,
+        killed: u8,
+        orders: u64,
+        quantity: u64,
+    },
 }
 
 /// Messages the server sends.
@@ -196,6 +239,8 @@ const T_CANCEL: u8 = 0x03;
 const T_REPLACE: u8 = 0x04;
 const T_HEARTBEAT: u8 = 0x05;
 const T_LOGOUT: u8 = 0x06;
+const T_KILL: u8 = 0x07;
+const T_RESUME: u8 = 0x08;
 const T_LOGON_ACK: u8 = 0x81;
 const T_ACK: u8 = 0x82;
 const T_REJECT: u8 = 0x83;
@@ -203,6 +248,7 @@ const T_FILL: u8 = 0x84;
 const T_CANCEL_ACK: u8 = 0x85;
 const T_S_HEARTBEAT: u8 = 0x86;
 const T_S_LOGOUT: u8 = 0x87;
+const T_KILL_STATE: u8 = 0x88;
 
 /// Little-endian writer for one frame.
 pub(crate) struct Writer(Vec<u8>);
@@ -304,6 +350,8 @@ impl ClientMsg {
                     .u64(new_cl_ord_id)
                     .i64(price)
                     .u64(quantity),
+                Request::Kill { target } => Writer::new(T_KILL).u64(seq).u32(target),
+                Request::Resume { target } => Writer::new(T_RESUME).u64(seq).u32(target),
             },
             ClientMsg::Heartbeat => Writer::new(T_HEARTBEAT),
             ClientMsg::Logout => Writer::new(T_LOGOUT),
@@ -320,6 +368,7 @@ impl ClientMsg {
             T_NEW => 33,
             T_CANCEL => 16,
             T_REPLACE => 40,
+            T_KILL | T_RESUME => 12,
             T_HEARTBEAT | T_LOGOUT => 0,
             t => return Err(DecodeError::UnknownType(t)),
         };
@@ -358,6 +407,14 @@ impl ClientMsg {
                     price: r.i64(),
                     quantity: r.u64(),
                 },
+            },
+            T_KILL => ClientMsg::App {
+                seq: r.u64(),
+                request: Request::Kill { target: r.u32() },
+            },
+            T_RESUME => ClientMsg::App {
+                seq: r.u64(),
+                request: Request::Resume { target: r.u32() },
             },
             T_HEARTBEAT => ClientMsg::Heartbeat,
             _ => ClientMsg::Logout,
@@ -407,6 +464,17 @@ impl ServerMsg {
                     .u64(seq)
                     .u64(cl_ord_id)
                     .u64(cancelled),
+                Report::KillState {
+                    target,
+                    killed,
+                    orders,
+                    quantity,
+                } => Writer::new(T_KILL_STATE)
+                    .u64(seq)
+                    .u32(target)
+                    .u8(killed)
+                    .u64(orders)
+                    .u64(quantity),
             },
             ServerMsg::Heartbeat => Writer::new(T_S_HEARTBEAT),
             ServerMsg::Logout {
@@ -425,6 +493,7 @@ impl ServerMsg {
             T_REJECT => 18,
             T_FILL => 58,
             T_CANCEL_ACK => 24,
+            T_KILL_STATE => 29,
             T_S_HEARTBEAT => 0,
             T_S_LOGOUT => 4,
             t => return Err(DecodeError::UnknownType(t)),
@@ -476,6 +545,15 @@ impl ServerMsg {
                 report: Report::CancelAck {
                     cl_ord_id: r.u64(),
                     cancelled: r.u64(),
+                },
+            },
+            T_KILL_STATE => ServerMsg::App {
+                seq: r.u64(),
+                report: Report::KillState {
+                    target: r.u32(),
+                    killed: r.u8(),
+                    orders: r.u64(),
+                    quantity: r.u64(),
                 },
             },
             T_S_HEARTBEAT => ServerMsg::Heartbeat,

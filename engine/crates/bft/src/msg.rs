@@ -91,6 +91,14 @@ pub fn encode_request(e: &mut Enc, r: &Request) {
             e.i64(price);
             e.u64(quantity);
         }
+        Request::Kill { target } => {
+            e.u8(4);
+            e.u32(target);
+        }
+        Request::Resume { target } => {
+            e.u8(5);
+            e.u32(target);
+        }
     }
 }
 

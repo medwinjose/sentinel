@@ -47,10 +47,22 @@ fn model_agrees_with_the_exchange() {
     let mut next_id = [1u64; 5];
     let mut compared = 0usize;
     let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
-    for _ in 0..20_000 {
+    for step in 0..20_000u64 {
+        // Every 2 000 requests both start again, so that a killed client
+        // does not stay silent for the rest of the run.
+        if step % 2_000 == 0 {
+            exchange = Exchange::new();
+            model = Model::new();
+            next_id = [1u64; 5];
+        }
         let client = 1 + rng.below(4) as u32;
         let k = client as usize;
         let request = match rng.below(10) {
+            _ if step % 2_000 == 1_000 => Request::Kill { target: client },
+            _ if step % 2_000 == 1_001 => Request::Resume { target: client },
+            _ if step % 2_000 == 1_002 => Request::Kill {
+                target: client % 4 + 1,
+            },
             0..=5 => {
                 let reuse = rng.below(50) == 0 && next_id[k] > 1;
                 let id = if reuse {
@@ -99,13 +111,22 @@ fn model_agrees_with_the_exchange() {
                 Report::Fill { liquidity, .. } => format!("fill {liquidity}"),
                 Report::CancelAck { .. } => "cancel".to_string(),
                 Report::Reject { reason, .. } => format!("{reason:?}"),
+                Report::KillState { killed, .. } => format!("kill state {killed}"),
             };
             *kinds.entry(kind).or_insert(0u64) += 1;
         }
     }
     // Every kind of report and every reject reason was compared.
-    assert_eq!(kinds.len(), 9, "{kinds:?}");
-    assert!(kinds.values().all(|&n| n >= 50), "{kinds:?}");
+    assert_eq!(kinds.len(), 12, "{kinds:?}");
+    for (kind, &n) in &kinds {
+        // The kill requests come ten times each (every 2 000 requests).
+        let least = if kind.starts_with("kill state") || kind == "NotPermitted" {
+            5
+        } else {
+            50
+        };
+        assert!(n >= least, "{kind}: {n} in {kinds:?}");
+    }
 }
 
 /// Two overlapping orders that cross: the client that sent second must have

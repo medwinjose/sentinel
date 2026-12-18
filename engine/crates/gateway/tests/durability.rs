@@ -920,6 +920,7 @@ fn send_and_wait(c: &mut Client, r: Request) -> Vec<Report> {
     let id = match r {
         Request::NewOrder { cl_ord_id, .. } | Request::Cancel { cl_ord_id } => cl_ord_id,
         Request::Replace { new_cl_ord_id, .. } => new_cl_ord_id,
+        Request::Kill { .. } | Request::Resume { .. } => unreachable!("not sent here"),
     };
     c.send(r).unwrap();
     let mut got = Vec::new();
@@ -934,7 +935,7 @@ fn send_and_wait(c: &mut Client, r: Request) -> Vec<Report> {
                     Report::CancelAck { cl_ord_id, .. } => {
                         matches!(r, Request::Cancel { .. }) && cl_ord_id == id
                     }
-                    Report::Fill { .. } => false,
+                    Report::Fill { .. } | Report::KillState { .. } => false,
                 };
                 if done {
                     return got;

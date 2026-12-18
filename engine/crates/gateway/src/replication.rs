@@ -220,6 +220,7 @@ fn misapplied(request: Request) -> Request {
             price,
             quantity: quantity.saturating_add(1),
         },
+        other @ (Request::Kill { .. } | Request::Resume { .. }) => other,
     }
 }
 

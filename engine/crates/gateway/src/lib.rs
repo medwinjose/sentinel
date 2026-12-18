@@ -20,6 +20,7 @@ pub mod linearizability;
 pub mod protocol;
 pub mod replica_net;
 pub mod replication;
+pub mod risk;
 pub mod server;
 pub mod snapshot;
 pub mod storage;

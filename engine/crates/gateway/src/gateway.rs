@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::exchange::Exchange;
 use crate::protocol::{content, ClientMsg, FrameBuffer, LogoutReason, Report, Request, ServerMsg};
+use crate::risk::RiskConfig;
 use crate::snapshot::{Dec, DecResult, Enc};
 
 pub type ConnId = u64;
@@ -31,6 +32,8 @@ pub struct GatewayConfig {
     /// The heartbeat intervals a client may ask for, in ms.
     pub min_heartbeat_ms: u32,
     pub max_heartbeat_ms: u32,
+    /// Pre-trade risk limits; every check is off by default.
+    pub risk: RiskConfig,
 }
 
 impl Default for GatewayConfig {
@@ -39,6 +42,7 @@ impl Default for GatewayConfig {
             logon_timeout_ms: 5_000,
             min_heartbeat_ms: 100,
             max_heartbeat_ms: 60_000,
+            risk: RiskConfig::default(),
         }
     }
 }
@@ -81,7 +85,8 @@ pub struct Gateway {
 }
 
 impl Gateway {
-    pub fn new(cfg: GatewayConfig, exchange: Exchange) -> Self {
+    pub fn new(cfg: GatewayConfig, mut exchange: Exchange) -> Self {
+        exchange.set_risk(cfg.risk);
         Self {
             cfg,
             exchange,
@@ -187,7 +192,7 @@ impl Gateway {
     /// (Self::encode_state) wrote.
     pub fn decode_state(cfg: GatewayConfig, bytes: &[u8]) -> DecResult<Gateway> {
         let mut d = Dec(bytes);
-        let exchange = Exchange::decode_state(&mut d)?;
+        let exchange = Exchange::decode_state(&mut d, cfg.risk)?;
         let mut gw = Gateway::new(cfg, exchange);
         let n = d.count(20)?;
         let mut prev = None;

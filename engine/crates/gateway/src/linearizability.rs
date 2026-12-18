@@ -73,6 +73,19 @@ pub struct Model {
     /// (client, client order id) → (side, price) of a resting order.
     live: HashMap<(u32, u64), (u8, i64)>,
     used: HashSet<(u32, u64)>,
+    /// Clients killed and not resumed (no operator is modelled: a client
+    /// kills itself, and a resume is never permitted).
+    killed: std::collections::BTreeSet<u32>,
+}
+
+fn refused(client: u32, target: u32) -> (u32, Report) {
+    (
+        client,
+        Report::Reject {
+            cl_ord_id: u64::from(target),
+            reason: RejectReason::NotPermitted,
+        },
+    )
 }
 
 impl Model {
@@ -109,6 +122,42 @@ impl Model {
                     },
                 )),
             },
+            Request::Kill { target } => {
+                if target != client {
+                    out.push(refused(client, target));
+                    return out;
+                }
+                let mut mine: Vec<(u64, u64)> = Vec::new();
+                for queue in self.bids.values().chain(self.asks.values()) {
+                    for r in queue.iter().filter(|r| r.client == target) {
+                        mine.push((r.order_id, r.cl_ord_id));
+                    }
+                }
+                mine.sort_unstable();
+                let mut quantity = 0;
+                for &(_, cl_ord_id) in &mine {
+                    let left = self.take(target, cl_ord_id).map_or(0, |t| t.1);
+                    quantity += left;
+                    out.push((
+                        target,
+                        Report::CancelAck {
+                            cl_ord_id,
+                            cancelled: left,
+                        },
+                    ));
+                }
+                self.killed.insert(target);
+                out.push((
+                    client,
+                    Report::KillState {
+                        target,
+                        killed: 1,
+                        orders: mine.len() as u64,
+                        quantity,
+                    },
+                ));
+            }
+            Request::Resume { target } => out.push(refused(client, target)),
             Request::Replace {
                 cl_ord_id,
                 new_cl_ord_id,
@@ -168,6 +217,9 @@ impl Model {
         }
         if !self.used.insert((client, cl_ord_id)) {
             return Err(RejectReason::DuplicateClientOrderId);
+        }
+        if self.killed.contains(&client) {
+            return Err(RejectReason::KillSwitchActive);
         }
         Ok(())
     }
@@ -284,6 +336,7 @@ impl Model {
         self.next_match_id.hash(h);
         self.bids.hash(h);
         self.asks.hash(h);
+        self.killed.hash(h);
         // `live` follows from the levels; `used` grows with the placed
         // operations, which the caller hashes.
     }

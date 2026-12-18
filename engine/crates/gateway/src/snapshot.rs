@@ -2,7 +2,7 @@
 //! write-ahead log.
 //!
 //! A snapshot `snap-<sequence number, 20 digits>.bin` holds the gateway's
-//! state after that log record: magic `SNTLSNP1`, the sequence number (u64),
+//! state after that log record: magic `SNTLSNP2`, the sequence number (u64),
 //! the payload length (u64), the payload's CRC-32 (u32), then the payload,
 //! the canonical encoding of [`Gateway::encode_state`]. It is written to a
 //! temporary file, synced and renamed, after the log has been synced, so it
@@ -19,7 +19,7 @@ use crate::gateway::{Gateway, GatewayConfig};
 use crate::storage::Storage;
 use crate::wal::{corrupt, crc32, scan, LogScan, Record, SyncPolicy, Torn, Wal, WalError};
 
-const SNAP_MAGIC: [u8; 8] = *b"SNTLSNP1";
+const SNAP_MAGIC: [u8; 8] = *b"SNTLSNP2";
 const SNAP_HEADER: usize = 28;
 /// Snapshots kept: the newest and the one before it.
 pub(crate) const SNAPSHOTS_KEPT: usize = 2;

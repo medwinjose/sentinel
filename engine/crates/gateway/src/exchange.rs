@@ -9,6 +9,7 @@ use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side, MAX_ORDER_QUANTITY};
 
 use crate::protocol::{RejectReason, Report, Request, SIDE_ASK, SIDE_BID};
+use crate::risk::{Candidate, Risk, RiskConfig};
 use crate::snapshot::{Dec, DecResult, Enc};
 
 /// A trade as the market-data feed reports it: price and quantity, the
@@ -49,6 +50,8 @@ pub struct Exchange {
     /// call of `take_market_data`.
     md_trades: Vec<MdTrade>,
     md_levels: Vec<(u8, i64)>,
+    /// Pre-trade risk limits and what they need to remember.
+    risk: Risk,
 }
 
 fn side_of(code: u8) -> Option<Side> {
@@ -66,9 +69,50 @@ fn side_code(side: Side) -> u8 {
     }
 }
 
+fn not_permitted(client: u32, target: u32) -> (u32, Report) {
+    (
+        client,
+        Report::Reject {
+            cl_ord_id: u64::from(target),
+            reason: RejectReason::NotPermitted,
+        },
+    )
+}
+
 impl Exchange {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// An exchange that applies `cfg`'s limits to every request.
+    pub fn with_risk(cfg: RiskConfig) -> Self {
+        let mut x = Self::default();
+        x.risk.cfg = cfg;
+        x
+    }
+
+    /// Sets the limits; for an exchange that has applied no request yet, or
+    /// one rebuilt from a state with the same configuration.
+    pub fn set_risk(&mut self, cfg: RiskConfig) {
+        self.risk.cfg = cfg;
+    }
+
+    /// A client's net position in lots (bought minus sold).
+    pub fn position(&self, client: u32) -> i64 {
+        self.risk.clients.get(&client).map_or(0, |c| c.position)
+    }
+
+    /// A client's resting quantity on the bid and ask side, and whether it
+    /// is killed.
+    pub fn open_quantity(&self, client: u32) -> (u64, u64) {
+        self.risk
+            .clients
+            .get(&client)
+            .map_or((0, 0), |c| (c.open_bid, c.open_ask))
+    }
+
+    pub fn is_killed(&self, client: u32) -> bool {
+        self.risk.clients.get(&client).is_some_and(|c| c.killed)
     }
 
     /// Keeps every applied request, in order (for tests and audits).
@@ -116,12 +160,13 @@ impl Exchange {
             e.u32(client);
             e.u64(id);
         }
+        self.risk.encode(e);
     }
 
     /// Rebuilds the matching state from [`encode_state`](Self::encode_state).
     /// The resting orders are entered again in priority order; since they
     /// rested together they cannot cross, and a trade means corrupt input.
-    pub(crate) fn decode_state(d: &mut Dec) -> DecResult<Exchange> {
+    pub(crate) fn decode_state(d: &mut Dec, risk: RiskConfig) -> DecResult<Exchange> {
         let mut x = Exchange {
             next_order_id: d.u64()?,
             next_match_id: d.u64()?,
@@ -177,6 +222,18 @@ impl Exchange {
         if x.by_client.keys().any(|k| !x.used.contains(k)) {
             return Err("resting order with an unused client order id");
         }
+        x.risk = Risk::decode(d, risk)?;
+        // Open quantities follow from the resting orders.
+        for o in x
+            .book
+            .levels(Side::Bid)
+            .into_iter()
+            .chain(x.book.levels(Side::Ask))
+        {
+            for r in o.1 {
+                x.add_open(r.agent_id, r.side == Side::Bid, r.price, r.quantity);
+            }
+        }
         Ok(x)
     }
 
@@ -204,6 +261,7 @@ impl Exchange {
             log.push((client, request));
         }
         let mut out = Vec::new();
+        self.risk.requests += 1;
         match request {
             Request::NewOrder {
                 cl_ord_id,
@@ -211,7 +269,10 @@ impl Exchange {
                 price,
                 quantity,
             } => {
-                if let Err(reason) = self.check_new(client, cl_ord_id, side, price, quantity) {
+                if let Err(reason) = self
+                    .check_new(client, cl_ord_id, side, price, quantity)
+                    .and_then(|()| self.check_risk(client, side, price, quantity, None))
+                {
                     out.push((client, Report::Reject { cl_ord_id, reason }));
                 } else {
                     self.enter(client, cl_ord_id, side, price, quantity, &mut out);
@@ -253,7 +314,11 @@ impl Exchange {
                     return out;
                 };
                 let side = self.by_order.get(&order_id).map_or(SIDE_BID, |l| l.side);
-                if let Err(reason) = self.check_new(client, new_cl_ord_id, side, price, quantity) {
+                let old = self.book.order(order_id).map(|o| (o.price, o.quantity));
+                if let Err(reason) = self
+                    .check_new(client, new_cl_ord_id, side, price, quantity)
+                    .and_then(|()| self.check_risk(client, side, price, quantity, old))
+                {
                     out.push((
                         client,
                         Report::Reject {
@@ -273,8 +338,125 @@ impl Exchange {
                 ));
                 self.enter(client, new_cl_ord_id, side, price, quantity, &mut out);
             }
+            Request::Kill { target } => self.kill(client, target, &mut out),
+            Request::Resume { target } => {
+                if self.risk.cfg.operator == Some(client) {
+                    self.risk.client_mut(target).killed = false;
+                    self.prune(target);
+                    out.push((
+                        client,
+                        Report::KillState {
+                            target,
+                            killed: 0,
+                            orders: 0,
+                            quantity: 0,
+                        },
+                    ));
+                } else {
+                    out.push(not_permitted(client, target));
+                }
+            }
         }
         out
+    }
+
+    /// Cancels every resting order of `target` (lowest exchange id first, one
+    /// cancel report each to the target) and refuses its new orders until
+    /// it is resumed.
+    fn kill(&mut self, client: u32, target: u32, out: &mut Vec<(u32, Report)>) {
+        if client != target && self.risk.cfg.operator != Some(client) {
+            out.push(not_permitted(client, target));
+            return;
+        }
+        let mut ids: Vec<u64> = self
+            .by_order
+            .iter()
+            .filter(|(_, l)| l.client == target)
+            .map(|(&id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        let mut quantity = 0;
+        for &id in &ids {
+            let Some(cl_ord_id) = self.by_order.get(&id).map(|l| l.cl_ord_id) else {
+                continue;
+            };
+            let cancelled = self.remove_resting(id);
+            quantity += cancelled;
+            out.push((
+                target,
+                Report::CancelAck {
+                    cl_ord_id,
+                    cancelled,
+                },
+            ));
+        }
+        self.risk.client_mut(target).killed = true;
+        out.push((
+            client,
+            Report::KillState {
+                target,
+                killed: 1,
+                orders: ids.len() as u64,
+                quantity,
+            },
+        ));
+    }
+
+    fn check_risk(
+        &mut self,
+        client: u32,
+        side: u8,
+        price: i64,
+        quantity: u64,
+        replaced: Option<(i64, u64)>,
+    ) -> Result<(), RejectReason> {
+        let mid2 = match (self.book.best_bid(), self.book.best_ask()) {
+            (Some(b), Some(a)) => Some(b + a),
+            _ => None,
+        };
+        self.risk.check(
+            &Candidate {
+                client,
+                is_bid: side == SIDE_BID,
+                price,
+                quantity,
+                replaced,
+            },
+            mid2,
+        )
+    }
+
+    fn add_open(&mut self, client: u32, is_bid: bool, price: i64, quantity: u64) {
+        let s = self.risk.client_mut(client);
+        if is_bid {
+            s.open_bid += quantity;
+        } else {
+            s.open_ask += quantity;
+        }
+        s.open_notional += (price as u128) * u128::from(quantity);
+    }
+
+    fn sub_open(&mut self, client: u32, is_bid: bool, price: i64, quantity: u64) {
+        let s = self.risk.client_mut(client);
+        if is_bid {
+            s.open_bid -= quantity;
+        } else {
+            s.open_ask -= quantity;
+        }
+        s.open_notional -= (price as u128) * u128::from(quantity);
+        self.prune(client);
+    }
+
+    /// Forgets a client whose record has become blank.
+    fn prune(&mut self, client: u32) {
+        if self
+            .risk
+            .clients
+            .get(&client)
+            .is_some_and(|c| *c == crate::risk::ClientRisk::default())
+        {
+            self.risk.clients.remove(&client);
+        }
     }
 
     fn check_new(
@@ -306,6 +488,8 @@ impl Exchange {
         let left = self.book.order(order_id).map_or(0, |o| o.quantity);
         if let Some(o) = self.book.order(order_id) {
             self.md_levels.push((side_code(o.side), o.price));
+            let (owner, is_bid, price) = (o.agent_id, o.side == Side::Bid, o.price);
+            self.sub_open(owner, is_bid, price, left);
         }
         // The maps only hold resting orders, so the cancel finds it.
         let _ = self.book.cancel_order(order_id);
@@ -356,6 +540,10 @@ impl Exchange {
         for t in &trades {
             self.next_match_id += 1;
             remaining -= t.quantity;
+            self.risk.last_trade = t.price;
+            let signed = t.quantity as i64;
+            self.risk.client_mut(client).position +=
+                if side == SIDE_BID { signed } else { -signed };
             self.md_levels
                 .push((side_code(book_side.opposite()), t.price));
             self.md_trades.push(MdTrade {
@@ -366,6 +554,12 @@ impl Exchange {
             });
             if let Some(maker) = self.by_order.get(&t.maker_order_id).copied() {
                 let maker_left = self.book.order(t.maker_order_id).map_or(0, |o| o.quantity);
+                self.risk.client_mut(maker.client).position += if maker.side == SIDE_BID {
+                    signed
+                } else {
+                    -signed
+                };
+                self.sub_open(maker.client, maker.side == SIDE_BID, t.price, t.quantity);
                 out.push((
                     maker.client,
                     Report::Fill {
@@ -398,7 +592,9 @@ impl Exchange {
                 },
             ));
         }
+        self.prune(client);
         if remaining > 0 {
+            self.add_open(client, side == SIDE_BID, price, remaining);
             self.by_client.insert((client, cl_ord_id), order_id);
             self.by_order.insert(
                 order_id,

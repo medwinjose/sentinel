@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Pre-trade risk checks in the gateway's matching core (`risk` module, `GatewayConfig::risk`, off
+  by default): order quantity and notional limits, a price collar around the last trade or
+  midpoint, net-position and open-notional limits, and an order rate counted in exchange requests.
+  A kill switch (`Kill` and `Resume` requests, a `KillState` report) cancels a client's resting
+  orders and refuses its new ones. Protocol version 3 with reject reasons 6 to 13; snapshots use
+  magic `SNTLSNP2` (older snapshots are not read; the log is unchanged); the gateway binary takes the limits as options. `risk_bench` measures their
+  cost. Described in `docs/risk.md`.
 - The `following` configuration (`SimConfig::following`): a noise trader whose resting orders
   move towards the fundamental value (`NoiseTrader::with_following`) and whose crossing orders
   come in runs on one side, and a market maker that quotes around the other agents' micro-price.
