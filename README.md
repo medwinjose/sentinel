@@ -66,8 +66,9 @@ graph LR
 ```
 
 The gateway, simulation and backtester are separate programs today: the simulation calls the
-book directly, and the gateway binary starts neither the replicas nor the consensus cluster,
-which run as libraries with their own tests and benchmarks.
+book directly, or runs its agents as clients of one gateway and its feed on a simulated network
+([docs/network-clients.md](docs/network-clients.md)); the gateway binary starts neither the
+replicas nor the consensus cluster, which run as libraries with their own tests and benchmarks.
 
 | Topic | Page |
 |---|---|
@@ -77,7 +78,7 @@ which run as libraries with their own tests and benchmarks.
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [stylised-facts](docs/stylised-facts.md) |
-| Backtester, Python interface | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) |
+| Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) |
 
 ## Results
 
@@ -125,7 +126,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 
 ## Engineering
 
-- **Tests:** 333 Rust and 264 Python tests: unit, property-based, differential (the book
+- **Tests:** 342 Rust tests (and one longer check run by name) and 264 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
@@ -199,8 +200,8 @@ Planned:
 1. The trust defence on single orders, its accuracy as a detector, and the pre-registered
    experiment, including a spoofer that adapts to the defence.
 2. Market-making and execution research on the backtester.
-3. The agents as network clients of the replicated exchange, metrics under load, and one command
-   that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
+3. The agents as clients of the replicated exchange (today of one gateway), metrics under load,
+   and one command that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
    ([docs/risk.md](docs/risk.md)) and are off until switched on.
 4. A scheduler on the replicated log that runs the experiments across worker processes and resumes
    them after a worker or the leader fails. The workers will share one laptop and its one GPU.
@@ -232,6 +233,7 @@ The full list, with figures: [docs/limitations.md](docs/limitations.md).
 | `engine/crates/bft` | Byzantine-fault-tolerant ordering |
 | `engine/crates/backtest` | Level-2 replay and fill model |
 | `engine/crates/metrics` | Markouts and exact P&L attribution |
+| `engine/crates/netsim` | The agents as clients of the gateway and feed |
 | `engine/crates/ffi` | C interface used from Python |
 | `analysis` | Data pipeline, estimators, model fits |
 | `spec` | TLA+ specifications and exported traces |

@@ -76,6 +76,10 @@ criteria. The [README](../README.md#limitations) has the short version.
   no order ids, by one of three stated cancel models; its orders do not move the replayed market,
   and its inventory limit can be passed by orders already in flight
   ([details](backtester.md#what-a-replay-cannot-show)).
+- The agents as network clients run in one process on one simulated clock, over a channel that
+  neither loses nor reorders messages; the agents were written for an exchange that answers at
+  once and do not allow for orders in flight, and the trust score reaches the market maker at
+  once whatever its latency ([details](network-clients.md)).
 - Markouts in the backtester use the replayed book's mid at the end of each message group, which
   leaves out the measured trader's own orders; the C and Python interfaces to the simulator do
   not return the P&L attribution or the markout curve
