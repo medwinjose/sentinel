@@ -1,7 +1,7 @@
 //! Command-line runner for the simulation.
 //!
 //! ```text
-//! sentinel-sim run [--seed N] [--steps N] [--strength S] [--adaptive]
+//! sentinel-sim run [--seed N] [--steps N] [--strength S] [--adaptive] [--gamma X] [--no-spoofer]
 //!     (--adaptive: the adaptive spoofer in place of the spoofer)
 //! sentinel-sim sweep --out FILE [--seeds N] [--first-seed N] [--steps N] [--strength S] [--threads N]
 //! sentinel-sim phase-boundary --out FILE [--seeds N] [--first-seed N] [--steps N] [--strength S] [--threads N]
@@ -44,6 +44,10 @@ struct Options {
     out: Option<String>,
     adaptive: bool,
     seed_list: Option<Vec<u64>>,
+    /// `run` only: replaces the market maker's γ.
+    gamma: Option<f64>,
+    /// `run` only: removes the spoofer.
+    no_spoofer: bool,
 }
 
 fn parse(args: &[String], default_seeds: u64) -> Result<Options, String> {
@@ -59,11 +63,17 @@ fn parse(args: &[String], default_seeds: u64) -> Result<Options, String> {
         out: None,
         adaptive: false,
         seed_list: None,
+        gamma: None,
+        no_spoofer: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         if flag == "--adaptive" {
             o.adaptive = true;
+            continue;
+        }
+        if flag == "--no-spoofer" {
+            o.no_spoofer = true;
             continue;
         }
         let value = it
@@ -77,6 +87,13 @@ fn parse(args: &[String], default_seeds: u64) -> Result<Options, String> {
             "--steps" => o.steps = value.parse().map_err(|e| bad(&e))?,
             "--strength" => o.strength = value.parse().map_err(|e| bad(&e))?,
             "--threads" => o.threads = value.parse().map_err(|e| bad(&e))?,
+            "--gamma" => {
+                let g: f64 = value.parse().map_err(|e| bad(&e))?;
+                if !(g.is_finite() && g > 0.0) {
+                    return Err(format!("--gamma must be positive, got {value}"));
+                }
+                o.gamma = Some(g);
+            }
             "--out" => o.out = Some(value.clone()),
             "--seed-list" => {
                 let list: Result<Vec<u64>, _> = value.split(',').map(str::parse).collect();
@@ -129,11 +146,17 @@ fn io(e: std::io::Error) -> String {
 }
 
 fn cmd_run(o: &Options) -> Result<(), String> {
-    let base = if o.adaptive {
+    let mut base = if o.adaptive {
         SimConfig::adaptive(o.seed, o.steps)
     } else {
         SimConfig::standard(o.seed, o.steps)
     };
+    if let (Some(g), Some(mm)) = (o.gamma, base.mm.as_mut()) {
+        mm.gamma = g;
+    }
+    if o.no_spoofer {
+        base.spoofer = None;
+    }
     let r = run(&base.with_trust_modifier(o.strength));
     println!(
         "seed {} steps {} strength {} (simulation)",
@@ -347,7 +370,7 @@ fn cmd_phase(o: &Options) -> Result<(), String> {
 }
 
 const USAGE: &str = "usage: sentinel-sim <run|sweep|phase-boundary|book-shape> [options]
-  run             one seed, printed summary: --seed N --steps N --strength S --adaptive
+  run             one seed, printed summary: --seed N --steps N --strength S --adaptive --gamma X --no-spoofer
   sweep           three regimes, two runs per seed: --out FILE --seeds N --first-seed N --steps N --strength S --threads N
   phase-boundary  30-cell grid, two runs per seed: same options as sweep
   book-shape      depth profile and 1 s mid statistics pooled over seeds: --seed-list A,B,... --seeds N --first-seed N --steps N --strength S --threads N";
