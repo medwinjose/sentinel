@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A crate of execution metrics, `sentinel-metrics`, used by the simulator and the backtester:
+  markout curves at several horizons split by maker and taker fills, effective and realised
+  spread, adverse selection, a quantity-weighted price markout, time-weighted inventory, and a
+  P&L attribution (spread capture, adverse selection, inventory revaluation after the horizon,
+  fees) that sums to the total exactly, in integer arithmetic, for linear and inverse
+  contracts. `sentinel-backtest run` prints the attribution and the markout curve
+  (`--horizons-us`, `--attribution-horizon-us`), `sentinel-sim run` prints the market maker's
+  attribution, and `python -m sentinel_analysis.backtest` records them. Described in
+  `docs/execution-metrics.md`.
 - Pre-trade risk checks in the gateway's matching core (`risk` module, `GatewayConfig::risk`, off
   by default): order quantity and notional limits, a price collar around the last trade or
   midpoint, net-position and open-notional limits, and an order rate counted in exchange requests.
@@ -298,6 +307,11 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- The simulator's markouts resolved a fill before an event that happened exactly at the
+  fill's horizon, against their stated rule, because the due time was a sum of floating-point
+  seconds (5.999999 + 5.0 < 10.999999). Times are now whole microseconds; one seed of the
+  500-seed sweep changes its realised spread and adverse selection by 2 ticks × lots, and the
+  inventory variance changes in the last digits (relative 3 × 10⁻¹⁴).
 - `docs/evidence/touch-transitions-unseen.json` no longer gives intervals for single days; they
   were drawn from two bootstrap resamples and meant nothing. No text quoted them.
 - The fundamental value's variance per second now equals σ² at any size. It moved at most one tick

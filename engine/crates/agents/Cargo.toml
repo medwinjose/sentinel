@@ -8,5 +8,6 @@ workspace = true
 
 [dependencies]
 sentinel-core = { path = "../core" }
+sentinel-metrics = { path = "../metrics" }
 rand = "0.10.2"
 

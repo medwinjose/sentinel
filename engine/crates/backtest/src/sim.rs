@@ -21,6 +21,10 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use sentinel_metrics::{
+    FeeRate, Fill, Inventory, InventorySummary, Liquidity, MetricError, Summary, Tracker,
+};
+
 use crate::book::{LevelBook, Top, NO_PRICE};
 use crate::tardis::{BookSide, TakerSide, TradeRow};
 
@@ -45,6 +49,13 @@ impl Side {
         match self {
             Side::Buy => 1,
             Side::Sell => -1,
+        }
+    }
+
+    fn metric_side(self) -> sentinel_metrics::Side {
+        match self {
+            Side::Buy => sentinel_metrics::Side::Buy,
+            Side::Sell => sentinel_metrics::Side::Sell,
         }
     }
 }
@@ -92,6 +103,17 @@ pub enum Contract {
     Linear,
     /// Quantity in quote currency (Deribit BTC-PERPETUAL: USD), P&L in the asset (BTC).
     Inverse,
+}
+
+impl Contract {
+    /// The same contract for the metrics library: prices in half-units are marks of a
+    /// quarter of a unit, 4 marks per unit of price.
+    pub fn metrics(self) -> sentinel_metrics::Contract {
+        match self {
+            Contract::Linear => sentinel_metrics::Contract::Linear { marks_per_unit: 4 },
+            Contract::Inverse => sentinel_metrics::Contract::Inverse { marks_per_unit: 4 },
+        }
+    }
 }
 
 /// Parameters of one simulated exchange.
@@ -389,6 +411,12 @@ pub struct Simulator {
     pub match_stats: MatchStats,
     /// Every fill in order, if kept.
     pub fills: Option<Vec<Report>>,
+    /// Markouts and P&L attribution of the fills, if enabled ([`Simulator::with_metrics`]).
+    metrics: Option<Tracker>,
+    inventory: Option<Inventory>,
+    /// First and last time this simulator saw, microseconds.
+    first_now: Option<i64>,
+    last_now: i64,
 }
 
 impl Simulator {
@@ -410,6 +438,77 @@ impl Simulator {
             counts: OrderCounts::default(),
             match_stats: MatchStats::default(),
             fills: None,
+            metrics: None,
+            inventory: None,
+            first_now: None,
+            last_now: i64::MIN,
+        }
+    }
+
+    /// Measures markouts at `horizons_us` and the P&L attribution at `horizons_us[primary]`.
+    /// The mid is the replayed book's (other participants' orders) at the end of each message
+    /// group; a fill's reference mid is the one before its own message.
+    pub fn with_metrics(
+        mut self,
+        horizons_us: &[i64],
+        primary: usize,
+    ) -> Result<Simulator, MetricError> {
+        self.metrics = Some(Tracker::new(
+            self.cfg.contract.metrics(),
+            horizons_us,
+            primary,
+        )?);
+        Ok(self)
+    }
+
+    /// The markout and attribution summary and the time-weighted position, once the data
+    /// has ended ([`crate::Driver::finish`]); `None` without [`Simulator::with_metrics`].
+    /// The position is in quantity units over the span from the first to the last event.
+    pub fn take_metrics(&mut self) -> Option<(Summary, InventorySummary)> {
+        let t = self.metrics.take()?;
+        let start = self.first_now.unwrap_or(0);
+        let end = self.last_now.max(start);
+        let inv = self
+            .inventory
+            .take()
+            .unwrap_or_else(|| Inventory::new(start));
+        Some((t.finish(end), inv.finish(end)))
+    }
+
+    fn clock(&mut self, now: i64) {
+        if self.first_now.is_none() {
+            self.first_now = Some(now);
+            if self.metrics.is_some() {
+                self.inventory = Some(Inventory::new(now));
+            }
+        }
+        self.last_now = self.last_now.max(now);
+    }
+
+    fn record_fill(&mut self, now: i64, side: Side, price2: i64, qty: i64, maker: bool) {
+        self.clock(now);
+        let Some(t) = self.metrics.as_mut() else {
+            return;
+        };
+        let bp = if maker {
+            self.cfg.maker_fee_bp
+        } else {
+            self.cfg.taker_fee_bp
+        };
+        t.record_fill(Fill {
+            time: now,
+            side: side.metric_side(),
+            mark: price2.saturating_mul(2),
+            qty,
+            liquidity: if maker {
+                Liquidity::Maker
+            } else {
+                Liquidity::Taker
+            },
+            fee: FeeRate::from_bp(bp),
+        });
+        if let Some(inv) = self.inventory.as_mut() {
+            inv.update(now, self.account.position);
         }
     }
 
@@ -437,6 +536,7 @@ impl Simulator {
 
     /// Applies actions due before `now` and resolves matching entries older than the window.
     pub fn advance_to(&mut self, now: i64, book: &LevelBook) {
+        self.clock(now);
         while let Some(&(due, _)) = self.due.front() {
             if due >= now {
                 break;
@@ -498,6 +598,7 @@ impl Simulator {
 
     /// A snapshot block replaced the book: every own order is cancelled.
     pub fn on_resync(&mut self, now: i64) {
+        self.clock(now);
         let ids: Vec<OrderId> = self.resting.keys().copied().collect();
         for id in ids {
             if let Some(r) = self.remove_resting(id) {
@@ -519,6 +620,7 @@ impl Simulator {
     /// A trade was received.
     pub fn on_trade(&mut self, t: &TradeRow, book: &LevelBook) {
         let now = t.local_ts;
+        self.clock(now);
         // A print off the book's grid is a block trade: it hit no displayed level.
         let Some(price2) = t.price2 else {
             self.strategy.on_trade(now, t, &mut self.orders);
@@ -594,8 +696,13 @@ impl Simulator {
 
     /// End of a message group at time `now`: crossing fills, then the strategy's turn.
     pub fn on_group_end(&mut self, now: i64, book: &LevelBook, segment: i64) {
+        self.clock(now);
         self.cross_fills(book, now);
         self.deliver(now);
+        // The group's fills used the mid before it; the group sets the new mid.
+        if let (Some(t), (Some(b), Some(a))) = (self.metrics.as_mut(), touch(book.top())) {
+            t.set_mid(now, b + a);
+        }
         let view = View {
             top: book.top(),
             book,
@@ -660,6 +767,7 @@ impl Simulator {
         r.qty_left -= q;
         let (side, price2, done) = (r.side, r.price2, r.qty_left == 0);
         self.account.fill(&self.cfg, side, price2, q, true);
+        self.record_fill(now, side, price2, q, true);
         self.reports.push(Report::Fill {
             id,
             side,
@@ -802,6 +910,7 @@ impl Simulator {
     }
 
     fn apply_action(&mut self, now: i64, action: Action, book: &LevelBook) {
+        self.clock(now);
         match action {
             Action::Cancel { id } => match self.remove_resting(id) {
                 Some(r) => {
@@ -885,6 +994,7 @@ impl Simulator {
                 left -= take;
                 self.consumed.insert((opp, p), used + take);
                 self.account.fill(&self.cfg, side, p, take, false);
+                self.record_fill(now, side, p, take, false);
                 self.reports.push(Report::Fill {
                     id,
                     side,

@@ -240,3 +240,113 @@ proptest! {
         prop_assert_eq!(a.fills, b.fills);
     }
 }
+
+/// One run with metrics: own orders are post-only limits or immediate-or-cancel orders.
+// A test helper: clippy's test exemption covers only `#[test]` functions.
+#[allow(clippy::unwrap_used)]
+fn run_with_metrics(
+    contract: Contract,
+    fees_bp: (f64, f64),
+    steps: &[Step],
+    orders: &[(bool, i64, i64, i64)],
+    ioc: &[bool],
+) -> (sentinel_metrics::Summary, Option<f64>, Vec<Report>) {
+    let plan: Vec<Planned> = orders
+        .iter()
+        .zip(ioc.iter().cycle())
+        .map(|(&(buy, price2, qty, after), &ioc)| Planned {
+            at: 100 + 7 * after,
+            side: if buy { Side::Buy } else { Side::Sell },
+            price2,
+            qty,
+            kind: if ioc {
+                OrderKind::ImmediateOrCancel
+            } else {
+                OrderKind::Limit { post_only: true }
+            },
+        })
+        .collect();
+    let cfg = SimConfig {
+        window_us: 10,
+        maker_fee_bp: fees_bp.0,
+        taker_fee_bp: fees_bp.1,
+        contract,
+        ..SimConfig::default()
+    };
+    let sim = Simulator::new(cfg, Box::new(Fixed::new(plan)))
+        .keep_fills()
+        .with_metrics(&[0, 7, 50, 400], 1)
+        .unwrap();
+    let mut d = Driver::new(vec![sim]);
+    for e in &events(steps) {
+        d.handle(e);
+    }
+    d.finish();
+    let (bp, _, ap, _) = d.replay.book.top();
+    let mark = (bp > 0 && ap > 0).then_some(bp + ap);
+    let s = &mut d.sims[0];
+    // The account marked at the final mid, (best bid + best ask) / 4 in price units.
+    let equity = mark.map(|m| {
+        let p = m as f64 / 4.0;
+        match contract {
+            Contract::Linear => s.account.cash + s.account.position as f64 * p,
+            Contract::Inverse => s.account.cash - s.account.position as f64 / p,
+        }
+    });
+    let fills = s.fills.clone().unwrap_or_default();
+    let (summary, _) = s.take_metrics().unwrap();
+    (summary, equity, fills)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1000))]
+
+    /// Linear contract, integer prices, no fees: the attribution total is the account's
+    /// equity at the final mid exactly.
+    #[test]
+    fn attribution_equals_equity_exactly_without_fees(
+        steps in prop::collection::vec(step(), 1..40),
+        orders in prop::collection::vec(own_order(), 1..6),
+        ioc in prop::collection::vec(any::<bool>(), 1..6),
+    ) {
+        let (m, equity, fills) = run_with_metrics(Contract::Linear, (0.0, 0.0), &steps, &orders, &ioc);
+        let a = m.attribution;
+        prop_assert_eq!(a.sum(), a.total);
+        prop_assert_eq!(m.fills as usize, fills.len());
+        if let Some(e) = equity {
+            prop_assert_eq!(a.total.to_f64(), e);
+        }
+        let takers = fills.iter().filter(|f| matches!(f, Report::Fill { maker: false, .. })).count();
+        prop_assert_eq!(m.taker_fills as usize, takers);
+    }
+
+    /// With fees, and for the inverse contract, the attribution total agrees with the
+    /// account's equity within 1e-9 of the gross notional.
+    #[test]
+    fn attribution_agrees_with_equity_with_fees(
+        steps in prop::collection::vec(step(), 1..40),
+        orders in prop::collection::vec(own_order(), 1..6),
+        ioc in prop::collection::vec(any::<bool>(), 1..6),
+        inverse in any::<bool>(),
+        maker_bp in -2.0f64..5.0,
+        taker_bp in 0.0f64..10.0,
+    ) {
+        let contract = if inverse { Contract::Inverse } else { Contract::Linear };
+        let (m, equity, fills) = run_with_metrics(contract, (maker_bp, taker_bp), &steps, &orders, &ioc);
+        let a = m.attribution;
+        prop_assert_eq!(a.sum(), a.total);
+        let mut gross = 1e-12;
+        for f in &fills {
+            if let Report::Fill { price2, qty, .. } = *f {
+                let p = price2 as f64 / 2.0;
+                gross += match contract {
+                    Contract::Linear => qty as f64 * p,
+                    Contract::Inverse => qty as f64 / p,
+                };
+            }
+        }
+        if let Some(e) = equity {
+            prop_assert!((a.total.to_f64() - e).abs() <= 1e-9 * gross, "{} vs {}", a.total.to_f64(), e);
+        }
+    }
+}

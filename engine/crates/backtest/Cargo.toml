@@ -8,6 +8,8 @@ description = "Event-driven backtester: level-2 market data replay with a queue-
 workspace = true
 
 [dependencies]
+sentinel-metrics = { path = "../metrics" }
 
 [dev-dependencies]
+sentinel-metrics = { path = "../metrics" }
 proptest = "1.5.0"

@@ -5,7 +5,8 @@
 //! sentinel-backtest run      --l2 FILE --trades FILE [--models back,proportional,front]
 //!                            [--latencies-us 0,10000] [--window-us N] [--qty N]
 //!                            [--max-position N] [--maker-fee-bp X] [--taker-fee-bp X]
-//!                            [--contract inverse|linear]
+//!                            [--contract inverse|linear] [--horizons-us 100000,1000000,...]
+//!                            [--attribution-horizon-us 1000000]
 //! sentinel-backtest matching --l2 FILE --trades FILE [--windows-ms 0,1,5,10]
 //! sentinel-backtest depth    --l2 FILE --trades FILE [--interval-us 100000] [--series-out FILE]
 //! ```
@@ -218,6 +219,53 @@ fn model(name: &str) -> Res<CancelModel> {
 /// Default matching window (microseconds), chosen by the rule in docs/backtester.md.
 const DEFAULT_WINDOW_US: i64 = 1_000_000;
 
+/// Default markout horizons: 0.1, 1, 5, 10 and 60 s.
+const DEFAULT_HORIZONS_US: &str = "100000,1000000,5000000,10000000,60000000";
+
+/// The attribution, the markout curve and the time-weighted position as ` key=value` fields.
+/// Each curve field is `curve_<horizon>us=` followed by colon-separated values: matured
+/// fills, matured quantity, realised spread, adverse selection, price markout (all fills,
+/// maker fills, taker fills, in price units), adverse selection of maker and of taker fills,
+/// censored fills.
+fn metric_fields(s: &mut Simulator) -> String {
+    let contract = s.cfg.contract.metrics();
+    let Some((m, inv)) = s.take_metrics() else {
+        return String::new();
+    };
+    let a = m.attribution;
+    let mut out = format!(
+        " attribution_horizon_us={} spread_capture={:e} adverse_selection={:e} inventory_revaluation={:e} attributed_fees={:e} attributed_total={:e} attribution_censored={} fills_without_mid={} position_mean={} position_variance={}",
+        a.horizon,
+        a.spread_capture.to_f64(),
+        a.adverse_selection.to_f64(),
+        a.inventory_revaluation.to_f64(),
+        a.fees.to_f64(),
+        a.total.to_f64(),
+        a.censored,
+        m.fills_without_mid,
+        inv.mean,
+        inv.variance,
+    );
+    for row in &m.curve {
+        let all = row.all();
+        out.push_str(&format!(
+            " curve_{}us={}:{}:{:e}:{:e}:{}:{}:{}:{:e}:{:e}:{}",
+            row.horizon,
+            all.fills,
+            all.qty,
+            all.realised_spread.to_f64(),
+            all.adverse_selection.to_f64(),
+            all.price_markout(contract),
+            row.maker.price_markout(contract),
+            row.taker.price_markout(contract),
+            row.maker.adverse_selection.to_f64(),
+            row.taker.adverse_selection.to_f64(),
+            row.censored,
+        ));
+    }
+    out
+}
+
 fn cmd_run(a: &Args) -> Res<()> {
     a.check_known(&[
         "l2",
@@ -231,7 +279,19 @@ fn cmd_run(a: &Args) -> Res<()> {
         "taker-fee-bp",
         "contract",
         "strategy",
+        "horizons-us",
+        "attribution-horizon-us",
     ])?;
+    let horizons: Vec<i64> = a
+        .list("horizons-us", DEFAULT_HORIZONS_US)
+        .iter()
+        .map(|h| h.parse().map_err(|_| format!("bad horizon {h:?}")))
+        .collect::<Res<_>>()?;
+    let primary_us = a.int("attribution-horizon-us", 1_000_000)?;
+    let primary = horizons
+        .iter()
+        .position(|h| *h == primary_us)
+        .ok_or("--attribution-horizon-us must be one of --horizons-us")?;
     let contract = match a.get("contract").unwrap_or("inverse") {
         "inverse" => Contract::Inverse,
         "linear" => Contract::Linear,
@@ -261,7 +321,11 @@ fn cmd_run(a: &Args) -> Res<()> {
                 "idle" => Box::new(Idle),
                 s => return Err(format!("unknown strategy {s:?}")),
             };
-            sims.push(Simulator::new(cfg, strat));
+            sims.push(
+                Simulator::new(cfg, strat)
+                    .with_metrics(&horizons, primary)
+                    .map_err(|e| format!("metrics: {e:?}"))?,
+            );
             labels.push(format!(
                 "strategy={strategy} model={m} latency_us={latency_us} window_us={window_us} qty={qty} max_position={max_position} maker_fee_bp={maker_fee_bp} taker_fee_bp={taker_fee_bp}"
             ));
@@ -283,7 +347,8 @@ fn cmd_run(a: &Args) -> Res<()> {
         let (bp, _, ap, _) = d.replay.book.top();
         (bp > 0 && ap > 0).then_some(bp + ap)
     };
-    for (s, label) in d.sims.iter().zip(&labels) {
+    for (s, label) in d.sims.iter_mut().zip(&labels) {
+        let metrics = metric_fields(s);
         let acc = &s.account;
         // Mark at the final mid: the sum of the best bid and ask in half-units is four times it.
         let equity = mark.map(|m2x2| {
@@ -295,7 +360,7 @@ fn cmd_run(a: &Args) -> Res<()> {
         });
         let c = &s.counts;
         println!(
-            "{label} touch_rows={top_n} touch_fnv={:016x} placed={} accepted={} rejected={} cancelled={} resync_cancelled={} cancel_rejected={} maker_fills={} maker_qty={} taker_fills={} taker_qty={} bought={} sold={} position={} max_abs_position={} cash={:e} fees={:e} equity_at_last_mid={}",
+            "{label} touch_rows={top_n} touch_fnv={:016x} placed={} accepted={} rejected={} cancelled={} resync_cancelled={} cancel_rejected={} maker_fills={} maker_qty={} taker_fills={} taker_qty={} bought={} sold={} position={} max_abs_position={} cash={:e} fees={:e} equity_at_last_mid={}{metrics}",
             touch_h.0,
             c.placed, c.accepted, c.rejected, c.cancelled, c.resync_cancelled, c.cancel_rejected,
             acc.maker_fills, acc.maker_qty, acc.taker_fills, acc.taker_qty, acc.bought_qty,

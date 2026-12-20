@@ -459,3 +459,96 @@ fn a_buy_aggressor_fills_own_asks_symmetrically() {
     assert_eq!(r.fills().last(), Some(&(1, 202, 2, true)));
     assert_eq!(r.d.sims[0].account.position, -4);
 }
+
+/// Markouts on the replayed mid, linear contract in USD. A maker buy of 5 at 100.0 fills at
+/// t = 200 with the mid at 100.5 (bid 200, ask 202 half-units): ES = 5 · 0.5 = 2.5. At
+/// t = 300 the ask moves to 204: mid 101. At the 1 000 µs horizon (t = 1 200) the mid is 101:
+/// RS = 5 · (101 − 100) = 5, AS = 2.5 − 5 = −2.5; the final mid is 101, so IR = 0 and the
+/// total is 5, the account's equity. The 0 µs horizon resolves at the mid in force at
+/// t = 200, 100.5: RS = 2.5, AS = 0. The 5 000 µs horizon ends after the last event: censored.
+#[test]
+fn markouts_and_attribution_on_the_replayed_mid() {
+    let f = Fixed::new(vec![limit(0, Side::Buy, 200, 5)]);
+    let sim = Simulator::new(
+        SimConfig {
+            contract: Contract::Linear,
+            ..cfg(0, CancelModel::Back)
+        },
+        Box::new(f),
+    )
+    .with_metrics(&[0, 1_000, 5_000], 1)
+    .unwrap();
+    let mut d = Driver::new(vec![sim]);
+    let mut evs = opening();
+    evs.extend([
+        book(100, false, BID, 199, 1),
+        trade(200, SELL, 200, 40),
+        book(300, false, ASK, 202, 0),
+        book(300, false, ASK, 204, 5),
+        book(2_000, false, BID, 198, 1),
+    ]);
+    for e in &evs {
+        d.handle(e);
+    }
+    d.finish();
+    let s = &mut d.sims[0];
+    assert_eq!(s.account.position, 5);
+    let (m, inv) = s.take_metrics().unwrap();
+    let a = m.attribution;
+    assert_eq!(a.spread_capture.to_f64(), 2.5);
+    assert_eq!(a.adverse_selection.to_f64(), -2.5);
+    assert_eq!(a.inventory_revaluation.to_f64(), 0.0);
+    assert_eq!(a.total.to_f64(), 5.0);
+    assert_eq!(s.account.equity(Contract::Linear, Some(202)), Some(5.0));
+    assert_eq!(m.final_mid, Some(404));
+    assert_eq!((m.maker_fills, m.taker_fills), (1, 0));
+    let h0 = m.curve[0].maker;
+    assert_eq!(h0.realised_spread.to_f64(), 2.5);
+    assert_eq!(h0.adverse_selection.to_f64(), 0.0);
+    assert_eq!(m.curve[1].maker.realised_spread.to_f64(), 5.0);
+    assert_eq!(
+        m.curve[1].maker.price_markout(Contract::Linear.metrics()),
+        1.0
+    );
+    assert_eq!(m.curve[2].censored, 1);
+    // Position 0 from t = 1 to 200, 5 from 200 to 2 000: mean 5 · 1 800 / 1 999.
+    assert!((inv.mean - 5.0 * 1_800.0 / 1_999.0).abs() < 1e-12);
+    assert_eq!(inv.max_abs, 5);
+}
+
+/// A crossing fill (rule 4) at the end of a group uses the mid before that group. Own ask
+/// 5 at 101.5 (203 half-units) rests from t = 1, mid 100.5. The group at t = 300 removes the
+/// ask at 202, adds an ask at 204 and a bid at 203, which crosses the own ask: a maker sell of
+/// 5 at 101.5 against the mid of 100.5, ES = −5 · (100.5 − 101.5) = 5. The group's own mid,
+/// 101.75, would give −1.25.
+#[test]
+fn a_crossing_fill_uses_the_mid_before_its_group() {
+    let f = Fixed::new(vec![limit(0, Side::Sell, 203, 5)]);
+    let sim = Simulator::new(
+        SimConfig {
+            contract: Contract::Linear,
+            ..cfg(0, CancelModel::Back)
+        },
+        Box::new(f),
+    )
+    .with_metrics(&[1_000], 0)
+    .unwrap();
+    let mut d = Driver::new(vec![sim]);
+    let mut evs = opening();
+    evs.extend([
+        book(100, false, BID, 199, 1),
+        book(300, false, ASK, 202, 0),
+        book(300, false, ASK, 204, 10),
+        book(300, false, BID, 203, 5),
+        book(2_000, false, BID, 198, 1),
+    ]);
+    for e in &evs {
+        d.handle(e);
+    }
+    d.finish();
+    let s = &mut d.sims[0];
+    assert_eq!(s.account.position, -5);
+    let (m, _) = s.take_metrics().unwrap();
+    assert_eq!(m.maker_fills, 1);
+    assert_eq!(m.attribution.spread_capture.to_f64(), 5.0);
+}

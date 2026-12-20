@@ -796,6 +796,7 @@ version = "0.1.0"
 dependencies = [
  "rand 0.10.2",
  "sentinel-core",
+ "sentinel-metrics",
 ]
 
 [[package]]
@@ -803,6 +804,7 @@ name = "sentinel-backtest"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "sentinel-metrics",
 ]
 
 [[package]]
@@ -839,6 +841,13 @@ dependencies = [
  "proptest",
  "rand 0.10.2",
  "sentinel-core",
+]
+
+[[package]]
+name = "sentinel-metrics"
+version = "0.1.0"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]

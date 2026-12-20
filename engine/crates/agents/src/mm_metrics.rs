@@ -18,15 +18,16 @@
 //! counted as censored.
 
 use sentinel_core::order::Side;
-use std::collections::VecDeque;
+use sentinel_metrics::{Attribution, Contract, FeeRate, Fill, Inventory, Liquidity, Tracker};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PendingFill {
-    due: f64,
-    sign: f64,
-    price: f64,
-    quantity: f64,
-    mid_at_fill: f64,
+/// Seconds to whole microseconds, the unit of every simulated time.
+fn micros(seconds: f64) -> i64 {
+    (seconds * 1_000_000.0).round() as i64
+}
+
+/// A mid or price in ticks to a mark (twice the ticks); simulated mids are half-ticks.
+fn mark(ticks: f64) -> i64 {
+    (ticks * 2.0).round() as i64
 }
 
 /// Sums of the market maker's execution metrics over a run.
@@ -54,6 +55,10 @@ pub struct MarkoutSummary {
     /// positions the fills opened, marked at the final mid, in ticks × lots.
     /// P&L = `effective_spread + inventory_revaluation`.
     pub inventory_revaluation: f64,
+    /// The P&L split into spread capture, adverse selection at h (censored fills at
+    /// the final mid), revaluation after h and fees, in exact ticks × lots; see
+    /// `sentinel_metrics::markout`.
+    pub attribution: Attribution,
 }
 
 impl MarkoutSummary {
@@ -70,59 +75,50 @@ impl MarkoutSummary {
 
 /// Records one agent's fills and resolves each at its horizon. The simulation
 /// keeps one for the market maker and one for every other agent; for an agent
-/// other than the market maker, the realised spread is its horizon markout.
+/// other than the market maker, the realised spread is its horizon markout. A
+/// thin adapter over `sentinel_metrics::Tracker` (linear, 2 marks per tick,
+/// times in whole microseconds).
 #[derive(Clone, Debug)]
 pub struct MarkoutTracker {
     horizon: f64,
-    pending: VecDeque<PendingFill>,
-    sum: MarkoutSummary,
-    /// Σ ε_i · q_i and Σ ε_i · q_i · m_i, for the revaluation at the final mid.
-    signed_quantity: f64,
-    signed_mid_value: f64,
+    /// `None` only if construction failed, which a linear contract with 2 marks per
+    /// tick and a horizon that is not negative cannot do.
+    inner: Option<Tracker>,
+    /// Time of the last `advance`, in microseconds: the mid given there held
+    /// from that time on.
+    last_us: i64,
 }
 
 impl MarkoutTracker {
     /// `horizon` h is in seconds.
     pub fn new(horizon: f64) -> Self {
+        let inner = Tracker::new(
+            Contract::Linear { marks_per_unit: 2 },
+            &[micros(horizon).max(0)],
+            0,
+        );
         Self {
             horizon,
-            pending: VecDeque::new(),
-            sum: MarkoutSummary {
-                horizon,
-                ..MarkoutSummary::default()
-            },
-            signed_quantity: 0.0,
-            signed_mid_value: 0.0,
+            inner: inner.ok(),
+            last_us: 0,
         }
     }
 
     /// Number of fills recorded so far.
     pub fn fills(&self) -> u64 {
-        self.sum.fills
+        self.inner.as_ref().map_or(0, Tracker::fills)
     }
 
     /// Resolves every fill due strictly before `time`, at `mid_in_force`, the
     /// mid that held from the previous event up to `time`. Call it before the
     /// event at `time` is applied.
     pub fn advance(&mut self, time: f64, mid_in_force: f64) {
-        while let Some(p) = self.pending.front() {
-            if p.due >= time {
-                break;
-            }
-            let p = *p;
-            self.pending.pop_front();
-            self.resolve(&p, mid_in_force);
+        let t = micros(time);
+        if let Some(inner) = self.inner.as_mut() {
+            inner.set_mid(self.last_us, mark(mid_in_force));
+            inner.advance(t);
         }
-    }
-
-    fn resolve(&mut self, p: &PendingFill, mid_at_horizon: f64) {
-        let es = p.sign * (p.mid_at_fill - p.price) * p.quantity;
-        let rs = p.sign * (mid_at_horizon - p.price) * p.quantity;
-        self.sum.matured_fills += 1;
-        self.sum.matured_quantity += p.quantity;
-        self.sum.effective_spread_matured += es;
-        self.sum.realised_spread += rs;
-        self.sum.adverse_selection += es - rs;
+        self.last_us = self.last_us.max(t);
     }
 
     /// A fill of a market-maker order at `time` (seconds). `side` is the side of
@@ -135,21 +131,21 @@ impl MarkoutTracker {
         quantity: u64,
         mid_at_fill: f64,
     ) {
-        let sign = match side {
-            Side::Bid => 1.0,
-            Side::Ask => -1.0,
+        let t = micros(time);
+        let Some(inner) = self.inner.as_mut() else {
+            return;
         };
-        let (price, quantity) = (price as f64, quantity as f64);
-        self.sum.fills += 1;
-        self.sum.effective_spread += sign * (mid_at_fill - price) * quantity;
-        self.signed_quantity += sign * quantity;
-        self.signed_mid_value += sign * quantity * mid_at_fill;
-        self.pending.push_back(PendingFill {
-            due: time + self.horizon,
-            sign,
-            price,
-            quantity,
-            mid_at_fill,
+        inner.set_mid(t, mark(mid_at_fill));
+        inner.record_fill(Fill {
+            time: t,
+            side: match side {
+                Side::Bid => sentinel_metrics::Side::Buy,
+                Side::Ask => sentinel_metrics::Side::Sell,
+            },
+            mark: price.saturating_mul(2),
+            qty: i64::try_from(quantity).unwrap_or(i64::MAX),
+            liquidity: Liquidity::Maker,
+            fee: FeeRate(0),
         });
     }
 
@@ -157,28 +153,45 @@ impl MarkoutTracker {
     /// and left `final_mid`. Fills due at or before the last event are resolved
     /// at `final_mid`; later ones are censored.
     pub fn finish(mut self, last_event_time: f64, final_mid: f64) -> MarkoutSummary {
-        while let Some(p) = self.pending.front() {
-            if p.due > last_event_time {
-                break;
-            }
-            let p = *p;
-            self.pending.pop_front();
-            self.resolve(&p, final_mid);
+        let t = micros(last_event_time);
+        let Some(mut inner) = self.inner.take() else {
+            return MarkoutSummary {
+                horizon: self.horizon,
+                ..MarkoutSummary::default()
+            };
+        };
+        inner.set_mid(self.last_us.max(t), mark(final_mid));
+        let s = inner.finish(t);
+        let row = s.curve.first().map(|r| r.all()).unwrap_or_default();
+        let censored = s.curve.first().map_or(0, |r| r.censored);
+        MarkoutSummary {
+            horizon: self.horizon,
+            fills: s.fills,
+            matured_fills: row.fills,
+            censored_fills: censored,
+            matured_quantity: row.qty as f64,
+            effective_spread: s.attribution.spread_capture.to_f64(),
+            effective_spread_matured: row.effective_spread.to_f64(),
+            realised_spread: row.realised_spread.to_f64(),
+            adverse_selection: row.adverse_selection.to_f64(),
+            inventory_revaluation: s.revaluation_from_fill_mid.to_f64(),
+            attribution: s.attribution,
         }
-        self.sum.censored_fills = self.pending.len() as u64;
-        self.sum.inventory_revaluation = self.signed_quantity * final_mid - self.signed_mid_value;
-        self.sum
     }
 }
 
 /// Time-weighted inventory over a run, starting flat at time 0.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InventoryRisk {
-    last_time: f64,
-    inventory: i64,
-    weighted_sum: f64,
-    weighted_sq_sum: f64,
-    max_abs: u64,
+    inner: Inventory,
+}
+
+impl Default for InventoryRisk {
+    fn default() -> Self {
+        Self {
+            inner: Inventory::new(0),
+        }
+    }
 }
 
 /// Summary of [`InventoryRisk`].
@@ -195,30 +208,16 @@ pub struct InventorySummary {
 impl InventoryRisk {
     /// The inventory changes to `inventory` at `time` (seconds).
     pub fn update(&mut self, time: f64, inventory: i64) {
-        let dt = (time - self.last_time).max(0.0);
-        let q = self.inventory as f64;
-        self.weighted_sum += q * dt;
-        self.weighted_sq_sum += q * q * dt;
-        self.last_time = self.last_time.max(time);
-        self.inventory = inventory;
-        self.max_abs = self.max_abs.max(inventory.unsigned_abs());
+        self.inner.update(micros(time), inventory);
     }
 
     /// Summary over [0, `end_time`].
-    pub fn finish(mut self, end_time: f64) -> InventorySummary {
-        let q = self.inventory;
-        self.update(end_time, q);
-        if end_time <= 0.0 {
-            return InventorySummary {
-                max_abs: self.max_abs,
-                ..InventorySummary::default()
-            };
-        }
-        let mean = self.weighted_sum / end_time;
+    pub fn finish(self, end_time: f64) -> InventorySummary {
+        let s = self.inner.finish(micros(end_time));
         InventorySummary {
-            mean,
-            variance: (self.weighted_sq_sum / end_time - mean * mean).max(0.0),
-            max_abs: self.max_abs,
+            mean: s.mean,
+            variance: s.variance,
+            max_abs: s.max_abs,
         }
     }
 }

@@ -6,6 +6,7 @@ members = ["crates/agents",
     "crates/ffi",
     "crates/gateway",
     "crates/core",
+    "crates/metrics",
 ]
 
 # Library and program code handles errors; engine/clippy.toml exempts tests.

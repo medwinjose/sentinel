@@ -201,6 +201,17 @@ fn cmd_run(o: &Options) -> Result<(), String> {
             "market maker: effective spread {:.2}, realised spread {:.2}, adverse selection {:.2} (ticks x lots, horizon {} s, {} of {} fills matured)",
             m.effective_spread, m.realised_spread, m.adverse_selection, m.horizon, m.matured_fills, m.fills
         );
+        let a = &m.attribution;
+        println!(
+            "market maker: pnl attribution {:.2} = spread capture {:.2} - adverse selection {:.2} + revaluation {:.2} - fees {:.2} (ticks x lots, horizon {} s, {} censored at the final mid)",
+            a.total.to_f64(),
+            a.spread_capture.to_f64(),
+            a.adverse_selection.to_f64(),
+            a.inventory_revaluation.to_f64(),
+            a.fees.to_f64(),
+            m.horizon,
+            a.censored
+        );
         println!(
             "market maker: inventory time-weighted mean {:.3} lots, variance {:.3} lots^2, max |inventory| {} lots",
             mm.inventory_risk.mean, mm.inventory_risk.variance, mm.inventory_risk.max_abs
