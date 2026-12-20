@@ -77,7 +77,7 @@ replicas nor the consensus cluster, which run as libraries with their own tests 
 | Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
-| Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [stylised-facts](docs/stylised-facts.md) |
+| Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) |
 
 ## Results
@@ -122,12 +122,13 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 | Joint fit of eight agent parameters, with orders that follow the price | Passes 7 of 8 checks on the test days and on six further days kept aside; all 8 were required. Its price varies more than twice as much as the data's, and its own test rejects it (J = 178 on 2 degrees of freedom) ([details](docs/stylised-facts.md#the-agent-model-fitted-by-simulated-moments)) |
 | Queue-reactive models of the best quotes | The first fails all 5 criteria on the test days, the second 3 of 5. On six further days kept aside, the second fails 4 of 5, and 2 of 5 when re-estimated on the three days before ([details](docs/empirical-microstructure.md#a-queue-reactive-model-of-the-touch)) |
 | Exponential fill intensity, the market maker's own assumption | Rejected by the data ([details](docs/empirical-microstructure.md#fill-intensity-against-distance)) |
+| Quoting strategies on the backtester (join the touch, Avellaneda–Stoikov, Guéant–Lehalle–Fernandez-Tapia, the latter with a weighted-mid fair value) | All four lose on every one of the twelve days, at 10 ms latency and no fee: adverse selection exceeds spread capture. The inventory-aware rules lose a third to a half as much as joining the touch, mainly by trading less ([details](docs/quoting-strategies.md)) |
 | Model checking of the replicated sequencer | Safety holds on the full small model when every batch is synced; the check with batched syncs and the planned liveness check did not finish ([details](docs/formal-verification.md)) |
 | A planted consensus bug in the 3-node history check | Not caught: with 3 nodes it changes nothing a client can see. Caught in 14 of 20 runs with 5 nodes ([details](docs/consensus.md#how-it-is-checked)) |
 
 ## Engineering
 
-- **Tests:** 349 Rust tests (and two longer checks run by name) and 280 Python tests: unit, property-based, differential (the book
+- **Tests:** 355 Rust tests (and two longer checks run by name) and 288 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the

@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 349 Rust tests (and two longer checks run by name) and 280 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 355 Rust tests (and two longer checks run by name) and 288 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -95,6 +95,12 @@ put into the code or a specification on purpose, one at a time, to see whether a
   cases each, fills respect order quantities and are ordered by the cancel model; each of 23
   bugs planted in the replay and the fill rules made a test fail. Its output is byte-identical
   on Windows and Linux ([details](backtester.md)).
+- **Quoting strategies.** The backtester's quoter is checked against hand-computed prices
+  (rounding, skew on both sides, the clamp at the touch, the weighted-mid fair value, the
+  inventory limit with a cancel in flight); the two quote formulas against hand values and the
+  paper's bid and ask forms. Each of 11 bugs planted in the quoter and 8 in the formulas,
+  selection and paired test made a test fail
+  ([details](quoting-strategies.md)).
 - **Signal research.** On simulated data, purging and the embargo remove the skill of a
   forecaster that copies overlapping labels; under the null, Holm and Benjamini–Hochberg made
   a false discovery in 5.0 % of 200 runs; the deflated Sharpe ratio reproduces the paper's

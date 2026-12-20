@@ -26,6 +26,12 @@ criteria. The [README](../README.md#limitations) has the short version.
   variance was 6.2 to 11.3 ticks² per second, against 1 for V, with changes of up to 21.5 ticks
   between samples 0.1 s apart, and order-flow imbalance explains 12 to 15 % of the variance of
   1 s mid changes. Details and sources: [docs/stylised-facts.md](stylised-facts.md).
+- On the backtester, every quoting rule tried (joining the touch, Avellaneda–Stoikov,
+  Guéant–Lehalle–Fernandez-Tapia, and the latter with a weighted-mid fair value) loses on every
+  one of the twelve Deribit days at 10 ms latency and no fee; the inventory-aware rules lose less
+  mainly by trading less, and their best risk aversion is the largest of the grid tried. The fill
+  model assumes our orders do not change other participants' behaviour
+  ([quoting-strategies.md](quoting-strategies.md)).
 - On Deribit BTC-PERPETUAL data, the fill-intensity model λ(δ) = A·e^(−κδ) behind the market
   maker's quotes is rejected (most market orders stop at the touch, the rest have a heavy tail),
   and the mid's variance rate is about 131 ticks² per second (realised kernel, 95 % interval 115
