@@ -150,6 +150,37 @@ before its commit failed all 20 by the other checks as well. A follower that com
 leader's commit index failed no run with 3 nodes, where a record that two nodes hold cannot be
 lost, and 14 of 20 with 5 nodes; two unit tests catch it.
 
+### The feed and replicas on the committed log
+
+With `--subscribers F --replicas R` (`ObserverConfig` in `consensus_observers`), the simulation
+also runs a market-data publisher and R divergence-checking replicas
+([replication.md](replication.md)) that follow the committed log: each record is given to them
+in index order once the simulation has seen it committed. The publisher is a gateway that
+applies each record and publishes the market data it produces to F feed subscribers over a
+channel of its own, which delays and reorders messages and, while the cluster's faults run,
+loses and duplicates them as the nodes' channel does; the subscribers' retransmission and
+snapshot requests go back over it, and each answer goes to every subscriber. The replicas
+receive the records over ordered links with a fixed delay, as the replication module's links
+are, and report their state hashes at checkpoints to a monitor. They draw from a generator of
+their own and add nothing to the cluster's events, so a run's report is the same with or
+without them. After a run, they run on without faults until every subscriber is in step with
+the publisher, and then every subscriber's book must equal the committed state's book, every
+replica's state and the publisher's must equal the committed state, and no replica may have
+been flagged.
+
+`tests/consensus_observers.rs` holds 8 tests, one of them a longer check run by name. With 3
+subscribers and 3 replicas checking every 50 records, the 600 runs above (seeds 8001 to 8200
+with 3 nodes and 8201 to 8300 with 5, each with both sync policies) passed every check, and the
+campaign's output was byte-identical to the same runs without observers and to the commit before
+the observers were added. Over the 600 runs the subscribers received 11.2 million feed messages,
+of which 384,000 were lost and 172,000 duplicated, opened 775,700 gaps and recovered from every
+one, 3,025 of them by snapshot; the replicas agreed at 24,000 checkpoints and none was flagged.
+On seeds 8301 to 8320, a replica planted to apply record 133 wrongly was flagged at checkpoint
+140 and rebuilt in every run, and a publisher planted not to apply record 130 left subscribers
+with a wrong book in every run. Of 10 bugs planted in the observers, 9 made a test fail; the
+tenth, which removes the final settling, changes nothing in these runs, because the cluster's
+run already continues for 1.7 s without faults after the last answer.
+
 ## Measurements
 
 `consensus_bench` (from `engine/`) starts a cluster on loopback TCP, each node on its own threads
@@ -214,8 +245,9 @@ with the longest steps (155 and 164 ms, against 66 ms); that variation was not t
   election timeout (measured above) delays heartbeats and can start an election in a cluster with
   no fault.
 - All nodes run on one machine on loopback addresses; the measurements are of one laptop.
-- The simulation covers the sequencer cluster and its clients. The market-data feed and the
-  replicas of [replication.md](replication.md) are tested in seeded simulations of their own, and
-  the TCP layer only by the loopback tests.
+- The simulation covers the sequencer cluster, its clients, and a feed publisher and replicas
+  that follow the committed log. The publisher and replicas are not members of the cluster: they
+  are fed what the simulation sees committed, not by a node over the network, and the replicas'
+  links do not lose messages. The TCP layer is tested only by the loopback tests.
 - The gateway binary does not start a cluster; the cluster is used by the tests, the campaign
   and the measurement tool.

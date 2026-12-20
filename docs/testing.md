@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 342 Rust tests (and one longer check run by name) and 264 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 349 Rust tests (and two longer checks run by name) and 264 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -75,7 +75,11 @@ put into the code or a specification on purpose, one at a time, to see whether a
   clients that resend requests the leader already holds, every client history was linearizable
   against a sequential model of the exchange written separately from the matching engine; two
   matching bugs planted in the engine were caught only by that check
-  ([details](consensus.md#how-it-is-checked)).
+  ([details](consensus.md#how-it-is-checked)). In 600 runs with a feed publisher, 3 subscribers
+  and 3 divergence-checking replicas following the committed log, every subscriber's book and
+  every replica's state ended equal to the committed state's after lost, duplicated and
+  reordered feed messages, and the cluster's output was byte-identical to the runs without them
+  ([details](consensus.md#the-feed-and-replicas-on-the-committed-log)).
 - **Byzantine faults.** In 180 seeded simulated runs with 4 replicas and 90 with 7 (600 signed
   requests each, lost, duplicated and reordered messages, one replica cut off for a while), up to
   f replicas were silent, equivocated, forged client requests or signatures, corrupted their

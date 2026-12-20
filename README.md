@@ -126,7 +126,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 
 ## Engineering
 
-- **Tests:** 342 Rust tests (and one longer check run by name) and 264 Python tests: unit, property-based, differential (the book
+- **Tests:** 349 Rust tests (and two longer checks run by name) and 264 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
