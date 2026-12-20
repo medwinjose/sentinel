@@ -30,6 +30,7 @@ use crate::mm_metrics::{InventoryRisk, InventorySummary, MarkoutSummary, Markout
 use crate::noise_trader::NoiseTrader;
 use crate::spoofer::{Spoofer, SpooferConfig};
 use crate::trust_scorer::TrustScorer;
+use crate::venue::{Venue, VenueEvent};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use sentinel_core::book::OrderBook;
@@ -838,6 +839,8 @@ pub struct Fill {
 #[derive(Default)]
 pub struct Exchange {
     book: OrderBook,
+    /// Events of actions submitted through [`Venue`], not yet polled.
+    pub(crate) pending: Vec<VenueEvent>,
 }
 
 impl Exchange {
@@ -888,9 +891,14 @@ impl Exchange {
     }
 }
 
-/// Runs one simulation to completion.
+/// Runs one simulation to completion on the in-process exchange.
 pub fn run(cfg: &SimConfig) -> SimResult {
-    let mut sim = Simulation::new(cfg);
+    run_on(cfg, &mut Exchange::new())
+}
+
+/// Runs one simulation to completion on `venue`, which must be empty.
+pub fn run_on<V: Venue>(cfg: &SimConfig, venue: &mut V) -> SimResult {
+    let mut sim = Simulation::new(cfg, venue);
     for _ in 0..cfg.steps {
         if !sim.step() {
             break;
@@ -899,8 +907,8 @@ pub fn run(cfg: &SimConfig) -> SimResult {
     sim.finish()
 }
 
-struct Simulation {
-    exchange: Exchange,
+struct Simulation<'v, V: Venue> {
+    venue: &'v mut V,
     scorer: TrustScorer,
     noise: Option<(NoiseTrader, StdRng)>,
     informed: Option<(InformedTrader, StdRng)>,
@@ -937,12 +945,16 @@ struct Simulation {
     mm_taker_fills: u64,
     markout: MarkoutTracker,
     inventory_risk: InventoryRisk,
+    /// The market maker's position as the exchange's fills give it.
+    mm_position: i64,
+    /// The mid of each agent's view, kept like `current_mid`.
+    view_mid: [f64; AGENT_SLOTS],
     /// Time of the event being applied, and of the last event applied.
     now: f64,
 }
 
-impl Simulation {
-    fn new(cfg: &SimConfig) -> Self {
+impl<'v, V: Venue> Simulation<'v, V> {
+    fn new(cfg: &SimConfig, venue: &'v mut V) -> Self {
         // Every agent's generator is drawn from the master seed in a fixed
         // order, whether or not the agent is present, so enabling one agent
         // does not change another's random stream.
@@ -1085,19 +1097,25 @@ impl Simulation {
             scored.push(ADAPTIVE_ID);
         }
 
-        let mut exchange = Exchange::new();
         if cfg.seed_book {
             for (seq, side, price) in [(1, Side::Bid, 99_990), (2, Side::Ask, 100_010)] {
                 // An empty book accepts both seed orders; neither can fail.
-                let _ = exchange.place(Order {
+                let order = Order {
                     id: order_id(SEED_BOOK_ID, seq),
                     agent_id: SEED_BOOK_ID,
                     side,
                     price,
                     quantity: 100,
                     timestamp: 0,
-                });
+                };
+                venue.submit(SEED_BOOK_ID, AgentAction::PlaceOrder(order), 0);
             }
+        }
+        // The seed orders are not counted as any agent's: their events are
+        // dropped, also those a venue delivers later.
+        drop(venue.poll(0));
+        while let Some(t) = venue.next_due() {
+            drop(venue.poll(t));
         }
 
         let mut per_agent: [AgentStats; AGENT_SLOTS] = Default::default();
@@ -1106,7 +1124,7 @@ impl Simulation {
         }
 
         Self {
-            exchange,
+            venue,
             scorer: TrustScorer::new(cfg.trust.window_size, cfg.trust.markout_horizon_steps),
             noise,
             informed,
@@ -1143,6 +1161,8 @@ impl Simulation {
             mm_taker_fills: 0,
             markout: MarkoutTracker::new(horizon),
             inventory_risk: InventoryRisk::default(),
+            mm_position: 0,
+            view_mid: [INITIAL_MID; AGENT_SLOTS],
             now: 0.0,
         }
     }
@@ -1151,8 +1171,25 @@ impl Simulation {
         self.scored.contains(&id)
     }
 
-    /// Runs one event. Returns false when no agent has an event left.
+    /// Runs one agent event, after every delivery of the venue due before
+    /// it. Returns false when no agent has an event left.
     fn step(&mut self) -> bool {
+        loop {
+            let next = self.next_agent_event();
+            match (next, self.venue.next_due()) {
+                (None, None) => return false,
+                (None, Some(d)) => self.deliver(d),
+                (Some((_, t)), Some(d)) if d <= micros(t) => self.deliver(d),
+                (Some((id, t)), _) => {
+                    self.agent_event(id, t);
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// The agent with the earliest next event, and its time.
+    fn next_agent_event(&mut self) -> Option<(AgentId, f64)> {
         let mut next: Option<(AgentId, f64)> = None;
         let mut consider = |id: AgentId, t: f64| {
             if t.is_finite() && next.is_none_or(|(_, best)| t < best) {
@@ -1174,9 +1211,42 @@ impl Simulation {
         if let Some(mm) = self.mm.as_ref() {
             consider(MM_ID, mm.next_event_time());
         }
-        let Some((id, time)) = next else {
-            return false;
-        };
+        next
+    }
+
+    /// Applies what the venue delivers at `due_us`: the exchange's
+    /// applications of orders sent earlier and what the agents receive.
+    fn deliver(&mut self, due_us: u64) {
+        self.now = due_us as f64 / 1_000_000.0;
+        self.markout.advance(self.now, self.current_mid);
+        for t in self.agent_markout.iter_mut() {
+            t.advance(self.now, self.current_mid);
+        }
+        self.sample_gap(self.now, false);
+        for ev in self.venue.poll(due_us) {
+            self.handle(ev);
+        }
+        self.update_mids();
+        self.shape.after_event(self.venue.book());
+    }
+
+    /// Updates the mid of the exchange's book and of each agent's view; a
+    /// mid is kept while its book lacks a side.
+    fn update_mids(&mut self) {
+        let book = self.venue.book();
+        if let (Some(b), Some(a)) = (book.best_bid(), book.best_ask()) {
+            self.current_mid = (b as f64 + a as f64) / 2.0;
+        }
+        for (i, m) in self.view_mid.iter_mut().enumerate() {
+            let view = self.venue.view(i as AgentId);
+            if let (Some(b), Some(a)) = (view.best_bid(), view.best_ask()) {
+                *m = (b as f64 + a as f64) / 2.0;
+            }
+        }
+    }
+
+    /// Runs the event of agent `id` at `time` seconds.
+    fn agent_event(&mut self, id: AgentId, time: f64) {
         // The metrics use the event time in whole microseconds, the unit of every
         // order timestamp. Arrival times come from `ln` and `exp`, whose last bit
         // can differ between platform math libraries; whole microseconds make the
@@ -1192,7 +1262,7 @@ impl Simulation {
         self.stats.events += 1;
         self.per_agent[slot(id)].events += 1;
 
-        let book = self.exchange.book();
+        let book = self.venue.view(id);
         let actions: Vec<AgentAction> = match id {
             NOISE_ID => {
                 let value = self.fundamental.value_at(self.now);
@@ -1215,7 +1285,7 @@ impl Simulation {
                 .unwrap_or_default(),
             ADAPTIVE_ID => {
                 let trust = self.scorer.get_trust_score(ADAPTIVE_ID as u64);
-                let mid = self.current_mid;
+                let mid = self.view_mid[slot(ADAPTIVE_ID)];
                 self.adaptive
                     .as_mut()
                     .map(|(a, rng)| a.pop_actions(rng, book, trust, mid))
@@ -1228,114 +1298,152 @@ impl Simulation {
                 .unwrap_or_default(),
         };
 
+        let now_us = micros(self.now);
         for action in actions {
-            self.apply(id, action);
+            self.venue.submit(id, action, now_us);
+            for ev in self.venue.poll(now_us) {
+                self.handle(ev);
+            }
         }
 
-        let book = self.exchange.book();
-        if let (Some(b), Some(a)) = (book.best_bid(), book.best_ask()) {
-            self.current_mid = (b as f64 + a as f64) / 2.0;
-        }
-        self.shape.after_event(book);
+        self.update_mids();
+        self.shape.after_event(self.venue.book());
         self.scorer.on_tick(self.current_mid);
 
         let trust = self.market_trust();
+        let mm_mid = self.view_mid[slot(MM_ID)];
         if let Some(mm) = self.mm.as_mut() {
-            mm.on_tick(self.current_mid);
+            mm.on_tick(mm_mid);
             mm.update_market_trust(trust);
         }
-        true
     }
 
-    fn apply(&mut self, id: AgentId, action: AgentAction) {
-        match action {
-            AgentAction::PlaceOrder(order) => {
-                let book = self.exchange.book();
-                let aggressive = match order.side {
-                    Side::Bid => book.best_ask().is_some_and(|p| order.price >= p),
-                    Side::Ask => book.best_bid().is_some_and(|p| order.price <= p),
-                };
-                match self.exchange.place(order) {
-                    Err(_) => {
-                        self.per_agent[slot(id)].orders_rejected += 1;
-                        if id == MM_ID {
-                            if let Some(mm) = self.mm.as_mut() {
-                                mm.on_reject(order.id);
-                            }
-                        } else if id == ADAPTIVE_ID {
-                            if let Some((a, _)) = self.adaptive.as_mut() {
-                                a.on_reject(order.id);
-                            }
-                        } else if id == INFORMED_ID {
-                            if let Some((a, _)) = self.informed.as_mut() {
-                                a.on_reject(order.id);
-                            }
-                        } else if id == SPOOFER_ID {
-                            if let Some((a, _)) = self.spoofer.as_mut() {
-                                a.on_reject(order.id);
-                            }
-                        } else if id == NOISE_ID {
-                            if let Some((a, _)) = self.noise.as_mut() {
-                                a.on_reject(order.id);
-                            }
-                        }
-                    }
-                    Ok(fills) => {
-                        self.per_agent[slot(id)].orders_placed += 1;
-                        if !fills.is_empty() {
-                            self.shape.shape.aggressor_signs.push(match order.side {
-                                Side::Bid => 1,
-                                Side::Ask => -1,
-                            });
-                        }
-                        if id != MM_ID && self.exchange.book().order(order.id).is_some() {
-                            self.placed_at.insert(order.id, order.timestamp);
-                        }
-                        if self.is_scored(id) {
-                            self.scorer.record_order(
-                                id as u64,
-                                order.id,
-                                aggressive,
-                                order.timestamp,
-                            );
-                            self.recent_orders.push_back((self.now, id));
-                            self.recent_counts[slot(id)] += 1;
-                        }
-                        self.stats.trades += fills.len() as u64 / 2;
-                        for fill in fills {
-                            if fill.maker {
-                                // One maker fill per trade.
-                                if let Some(mm) = self.mm.as_mut() {
-                                    mm.on_trade(fill.price, fill.agent_id, fill.counterparty);
-                                }
-                            }
-                            self.on_fill(&fill);
-                        }
-                    }
+    /// Records one event of the venue: what the exchange did, or passes on
+    /// what an agent learns.
+    fn handle(&mut self, ev: VenueEvent) {
+        match ev {
+            VenueEvent::Placed {
+                agent,
+                order,
+                aggressive,
+                fills,
+                rests,
+            } => {
+                self.per_agent[slot(agent)].orders_placed += 1;
+                if !fills.is_empty() {
+                    self.shape.shape.aggressor_signs.push(match order.side {
+                        Side::Bid => 1,
+                        Side::Ask => -1,
+                    });
+                }
+                if agent != MM_ID && rests {
+                    self.placed_at.insert(order.id, order.timestamp);
+                }
+                if self.is_scored(agent) {
+                    self.scorer
+                        .record_order(agent as u64, order.id, aggressive, order.timestamp);
+                    self.recent_orders.push_back((self.now, agent));
+                    self.recent_counts[slot(agent)] += 1;
+                }
+                self.stats.trades += fills.len() as u64 / 2;
+                for fill in &fills {
+                    self.record_fill(fill);
                 }
             }
-            AgentAction::CancelOrder {
+            VenueEvent::Rejected { agent, .. } => {
+                self.per_agent[slot(agent)].orders_rejected += 1;
+            }
+            VenueEvent::Cancelled {
+                agent,
                 order_id,
                 timestamp,
-            } => match self.exchange.cancel(order_id) {
-                Ok(()) => {
-                    self.per_agent[slot(id)].cancels += 1;
+                found,
+            } => {
+                if found {
+                    self.per_agent[slot(agent)].cancels += 1;
                     if let Some(at) = self.placed_at.remove(&order_id) {
-                        self.per_agent[slot(id)]
+                        self.per_agent[slot(agent)]
                             .cancel_lifetimes_us
                             .push(timestamp.saturating_sub(at));
                     }
-                    if self.is_scored(id) {
-                        self.scorer.record_cancel(id as u64, order_id, timestamp);
+                    if self.is_scored(agent) {
+                        self.scorer.record_cancel(agent as u64, order_id, timestamp);
+                    }
+                } else {
+                    self.per_agent[slot(agent)].cancels_not_found += 1;
+                }
+            }
+            VenueEvent::OwnReject { agent, order_id } => match agent {
+                MM_ID => {
+                    if let Some(mm) = self.mm.as_mut() {
+                        mm.on_reject(order_id);
                     }
                 }
-                Err(_) => self.per_agent[slot(id)].cancels_not_found += 1,
+                ADAPTIVE_ID => {
+                    if let Some((a, _)) = self.adaptive.as_mut() {
+                        a.on_reject(order_id);
+                    }
+                }
+                INFORMED_ID => {
+                    if let Some((a, _)) = self.informed.as_mut() {
+                        a.on_reject(order_id);
+                    }
+                }
+                SPOOFER_ID => {
+                    if let Some((a, _)) = self.spoofer.as_mut() {
+                        a.on_reject(order_id);
+                    }
+                }
+                NOISE_ID => {
+                    if let Some((a, _)) = self.noise.as_mut() {
+                        a.on_reject(order_id);
+                    }
+                }
+                _ => {}
             },
+            VenueEvent::OwnFill(f) => match f.agent_id {
+                MM_ID => {
+                    if let Some(mm) = self.mm.as_mut() {
+                        mm.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
+                    }
+                }
+                ADAPTIVE_ID => {
+                    if let Some((a, _)) = self.adaptive.as_mut() {
+                        a.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
+                    }
+                }
+                INFORMED_ID => {
+                    if let Some((a, _)) = self.informed.as_mut() {
+                        a.on_fill(f.order_id, f.order_done);
+                    }
+                }
+                SPOOFER_ID => {
+                    if let Some((a, _)) = self.spoofer.as_mut() {
+                        a.on_fill(f.order_id, f.order_done);
+                    }
+                }
+                NOISE_ID => {
+                    if let Some((a, _)) = self.noise.as_mut() {
+                        a.on_fill(f.order_id, f.order_done);
+                    }
+                }
+                _ => {}
+            },
+            VenueEvent::TradeSeen {
+                price,
+                maker,
+                taker,
+            } => {
+                if let Some(mm) = self.mm.as_mut() {
+                    mm.on_trade(price, maker, taker);
+                }
+            }
         }
     }
 
-    /// Passes one fill to its owner and to the trust scorer.
-    fn on_fill(&mut self, f: &Fill) {
+    /// Records one fill as the exchange made it: counts, the trust scorer,
+    /// markouts and the market maker's inventory.
+    fn record_fill(&mut self, f: &Fill) {
         let st = &mut self.per_agent[slot(f.agent_id)];
         if f.maker {
             st.maker_fills += 1;
@@ -1369,12 +1477,15 @@ impl Simulation {
             } else {
                 self.mm_taker_fills += 1;
             }
-            if let Some(mm) = self.mm.as_mut() {
-                mm.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
-                // `current_mid` is still the mid from before this event.
+            if self.mm.is_some() {
+                // `current_mid` is still the mid from before this fill's event.
                 self.markout
                     .record_fill(self.now, f.side, f.price, f.quantity, self.current_mid);
-                self.inventory_risk.update(self.now, mm.get_inventory());
+                self.mm_position += match f.side {
+                    Side::Bid => f.quantity as i64,
+                    Side::Ask => -(f.quantity as i64),
+                };
+                self.inventory_risk.update(self.now, self.mm_position);
             }
         } else {
             self.agent_markout[slot(f.agent_id)].record_fill(
@@ -1384,23 +1495,6 @@ impl Simulation {
                 f.quantity,
                 self.current_mid,
             );
-            if f.agent_id == ADAPTIVE_ID {
-                if let Some((a, _)) = self.adaptive.as_mut() {
-                    a.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
-                }
-            } else if f.agent_id == INFORMED_ID {
-                if let Some((a, _)) = self.informed.as_mut() {
-                    a.on_fill(f.order_id, f.order_done);
-                }
-            } else if f.agent_id == SPOOFER_ID {
-                if let Some((a, _)) = self.spoofer.as_mut() {
-                    a.on_fill(f.order_id, f.order_done);
-                }
-            } else if f.agent_id == NOISE_ID {
-                if let Some((a, _)) = self.noise.as_mut() {
-                    a.on_fill(f.order_id, f.order_done);
-                }
-            }
         }
     }
 
@@ -1450,7 +1544,7 @@ impl Simulation {
             self.mid_step_sq_sum += step * step;
             self.mid_step_max = self.mid_step_max.max(step.abs());
             self.prev_sample_mid = self.current_mid;
-            self.shape.sample(self.exchange.book(), self.current_mid);
+            self.shape.sample(self.venue.book(), self.current_mid);
             self.grid_sampled = k;
         }
     }
@@ -1545,8 +1639,8 @@ impl Simulation {
             stats,
             mm,
             final_mid: self.current_mid,
-            final_best_bid: self.exchange.book().best_bid(),
-            final_best_ask: self.exchange.book().best_ask(),
+            final_best_bid: self.venue.book().best_bid(),
+            final_best_ask: self.venue.book().best_ask(),
             trust_scores,
             adaptive_q_table,
             adaptive_q_updates,
@@ -1701,12 +1795,30 @@ mod tests {
         assert_eq!(s.ofi, vec![6.0, 4.0]);
     }
 
+    /// The position the runner keeps from the exchange's fills is the
+    /// market maker's own inventory after every event.
+    #[test]
+    fn market_maker_position_follows_its_fills() {
+        let cfg = SimConfig::standard(7, 5_000);
+        let mut venue = Exchange::new();
+        let mut sim = Simulation::new(&cfg, &mut venue);
+        let mut moved = false;
+        for _ in 0..cfg.steps {
+            assert!(sim.step());
+            let inventory = sim.mm.as_ref().map_or(0, |m| m.get_inventory());
+            assert_eq!(sim.mm_position, inventory);
+            moved |= inventory != 0;
+        }
+        assert!(moved);
+    }
+
     /// The market maker's trust score weights each agent's score by its orders
     /// placed in the last `TRUST_FLOW_WINDOW` seconds; orders older than that
     /// drop out, and with none left the score is 1.
     #[test]
     fn market_trust_is_weighted_by_recent_orders() {
-        let mut sim = Simulation::new(&SimConfig::standard(1, 10));
+        let mut venue = Exchange::new();
+        let mut sim = Simulation::new(&SimConfig::standard(1, 10), &mut venue);
         // Noise trader: 3 orders, all passive and cancelled at once (a low
         // score). Spoofer: 1 order, nothing else recorded (score from defaults).
         for k in 0..3 {

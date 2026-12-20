@@ -1,0 +1,13 @@
+[package]
+name = "sentinel-netsim"
+version = "0.1.0"
+edition = "2021"
+description = "The simulation's agents as clients of the exchange gateway and its market-data feed"
+
+[lints]
+workspace = true
+
+[dependencies]
+sentinel-core = { path = "../core" }
+sentinel-agents = { path = "../agents" }
+sentinel-gateway = { path = "../gateway" }

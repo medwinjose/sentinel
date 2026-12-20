@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The agents as network clients (crate `sentinel-netsim`): the runner reaches any exchange
+  through one interface (`sentinel_agents::venue::Venue`, `sim::run_on`); `NetVenue` puts one
+  gateway and a feed publisher behind it, with every agent and the seed book a logged-on client
+  that sends protocol bytes, decodes its reports, rebuilds the book from its own feed and
+  decides on a book built from what it received, and a stated one-way latency per agent on a
+  simulated clock. With every latency 0 a run equals the in-process run. `netsim_latency`
+  measures the market maker's outcomes at three latency settings
+  (`docs/evidence/netsim-latency.json`). Described in `docs/network-clients.md`.
 - A crate of execution metrics, `sentinel-metrics`, used by the simulator and the backtester:
   markout curves at several horizons split by maker and taker fills, effective and realised
   spread, adverse selection, a quantity-weighted price markout, time-weighted inventory, and a

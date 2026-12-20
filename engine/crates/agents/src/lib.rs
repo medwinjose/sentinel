@@ -11,3 +11,4 @@ pub mod sim;
 pub mod spoofer;
 pub mod stylised;
 pub mod trust_scorer;
+pub mod venue;
