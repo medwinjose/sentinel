@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Signal research with control of the whole search (`empirical/signals.py`): purged and
+  embargoed folds, a registry of every trial, Holm and Benjamini–Hochberg over the predictive
+  tests, the deflated Sharpe ratio and the probability of backtest overfitting (CSCV) for the
+  selected strategy, a spread cost model with turnover and capacity, and checks on simulated
+  data (`--checks`). Results in `docs/evidence/signals.json` and `docs/signal-research.md`.
 - A feed publisher with subscribers and divergence-checking replicas that follow the committed
   log in the cluster simulation (`consensus_observers`, `SimConfig::observers`, off by default;
   `consensus_campaign --subscribers F --replicas R --hash-every K`). Each run then also checks
