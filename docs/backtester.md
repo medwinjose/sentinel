@@ -161,8 +161,10 @@ the 12 days (`python -m sentinel_analysis.backtest`, results in
 
 The cancel models order the filled quantity as rule 5 says (back < proportional < front) on
 every day. With 10 ms of latency the quotes fill more, not less: a quote that has not yet moved
-with the touch is filled by trades through it and by crossing depth (rules 3 and 4), which is
-adverse selection, and the equity loss doubles. Equity is negative on every day in every
+with the touch is filled by trades through it and by crossing depth (rules 3 and 4), and the
+equity loss doubles. The P&L attribution of these runs ([execution-metrics.md](execution-metrics.md))
+shows how: spread capture turns negative and adverse selection at 1 s rises by about half, the
+largest part of the extra loss. Equity is negative on every day in every
 configuration. The inventory limit is checked against the filled position when a quote is
 placed, so orders already in flight can take the position past it (at most 1,196 USD with
 10 ms of latency).

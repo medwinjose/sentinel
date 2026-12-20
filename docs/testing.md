@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 309 Rust tests and 262 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 333 Rust tests and 264 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -91,6 +91,13 @@ put into the code or a specification on purpose, one at a time, to see whether a
   cases each, fills respect order quantities and are ordered by the cancel model; each of 23
   bugs planted in the replay and the fill rules made a test fail. Its output is byte-identical
   on Windows and Linux ([details](backtester.md)).
+- **Execution metrics.** Every markout and attribution quantity has a test with values computed
+  by hand, for linear and inverse contracts. On 2,000 random sequences of fills and mids the
+  four parts of the P&L (spread capture, adverse selection, revaluation, fees) equal the total
+  exactly in integer arithmetic. The total equals the simulated market maker's own P&L exactly
+  on 20 seeds and the backtester account's equity exactly on 1,000 generated streams without
+  fees, and within 10⁻⁹ of the gross notional with fees and inverse contracts. Each of 17 bugs
+  planted in the library and its two users made a test fail ([details](execution-metrics.md)).
 - **Determinism.** The 500-seed regime sweep gives byte-identical output on Windows 11 and on
   Linux (WSL2) on the same machine, and with 1, 7 or 12 threads.
 - **Benchmarks.** On one laptop under Linux (WSL2), the median single insert, cross or cancel took

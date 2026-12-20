@@ -75,7 +75,7 @@ which run as libraries with their own tests and benchmarks.
 | Network protocol, risk checks, log, replicas | [protocol](docs/protocol.md) · [risk](docs/risk.md) · [durability](docs/durability.md) · [replication](docs/replication.md) |
 | Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
-| Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) |
+| Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) |
 
@@ -125,7 +125,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 
 ## Engineering
 
-- **Tests:** 309 Rust and 262 Python tests: unit, property-based, differential (the book
+- **Tests:** 333 Rust and 264 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
@@ -231,6 +231,7 @@ The full list, with figures: [docs/limitations.md](docs/limitations.md).
 | `engine/crates/gateway` | Gateway, feed, log, replication, consensus |
 | `engine/crates/bft` | Byzantine-fault-tolerant ordering |
 | `engine/crates/backtest` | Level-2 replay and fill model |
+| `engine/crates/metrics` | Markouts and exact P&L attribution |
 | `engine/crates/ffi` | C interface used from Python |
 | `analysis` | Data pipeline, estimators, model fits |
 | `spec` | TLA+ specifications and exported traces |

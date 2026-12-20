@@ -76,6 +76,10 @@ criteria. The [README](../README.md#limitations) has the short version.
   no order ids, by one of three stated cancel models; its orders do not move the replayed market,
   and its inventory limit can be passed by orders already in flight
   ([details](backtester.md#what-a-replay-cannot-show)).
+- Markouts in the backtester use the replayed book's mid at the end of each message group, which
+  leaves out the measured trader's own orders; the C and Python interfaces to the simulator do
+  not return the P&L attribution or the markout curve
+  ([details](execution-metrics.md)).
 - Latency and throughput were measured on one laptop only, in-process. An order that trades
   allocates the vector of trades the book returns. On Windows an insert into a freshly built
   book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's
