@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A quoter linear in inventory for the backtester (`run --strategy quote`, with
+  `--half-spread-ticks`, `--skew-ticks`, `--beta`, `--max-lots`), post-only, kept at or behind
+  the touch, with an inventory limit that counts orders still live.
+- `sentinel-sim run --gamma X --no-spoofer` sets the market maker's risk aversion and removes
+  the spoofer; defaults unchanged.
+- A comparison of quoting strategies on the backtester (`sentinel_analysis.market_making`):
+  join the touch, Avellaneda-Stoikov, the Gueant-Lehalle-Fernandez-Tapia approximation and the
+  latter with a weighted-mid fair value, chosen on the training days; results in
+  `docs/evidence/market-making*.json` and `docs/quoting-strategies.md`.
 - Signal research with control of the whole search (`empirical/signals.py`): purged and
   embargoed folds, a registry of every trial, Holm and Benjamini–Hochberg over the predictive
   tests, the deflated Sharpe ratio and the probability of backtest overfitting (CSCV) for the
