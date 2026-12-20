@@ -7,6 +7,8 @@
 //!                            [--max-position N] [--maker-fee-bp X] [--taker-fee-bp X]
 //!                            [--contract inverse|linear] [--horizons-us 100000,1000000,...]
 //!                            [--attribution-horizon-us 1000000]
+//!                            [--strategy join-touch|quote|idle] [--half-spread-ticks X]
+//!                            [--skew-ticks X] [--beta X] [--max-lots N]
 //! sentinel-backtest matching --l2 FILE --trades FILE [--windows-ms 0,1,5,10]
 //! sentinel-backtest depth    --l2 FILE --trades FILE [--interval-us 100000] [--series-out FILE]
 //! ```
@@ -23,7 +25,7 @@ use std::process::ExitCode;
 use sentinel_backtest::book::{AggressiveEvent, TopRow};
 use sentinel_backtest::depth::{self, DepthSampler};
 use sentinel_backtest::sim::{CancelModel, Contract, SimConfig, Simulator};
-use sentinel_backtest::strategy::{Idle, JoinTouch};
+use sentinel_backtest::strategy::{Idle, JoinTouch, QuoteParams, Quoter};
 use sentinel_backtest::tardis::{L2Reader, Merged, Source, TradeReader};
 use sentinel_backtest::Driver;
 
@@ -279,6 +281,10 @@ fn cmd_run(a: &Args) -> Res<()> {
         "taker-fee-bp",
         "contract",
         "strategy",
+        "half-spread-ticks",
+        "skew-ticks",
+        "beta",
+        "max-lots",
         "horizons-us",
         "attribution-horizon-us",
     ])?;
@@ -303,6 +309,29 @@ fn cmd_run(a: &Args) -> Res<()> {
     let maker_fee_bp = a.float("maker-fee-bp", 0.0)?;
     let taker_fee_bp = a.float("taker-fee-bp", 0.0)?;
     let strategy = a.get("strategy").unwrap_or("join-touch").to_string();
+    let quote = QuoteParams {
+        qty,
+        max_lots: a.int("max-lots", 10)?,
+        half_spread: a.float("half-spread-ticks", 1.0)?,
+        skew: a.float("skew-ticks", 0.0)?,
+        beta: a.float("beta", 0.0)?,
+    };
+    if quote.qty <= 0
+        || quote.max_lots <= 0
+        || !quote.half_spread.is_finite()
+        || !quote.skew.is_finite()
+        || !quote.beta.is_finite()
+    {
+        return Err("--qty and --max-lots must be positive, the quote parameters finite".into());
+    }
+    let strategy_fields = if strategy == "quote" {
+        format!(
+            " half_spread_ticks={} skew_ticks={} beta={} max_lots={}",
+            quote.half_spread, quote.skew, quote.beta, quote.max_lots
+        )
+    } else {
+        String::new()
+    };
     let mut sims = Vec::new();
     let mut labels = Vec::new();
     for m in a.list("models", "back,proportional,front") {
@@ -318,6 +347,7 @@ fn cmd_run(a: &Args) -> Res<()> {
             };
             let strat: Box<dyn sentinel_backtest::sim::Strategy> = match strategy.as_str() {
                 "join-touch" => Box::new(JoinTouch::new(qty, max_position)),
+                "quote" => Box::new(Quoter::new(quote)),
                 "idle" => Box::new(Idle),
                 s => return Err(format!("unknown strategy {s:?}")),
             };
@@ -327,7 +357,7 @@ fn cmd_run(a: &Args) -> Res<()> {
                     .map_err(|e| format!("metrics: {e:?}"))?,
             );
             labels.push(format!(
-                "strategy={strategy} model={m} latency_us={latency_us} window_us={window_us} qty={qty} max_position={max_position} maker_fee_bp={maker_fee_bp} taker_fee_bp={taker_fee_bp}"
+                "strategy={strategy} model={m} latency_us={latency_us} window_us={window_us} qty={qty} max_position={max_position} maker_fee_bp={maker_fee_bp} taker_fee_bp={taker_fee_bp}{strategy_fields}"
             ));
         }
     }

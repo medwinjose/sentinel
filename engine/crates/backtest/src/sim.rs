@@ -240,6 +240,11 @@ impl Orders {
     pub fn cancel(&mut self, id: OrderId) {
         self.actions.push(Action::Cancel { id });
     }
+
+    /// The actions collected so far, in order (for tests and inspection).
+    pub fn actions(&self) -> &[Action] {
+        &self.actions
+    }
 }
 
 /// What a strategy sees at the end of a message group.
