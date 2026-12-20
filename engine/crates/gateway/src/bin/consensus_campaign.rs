@@ -6,11 +6,16 @@
 //! consensus_campaign [--nodes N] [--seeds FIRST..LAST] [--requests R]
 //!                    [--policy always|every16|never] [--threads T]
 //!                    [--skew S] [--resend-all P] [--no-history-check]
+//!                    [--subscribers F] [--replicas R] [--hash-every K]
 //!
 //! `--requests` is per client (four clients). `--skew` sets the nodes' clock
 //! skew (rates in [1 − S, 1 + S]); `--resend-all` the share of logons after
 //! which a client resends every unanswered request. Each run's client history is checked for
-//! linearizability unless `--no-history-check` is given. Each run replays exactly from
+//! linearizability unless `--no-history-check` is given. `--subscribers` and
+//! `--replicas` run a feed publisher with F subscribers and R
+//! divergence-checking replicas on the committed log (checkpoint every K
+//! records); each run then also checks their final state, and the summary
+//! counts what they did. Each run replays exactly from
 //! its seed: a failing seed is re-run alone with the same arguments.
 
 use std::process::ExitCode;
@@ -18,6 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
+use sentinel_gateway::consensus_observers::ObserverReport;
 use sentinel_gateway::consensus_sim::{run, SimConfig, SimReport};
 use sentinel_gateway::wal::SyncPolicy;
 
@@ -31,6 +37,9 @@ struct Args {
     skew: f64,
     resend_all: f64,
     check_history: bool,
+    subscribers: u32,
+    replicas: u32,
+    hash_every: u64,
 }
 
 fn parse() -> Result<Args, String> {
@@ -44,6 +53,9 @@ fn parse() -> Result<Args, String> {
         skew: 0.0,
         resend_all: 0.0,
         check_history: true,
+        subscribers: 0,
+        replicas: 0,
+        hash_every: 50,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -70,6 +82,9 @@ fn parse() -> Result<Args, String> {
                     .ok_or(format!("--skew takes a number in [0, 1), not {value}"))?
             }
             "--requests" => a.requests = number(&value)?,
+            "--subscribers" => a.subscribers = number(&value)? as u32,
+            "--replicas" => a.replicas = number(&value)? as u32,
+            "--hash-every" => a.hash_every = number(&value)?.max(1),
             "--threads" => a.threads = number(&value)?.max(1) as usize,
             "--seeds" => {
                 let (lo, hi) = value
@@ -152,6 +167,9 @@ fn main() -> ExitCode {
                 cfg.clock_skew = args.skew;
                 cfg.resend_all = args.resend_all;
                 cfg.check_history = args.check_history;
+                cfg.observers.subscribers = args.subscribers;
+                cfg.observers.replicas = args.replicas;
+                cfg.observers.hash_every = args.hash_every;
                 let mut r = run(cfg);
                 // Keep memory flat over long campaigns.
                 r.history = Default::default();
@@ -221,6 +239,30 @@ fn main() -> ExitCode {
         results.iter().map(|r| r.check_us / 1_000).max(),
         sum(&|r| r.duplicate_resends),
     );
+    let seen: Vec<_> = results
+        .iter()
+        .filter_map(|r| r.observers.as_ref())
+        .collect();
+    if !seen.is_empty() {
+        let total = |f: &dyn Fn(&ObserverReport) -> u64| seen.iter().map(|o| f(o)).sum::<u64>();
+        eprintln!(
+            "observers in {} runs: records {}, feed messages {} (lost {}, duplicated {}), \
+             requests {}, gaps {}, snapshots {}; checkpoints agreed {}, replicas flagged {}, \
+             rebuilt {}; slowest settle {:?} ms",
+            seen.len(),
+            total(&|o| o.records),
+            total(&|o| o.feed_sent),
+            total(&|o| o.feed_lost),
+            total(&|o| o.feed_duplicated),
+            total(&|o| o.feed_requests),
+            total(&|o| o.feed_gaps),
+            total(&|o| o.snapshots),
+            total(&|o| o.agreed),
+            total(&|o| o.flagged.len() as u64),
+            total(&|o| o.rebuilt),
+            seen.iter().map(|o| o.settle_ms).max(),
+        );
+    }
     if failed.is_empty() {
         ExitCode::SUCCESS
     } else {

@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::consensus::{Action, Msg, Node, NodeConfig, Role};
+use crate::consensus_observers::{ObserverConfig, ObserverReport, Observers};
 use crate::exchange::Exchange;
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
 use crate::linearizability::{self, History, Operation};
@@ -78,6 +79,9 @@ pub struct SimConfig {
     /// the gateway must ignore as duplicates); otherwise it resends from
     /// the number the server expects.
     pub resend_all: f64,
+    /// A feed publisher with subscribers and divergence-checking replicas
+    /// following the committed log (off by default).
+    pub observers: ObserverConfig,
 }
 
 impl SimConfig {
@@ -109,6 +113,7 @@ impl SimConfig {
             check_history: true,
             history_limit: 5_000_000,
             resend_all: 0.0,
+            observers: ObserverConfig::default(),
         }
     }
 }
@@ -168,6 +173,8 @@ pub struct SimReport {
     /// Requests resent below the number the server expected (duplicates
     /// the gateway must ignore).
     pub duplicate_resends: u64,
+    /// What the observers did, when they ran.
+    pub observers: Option<ObserverReport>,
     /// Everything that did not hold; empty for a passing run.
     pub violations: Vec<String>,
 }
@@ -180,10 +187,10 @@ impl SimReport {
 
 /// SplitMix64.
 #[derive(Clone, Debug)]
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -192,11 +199,11 @@ impl Rng {
     }
 
     /// Uniform in `lo..=hi`.
-    fn range(&mut self, lo: u64, hi: u64) -> u64 {
+    pub(crate) fn range(&mut self, lo: u64, hi: u64) -> u64 {
         lo + self.next() % (hi.saturating_sub(lo) + 1)
     }
 
-    fn chance(&mut self, p: f64) -> bool {
+    pub(crate) fn chance(&mut self, p: f64) -> bool {
         ((self.next() >> 11) as f64 / (1u64 << 53) as f64) < p
     }
 }
@@ -306,7 +313,11 @@ struct Sim {
     step: u64,
     /// Per node: clock rate and offset.
     clocks: BTreeMap<u32, (f64, u64)>,
+    obs: Option<Observers>,
 }
+
+/// The longest the observers may take to settle after a run.
+const OBSERVER_SETTLE_MS: u64 = 30_000;
 
 fn fnv(h: &mut u64, bytes: &[u8]) {
     for &b in bytes {
@@ -395,6 +406,16 @@ impl Sim {
             ..SimReport::default()
         };
         let faulting = cfg.fault_share > 0.0;
+        let obs = cfg.observers.on().then(|| {
+            Observers::new(
+                cfg.observers,
+                cfg.seed,
+                gw_cfg,
+                cfg.loss,
+                cfg.duplicate,
+                cfg.delay_ms,
+            )
+        });
         Self {
             cfg,
             gw_cfg,
@@ -420,6 +441,7 @@ impl Sim {
             hash: 0xcbf2_9ce4_8422_2325,
             step: 0,
             clocks,
+            obs,
         }
     }
 
@@ -1147,6 +1169,9 @@ impl Sim {
                 }
                 Ev::Heal => self.blocked.clear(),
             }
+            if let Some(o) = self.obs.as_mut() {
+                o.advance(self.now, self.faulting, &self.committed);
+            }
             if self.faulting
                 && (self.kinds.len() == 7
                     || self.answered() as f64 >= self.cfg.fault_share * total as f64
@@ -1252,6 +1277,13 @@ impl Sim {
             }
         }
         let want = state_hash(&reference);
+        if let Some(mut o) = self.obs.take() {
+            o.settle(self.now, &self.committed, OBSERVER_SETTLE_MS);
+            for v in o.check(commit, reference.exchange().book(), want) {
+                self.violation(v);
+            }
+            self.report.observers = Some(o.report().clone());
+        }
         let bad: Vec<u32> = self
             .nodes
             .values()

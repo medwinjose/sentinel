@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A feed publisher with subscribers and divergence-checking replicas that follow the committed
+  log in the cluster simulation (`consensus_observers`, `SimConfig::observers`, off by default;
+  `consensus_campaign --subscribers F --replicas R --hash-every K`). Each run then also checks
+  that every subscriber's book, every replica's state and the publisher's state equal the
+  committed state's and that no replica was flagged.
 - The agents as network clients (crate `sentinel-netsim`): the runner reaches any exchange
   through one interface (`sentinel_agents::venue::Venue`, `sim::run_on`); `NetVenue` puts one
   gateway and a feed publisher behind it, with every agent and the seed book a logged-on client
