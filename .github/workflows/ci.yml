@@ -69,11 +69,15 @@ jobs:
       working-directory: ./analysis
       run: pip install -e ".[dev,ml]"
 
+    - name: Install PyTorch (CPU build)
+      run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+
     - name: Pytest
       working-directory: ./analysis
       env:
         SENTINEL_REQUIRE_ENGINE: "1"
         SENTINEL_REQUIRE_ML: "1"
+        SENTINEL_REQUIRE_TORCH: "1"
       run: pytest
 
   docs:

@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A prediction benchmark on the public FI-2010 dataset (Ntakaris et al., CC BY 4.0):
+  `empirical/fi2010.py` converts the published files and recovers each sample's day and stock
+  from them; `empirical/fi2010_benchmark.py` runs ridge regression (the dataset paper's),
+  logistic regression, boosted trees and a one-hidden-layer network on the paper's nine anchored
+  folds with settings chosen on a validation day, a shuffled-label control, a check of the label
+  direction, and Holm's correction over the comparisons; `empirical/fi2010_deep.py` trains a
+  convolutional and recurrent network on the last 100 samples on a GPU, deterministic, with a
+  checkpoint after every epoch and resume. Optional extra `deep` (PyTorch). Results in
+  `docs/evidence/fi2010*.json` and `docs/fi2010-benchmark.md`; the dataset is not redistributed.
 - A quoter linear in inventory for the backtester (`run --strategy quote`, with
   `--half-spread-ticks`, `--skew-ticks`, `--beta`, `--max-lots`), post-only, kept at or behind
   the touch, with an inventory limit that counts orders still live.

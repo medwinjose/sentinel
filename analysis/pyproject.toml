@@ -25,6 +25,9 @@ dev = [
 ml = [
     "scikit-learn>=1.5",
 ]
+deep = [
+    "torch>=2.9",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]
