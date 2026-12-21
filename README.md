@@ -77,7 +77,7 @@ replicas nor the consensus cluster, which run as libraries with their own tests 
 | Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
-| Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [stylised-facts](docs/stylised-facts.md) |
+| Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) |
 
 ## Results
@@ -112,6 +112,13 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 | Can the next move be predicted? | Its direction, in part: boosted trees reach an AUC of 0.788 at 1 s, 0.030 [0.026, 0.034] above the micro-price. Its size, hardly: the best forecast lowers the squared error by about 2 %, at 10 s. No trading cost is included |
 | Do the signals survive the size of the search? | Yes for the book-state signals: of 39 signal-horizon trials tested with purged folds, Holm keeps 29 and Benjamini–Hochberg 32; the best trading rule has a deflated Sharpe ratio above 0.9999 and a probability of backtest overfitting of 0. Trading it breaks even at a fee of 0.3–0.7 bp, with no latency modelled ([details](docs/signal-research.md)) |
 
+On the public FI-2010 dataset (five Nasdaq Nordic stocks, ten days of June 2010; Ntakaris et
+al., CC BY 4.0), with the dataset paper's nine anchored folds, boosted trees and a network that
+reads the last 100 order-book samples beat the paper's ridge regression in all nine folds at
+every horizon (macro F1 0.48–0.64 and 0.72–0.77 against 0.30–0.44). The published labels,
+however, mostly record a move the current and earlier samples already show, so these scores do
+not show that the next moves can be forecast ([details](docs/fi2010-benchmark.md)).
+
 ![Predictors of the mid-price compared out of sample](docs/figures/prediction-skill.svg)
 
 ### What failed
@@ -128,7 +135,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 
 ## Engineering
 
-- **Tests:** 355 Rust tests (and two longer checks run by name) and 288 Python tests: unit, property-based, differential (the book
+- **Tests:** 355 Rust tests (and two longer checks run by name) and 313 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
@@ -176,7 +183,8 @@ On Windows (PowerShell), create the environment with `python -m venv .venv` and 
 `.venv\Scripts\python.exe` in place of `python`. The Python tests of the engine interface load
 the library that `cargo build --workspace` builds, and are skipped if it is missing; the tests of
 the gradient-boosted trees and the network need the extra `ml` (scikit-learn) and are skipped
-without it. One Python test requests public market data
+without it, and those of the FI-2010 sequence network need the extra `deep` (PyTorch). One
+Python test requests public market data
 from Binance and falls back to synthetic data if the request fails.
 
 Results on real data need the Deribit files, which are not in the repository: the licence of
@@ -222,6 +230,8 @@ Planned:
 - **Formal checks cover small models and bounded inputs,** not the whole system.
 - **The backtester estimates queue position** from data without order ids, and its orders do not
   move the market.
+- **FI-2010's labels mostly record past moves,** so the benchmark on it measures how well a model
+  reads them, not forecasting.
 
 The full list, with figures: [docs/limitations.md](docs/limitations.md).
 

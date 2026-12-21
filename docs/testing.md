@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 355 Rust tests (and two longer checks run by name) and 288 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 355 Rust tests (and two longer checks run by name) and 313 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -107,6 +107,15 @@ put into the code or a specification on purpose, one at a time, to see whether a
   example; the probability of backtest overfitting is 0.49 for pure noise and 0.003 with one
   true edge. Each of 15 bugs planted in the folds, corrections, deflated Sharpe ratio,
   overfitting probability and cost model made a test fail ([details](signal-research.md)).
+- **FI-2010 benchmark.** The recovery of each sample's day and stock is checked on synthetic
+  fold files built like the dataset's, and the ordered split of the last day against an
+  exhaustive search; the splits, metrics, permutation control, ridge regression and the
+  label-direction check against hand values. The sequence network is checked to resume from a
+  checkpoint to the same result as an uninterrupted run, and on the real data a run stopped
+  twice and resumed in new processes gave the same test predictions. Each of 26 bugs planted in
+  the layout, splits, metrics, selection, ridge regression and label check, and 11 in the
+  network's training, windows and resume, made a test fail
+  ([details](fi2010-benchmark.md)).
 - **Agents as network clients.** With every latency 0, the whole result of a run equals the
   in-process run's on 82 runs (20 seeds of each of four configurations, and the two
   fingerprint runs), with every request sent as protocol bytes, no report or feed message out

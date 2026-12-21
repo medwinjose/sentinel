@@ -32,6 +32,15 @@ criteria. The [README](../README.md#limitations) has the short version.
   mainly by trading less, and their best risk aversion is the largest of the grid tried. The fill
   model assumes our orders do not change other participants' behaviour
   ([quoting-strategies.md](quoting-strategies.md)).
+- On the FI-2010 dataset as published, an up or down label at k = 1 has the sign of the mid
+  change from the previous sample into the current one in 97.5–98.3 % of cases and of the change
+  to the next sample in 58–59 %; at k = 10 the label agrees with its definition moved back by
+  ten samples in 90 % of cases and read forward in 58 %. The benchmark's scores (macro F1 up to
+  0.77) therefore measure how well a model reads these labels, not forecasting. The paper's ridge
+  regression is not reproduced under the mean of per-class F1 (one horizon of five within 0.03),
+  only under F1 of the averaged precision and recall, a metric identified after the results.
+  Day 10's stock blocks are inferred, and each fold's normalisation includes its validation day
+  ([fi2010-benchmark.md](fi2010-benchmark.md)).
 - On Deribit BTC-PERPETUAL data, the fill-intensity model λ(δ) = A·e^(−κδ) behind the market
   maker's quotes is rejected (most market orders stop at the touch, the rest have a heavy tail),
   and the mid's variance rate is about 131 ticks² per second (realised kernel, 95 % interval 115

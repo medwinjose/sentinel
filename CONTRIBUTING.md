@@ -33,7 +33,8 @@ The Kani proofs of the order book (Linux or macOS, with Kani installed) run with
 
 From `analysis/`, in a virtual environment with the package installed
 (`python -m pip install -e ".[dev,ml]"`; the extra `ml` installs scikit-learn, used by the
-trees and the network of the prediction benchmark):
+trees and the network of the prediction benchmark; the extra `deep` installs PyTorch, used by
+the sequence network of the FI-2010 benchmark, whose tests are skipped without it):
 
 ```bash
 python -m pytest
