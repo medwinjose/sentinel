@@ -155,6 +155,11 @@ fn a_client_that_never_reads_does_not_stop_the_leader() {
     let dirs = Dirs::new(3);
     let mut base = NodeConfig::new(1, vec![1]);
     base.deferred_sync = true;
+    // The flood makes the state large, and an unoptimised build on a slow
+    // machine takes longer to encode a snapshot of it than the usual timeout.
+    // A leader held up by a socket would still not answer.
+    base.election_min_ms = 2_000;
+    base.election_max_ms = 3_000;
     let nodes = start_cluster(&base, GatewayConfig::default(), &dirs.1).unwrap();
     let refs: Vec<&NetNode> = nodes.iter().collect();
     let l = wait_for_leader(&refs, 0, LIMIT).expect("a leader");

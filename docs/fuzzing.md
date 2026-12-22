@@ -63,8 +63,11 @@ The last two cannot be found by these targets, which use no sockets.
 - **What remains.** A client next to a flooding one is served, but behind up to 64 pieces of the
   other's input: with many flooding clients or a slow disk its answers take long, and a heartbeat
   interval of a second can run out. Enough input can also load the nodes of a cluster so much
-  that they elect a new leader; this was seen in tests with the log synced on the protocol
-  thread, and not with the sync thread (0 of 60 runs). Reports per client are kept without a limit,
+  that they elect a new leader, which closes every client's connection. With the usual timeout of
+  150 to 300 ms this happened in 14 of 60 runs with the log synced on the protocol thread. With the
+  sync thread it happened in none of 60 runs on 12 processors, and in none of 24 with a release
+  build on 2 or 4, but in 10 of 14 with an unoptimised build on 2: the flood makes the state large,
+  and encoding a snapshot of it holds up the protocol thread for 100 ms and more. Reports per client are kept without a limit,
   because a client may ask for all of them. A node accepts any number of connections on the port
   for its peers.
 - **Cost.** On one laptop, alternating with the previous version, the cluster of 3 nodes answered

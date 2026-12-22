@@ -288,7 +288,9 @@ The time to answer at a fixed request rate is in
 - All nodes run on one machine on loopback addresses; the measurements are of one laptop.
 - A node serves at most 64 clients at once. Its port for other nodes accepts any number of
   connections. A client that sends without pause can load the nodes so much that they elect a new
-  leader when the disk work runs on the protocol thread ([fuzzing.md](fuzzing.md)).
+  leader: when the disk work runs on the protocol thread, and otherwise when encoding a snapshot
+  of the growing state takes as long as the election timeout, seen with an unoptimised build on
+  two processors ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
 - The simulation covers the sequencer cluster, its clients, and a feed publisher and replicas
   that follow the committed log. The publisher and replicas are not members of the cluster: they
   are fed what the simulation sees committed, not by a node over the network, and the replicas'
