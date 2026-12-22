@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 355 Rust tests (and two longer checks run by name) and 328 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 377 Rust tests (and two longer checks run by name) and 328 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -70,7 +70,7 @@ put into the code or a specification on purpose, one at a time, to see whether a
   and every node ended in the state of one gateway applying the committed log; the same with the
   log synced every 16 records. Each of 6 bugs planted in the election and the commit rule made
   tests and campaign runs fail. On loopback TCP on one laptop, a new leader committed a median of
-  222 ms (3 nodes) and 218 ms (5 nodes) after the leader was stopped, in 50 runs each
+  203 ms (3 nodes) and 200 ms (5 nodes) after the leader was stopped, in 50 runs each
   ([details](consensus.md)). In 600 further simulated runs with skewed node clocks and
   clients that resend requests the leader already holds, every client history was linearizable
   against a sequential model of the exchange written separately from the matching engine; two
@@ -79,7 +79,20 @@ put into the code or a specification on purpose, one at a time, to see whether a
   and 3 divergence-checking replicas following the committed log, every subscriber's book and
   every replica's state ended equal to the committed state's after lost, duplicated and
   reordered feed messages, and the cluster's output was byte-identical to the runs without them
-  ([details](consensus.md#the-feed-and-replicas-on-the-committed-log)).
+  ([details](consensus.md#the-feed-and-replicas-on-the-committed-log)). In 1,200 runs with the
+  log's writes and syncs and the snapshot files done by a slow simulated disk outside the
+  protocol (2 % of its jobs take 200 to 600 ms, and a crash loses what is under way), every check
+  above passed. Each of 14 bugs planted in the hand-over (acknowledging early, crediting replaced
+  or later records, compacting before the snapshot is written, and others) made a unit test fail;
+  the campaign alone showed two of the eight tried on it.
+- **Metrics and traces.** A seeded session of 600 requests over TCP is counted at the clients,
+  and every counter of the endpoint must equal those counts; the text format is parsed strictly,
+  and the stages' times must add up to the total. On a three-node cluster each traced record
+  passes its stages in a causal order on every node, is durable on two nodes before it commits,
+  and its times agree with the histograms. The endpoint refuses other addresses, methods, paths,
+  oversized and silent requests. Of 21 bugs planted in the metrics, the traces, the endpoint,
+  the client and the feed's queues, 20 made a test fail; the last removes a check that a second one repeats
+  ([details](observability.md)).
 - **Byzantine faults.** In 180 seeded simulated runs with 4 replicas and 90 with 7 (600 signed
   requests each, lost, duplicated and reordered messages, one replica cut off for a while), up to
   f replicas were silent, equivocated, forged client requests or signatures, corrupted their

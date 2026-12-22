@@ -74,6 +74,7 @@ replicas nor the consensus cluster, which run as libraries with their own tests 
 |---|---|
 | Every component, and the simulation in detail | [architecture](docs/architecture.md) |
 | Network protocol, risk checks, log, replicas | [protocol](docs/protocol.md) · [risk](docs/risk.md) · [durability](docs/durability.md) · [replication](docs/replication.md) |
+| Metrics, traces and latency | [observability](docs/observability.md) |
 | Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
@@ -90,7 +91,8 @@ Seeded simulation unless marked otherwise; timings are from one laptop.
 |---|---|
 | Do nodes agree when leaders crash, links partition and messages are lost? | Yes in all 300 runs with a sync on every batch (200 with 3 nodes, 100 with 5) and in the same 300 with a sync every 16 records: no two nodes committed different records, and every acknowledged request was applied once ([consensus](docs/consensus.md)) |
 | Do clients see a consistent exchange? | In 600 further runs with skewed clocks and resent requests, every client history was linearizable against a model written apart from the engine |
-| How long does failover take? | Median 222 ms with 3 nodes and 218 ms with 5, over loopback TCP, 50 runs each |
+| How long does failover take? | Median 203 ms with 3 nodes and 200 ms with 5, over loopback TCP, 50 runs each |
+| How long does an order take through the replicated exchange? | Median 1.9 ms and 99th percentile 62 ms with 3 nodes (2.8 and 98 ms with 5) at 200 requests per second, every record on disk at a majority before the answer; within the objectives set beforehand. One gateway without a log: 0.03 and 0.16 ms at 5,000 per second ([observability](docs/observability.md)) |
 | What if replicas lie? | In 270 runs with up to f of 3f + 1 replicas faulty, no two correct replicas disagreed, every faulty replica that left evidence was excluded, and no correct one was. It costs about 190 to 360 times the processor time of the crash-tolerant version ([bft](docs/bft.md)) |
 | What survives a crash? | A log cut at each of 17,084 byte offsets recovered exactly the records before the cut, and each of 8,508 single-bit flips was reported ([durability](docs/durability.md)) |
 | How fast is the matching engine? | Median 56 to 72 ns per operation, 99th percentile 94 to 243 ns, 16.2 to 16.5 million operations per second on a mixed load, in-process under Linux (WSL2) ([benchmarks](docs/benchmarks.md)) |
@@ -139,7 +141,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 355 Rust tests (and two longer checks run by name) and 328 Python tests: unit, property-based, differential (the book
+- **Tests:** 377 Rust tests (and two longer checks run by name) and 328 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
@@ -214,8 +216,8 @@ Planned:
 1. The trust defence on single orders, its accuracy as a detector, and the pre-registered
    experiment, including a spoofer that adapts to the defence.
 2. Market-making and execution research on the backtester.
-3. The agents as clients of the replicated exchange (today of one gateway), metrics under load,
-   and one command that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
+3. The agents as clients of the replicated exchange (today of one gateway), and one command
+   that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
    ([docs/risk.md](docs/risk.md)) and are off until switched on.
 4. A scheduler on the replicated log that runs the experiments across worker processes and resumes
    them after a worker or the leader fails. The workers will share one laptop and its one GPU.
@@ -229,8 +231,8 @@ Planned:
 - **The exchange runs on one machine.** The consensus cluster has run over loopback TCP only and
   the Byzantine-fault-tolerant ordering only in simulation. No port has authentication, and all
   accept loopback addresses only.
-- **The replicated sequencer tolerates nodes that stop, not nodes that lie.** A slow disk can
-  start an election without a fault.
+- **The replicated sequencer tolerates nodes that stop, not nodes that lie.** While a majority's
+  disks stall, no order is answered.
 - **Formal checks cover small models and bounded inputs,** not the whole system.
 - **The backtester estimates queue position** from data without order ids, and its orders do not
   move the market.

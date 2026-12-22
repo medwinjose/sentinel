@@ -28,7 +28,10 @@ simulation of a whole cluster) and `consensus_net.rs` (threads and loopback TCP)
   heartbeats, logouts) is held until the state it shows is committed. Followers apply only
   committed records. A leader that learns of a later term drops the outputs it held, closes its
   clients' connections and rebuilds its state from its newest snapshot and the committed records,
-  so nothing of a request that was not committed leaves a node.
+  so nothing of a request that was not committed leaves a node. A leader that a partition has cut
+  off may not know that another was elected, and its state may be behind what a client has already
+  seen; before it refuses a logon as invalid it therefore has an empty record committed, which
+  only the real leader can do.
 - **Client redirection.** A node that is not the leader answers a logon with a logout whose
   reason is "not the leader" and whose body carries the leader's order port when it knows it
   (protocol version 3, [protocol.md](protocol.md)). The client logs on there and resends what was
@@ -38,6 +41,17 @@ simulation of a whole cluster) and `consensus_net.rs` (threads and loopback TCP)
   applied state equals the committed state writes a snapshot with the term of the record it
   covers, and the log segments the snapshot covers are removed. A follower so far behind that the
   leader no longer holds the records it needs is sent the leader's newest snapshot.
+- **Disk work off the protocol thread.** On TCP, one thread per node syncs the log and another
+  writes the snapshot files (`NodeConfig::deferred_sync`; off, the node does both itself). The
+  node hands over one sync at a time, naming the bytes it covers, and goes on handling messages;
+  records that arrive meanwhile stay in memory and are written and synced together by the next
+  one, because Windows holds up a write to a file while that file is being flushed. A record
+  counts as durable, for the leader's own vote and for a follower's acknowledgement, only when a
+  sync that covers it is reported done, and a report about records that were replaced since is
+  ignored. The log is compacted only when the snapshot that covers it is reported written. A node whose own thread
+  was held for more than 25 ms handles the messages that were waiting before it runs its timers,
+  so that it does not judge its leader dead while heartbeats lie unread. The file with the term
+  and the vote, and the sync of a full 64 MiB segment, stay on the protocol thread.
 
 Each record carries its term in the log ([durability.md](durability.md)), and the term, the vote
 and the index where the log starts are kept in one file written atomically.
@@ -45,7 +59,7 @@ and the index where the log starts are kept in one file written atomically.
 ## How it is checked
 
 `engine/crates/gateway/tests/consensus.rs`, run by `cargo test -p sentinel-gateway --test consensus`
-from `engine/`, holds 16 tests: one vote per term kept across a restart; no vote for a log that is
+from `engine/`, holds 26 tests: one vote per term kept across a restart; no vote for a log that is
 less up to date; messages of an older term refused; a late copy of an append that does not remove
 later records; a commit only with a majority of five; no commit of an earlier term's record by
 counting the nodes that hold it; a follower that commits only records it has matched with the
@@ -53,6 +67,12 @@ leader; a leader that loses its leadership, rolls back and sends nothing uncommi
 to the leader; message encoding and damaged messages; clusters of 1, 3 and 5 nodes without faults;
 seeded runs with faults; exact replay from a seed; every sync policy; a node that restarts after a
 crash at every point of 60 records with snapshots and compaction; and the timer's sync interval.
+Nine more cover the disk threads: a follower that does not acknowledge, and a leader that does not
+commit, before the sync is done; one sync at a time, covering only what was written when it was
+issued; reports about replaced records ignored; a log compacted only when its snapshot is written;
+a late snapshot that does not replace a newer one; a failed sync or snapshot that stops the node;
+and seeded runs with faults and slow disks. The last checks that a leader refuses a logon that
+does not fit its state only once a majority has confirmed that it still leads.
 `tests/linearizability.rs` holds 7 tests of the history check described below.
 `tests/consensus_tcp.rs` starts three nodes on loopback TCP with their logs in temporary
 directories, stops the leader and checks that another node takes over with every answered request
@@ -97,11 +117,25 @@ cargo run --release -p sentinel-gateway --bin consensus_campaign -- --nodes 5 --
 Times are simulated. Every run had a leader crash at each of the four phases. The output of seeds
 1001 to 1010 is byte-identical with one thread and with the default number of threads.
 
+With the disk work off the protocol thread (above), the simulated disk takes 1 to 10 ms for a
+sync or a snapshot file, 200 to 600 ms for 2 % of them, and a crash loses what is under way:
+
+```
+cargo run --release -p sentinel-gateway --bin consensus_campaign -- --nodes 3 --seeds 9701..9900 --skew 0.05 --resend-all 0.5 --deferred-sync
+cargo run --release -p sentinel-gateway --bin consensus_campaign -- --nodes 5 --seeds 9901..10000 --skew 0.05 --resend-all 0.5 --deferred-sync
+```
+
+These and seeds 10001 to 10200 with 3 nodes and 10201 to 10300 with 5, each also with a sync every
+16 records, are 1,200 runs; every check passed, client histories included. An earlier version
+failed two of the first 600: a leader cut off by a partition refused a client's logon from an
+outdated state. That is the refusal that now waits for a commit.
+
 **Planted bugs.** Each of six bugs planted in the node made a test fail and made runs of the
 campaign fail (seeds 1 to 30): a vote granted twice in one term (6 of 30 runs failed with 3 nodes,
 20 of 30 with 5); a commit without a majority (21, 25); a committed record truncated (30, 30); an
 output sent before its commit (30, 30); a message of an older term accepted (8, 7); a vote for a
-candidate whose log is not up to date (26, 23).
+candidate whose log is not up to date (26, 23). Each of 14 more planted in the disk hand-over
+and the refusal of a logon made a unit test fail.
 
 **Client histories.** The checks above compare the nodes with one gateway applying the committed
 log, so they cannot see a bug in the matching code that every node shares. Each run therefore
@@ -203,32 +237,36 @@ answered request):
 
 | Nodes | Failover: min | median | 90th percentile | max | To the first answer: median | max |
 |---|---|---|---|---|---|---|
-| 3 | 167 ms | 222 ms | 457 ms | 1,295 ms | 227 ms | 1,300 ms |
-| 5 | 171 ms | 218 ms | 259 ms | 482 ms | 223 ms | 487 ms |
+| 3 | 166 ms | 203 ms | 258 ms | 505 ms | 208 ms | 510 ms |
+| 5 | 166 ms | 200 ms | 334 ms | 626 ms | 205 ms | 632 ms |
 
-A failover takes at least one election timeout (150 to 300 ms). In the slowest run with three
-nodes the first leader to commit after the stop held term 6: terms 2 to 5 passed without a
-leader that committed.
+A failover takes at least one election timeout (150 to 300 ms), and more when votes split.
 
-**Throughput** (four clients, each keeping 16 requests outstanding, for 10 s; three runs each;
-requests answered per second, and the time from sending a request to its answer, which with 64
-requests outstanding is mostly time spent waiting behind the others):
+**Throughput** (four clients, each keeping 16 requests outstanding, for 10 s; five runs each, in
+alternating order with the disk work on its own threads and, `--sync-thread off`, on the thread
+that runs the protocol):
 
-| Nodes | Sync | Requests per second | Median time to answer | 99th percentile |
-|---|---|---|---|---|
-| 3 | every record | 400 to 410 | 153 to 157 ms | 179 to 269 ms |
-| 5 | every record | 281 to 283 | 218 to 223 ms | 280 to 298 ms |
-| 3 | every 16 records | 5,349 to 5,606 | 10.9 ms | 18 to 22 ms |
-| 5 | every 16 records | 1,721 to 3,738 | 15.4 to 17.4 ms | 78 to 144 ms |
+| Nodes | Sync | Disk work | Requests per second: median (range) | Median time to answer | Runs with an election |
+|---|---|---|---|---|---|
+| 3 | every record | own threads | 12,401 (3,859 to 12,459) | 4.7 to 5.0 ms | 0 of 5 |
+| 3 | every record | protocol thread | 316 (180 to 432) | 146 to 151 ms | 1 of 5 |
+| 5 | every record | own threads | 9,522 (5,023 to 9,564) | 6.3 ms | 0 of 5 |
+| 5 | every record | protocol thread | 291 (287 to 304) | 205 to 216 ms | 0 of 5 |
+| 3 | every 16 records | own threads | 12,762 (5,753 to 12,854) | 4.6 to 4.7 ms | 0 of 5 |
+| 3 | every 16 records | protocol thread | 5,937 (3,659 to 6,316) | 9.7 to 9.9 ms | 1 of 5 |
+| 5 | every 16 records | own threads | 9,513 (8,003 to 9,623) | 6.3 ms | 0 of 5 |
+| 5 | every 16 records | protocol thread | 4,241 (1,007 to 4,570) | 13.6 to 15.0 ms | 3 of 5 |
 
-With a sync for every record, the syncs of the leader and the followers set the rate. In one of
-the twelve runs (three nodes, syncs every 16 records) the followers elected a new leader with no
-fault injected, and the clients moved to it. The tool records the longest time a node's core thread
-spent on one event: 135 to 269 ms in that run, and up to 164 ms in runs without an election. A
-leader whose thread is held that long sends no heartbeat within a follower's election timeout.
-The syncs on that thread are the likely cause (single syncs of up to 0.6 s were measured on this
-machine); the steps were not broken down further. Of the five-node runs with syncs every 16 records, the two slower ones were also the two
-with the longest steps (155 and 164 ms, against 66 ms); that variation was not traced further.
+Most of the gain comes from syncing all records that arrive during one sync with the next. No
+fault is injected in these runs, so every election is one that a slow disk caused: a leader whose
+thread waits for the disk sends no heartbeats. Three operations had to leave the protocol thread
+before the elections stopped: the log's syncs, the snapshot files, and writes to the log while it
+is being flushed, which Windows held up for as long as 217 ms in a run with a competing disk load.
+With only the first moved, 9 of 20 runs still had an election; with the first two, 4 of 20. The
+lowest rates are runs in which the disk itself stalled, which every arrangement pays for.
+
+The time to answer at a fixed request rate is in
+[observability.md](observability.md#latency-objectives).
 
 ## Limits
 
@@ -241,9 +279,10 @@ with the longest steps (155 and 164 ms, against 66 ms); that variation was not t
   applies requests before they commit, so under a steady stream of requests it may not snapshot,
   and its log is then not compacted until the stream pauses.
 - A follower's snapshot is sent whole in one message.
-- The log is synced on the thread that runs the protocol. A sync that takes longer than the
-  election timeout (measured above) delays heartbeats and can start an election in a cluster with
-  no fault.
+- A disk stall no longer holds up the protocol, but no request commits while a majority's disks
+  are stalled. The file with the term and the vote and the sync of a full log segment are still
+  written on the protocol thread, and encoding a snapshot's state takes that thread 20 to 40 ms
+  at a median (84 ms at most) for the 5 to 13 MB states of the throughput runs.
 - All nodes run on one machine on loopback addresses; the measurements are of one laptop.
 - The simulation covers the sequencer cluster, its clients, and a feed publisher and replicas
   that follow the committed log. The publisher and replicas are not members of the cluster: they

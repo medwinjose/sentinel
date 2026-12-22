@@ -20,8 +20,12 @@ handle credentials.
   checksummed against accidental corruption but neither encrypted nor authenticated, so anyone
   who can write to DIR can change the state the gateway recovers
   ([docs/durability.md](docs/durability.md)). With `--feed` it opens a second port, under the same
-  loopback-only rule, for a market-data feed without authentication; each subscriber's queue is
-  bounded. Its tests open ports on 127.0.0.1 only. The protocol is described in
+  loopback-only rule, for a market-data feed without authentication; each subscriber's queues are
+  bounded. With `--metrics` it opens a third, also loopback only and without authentication, that
+  answers `GET /metrics` with counts and latencies: it can change nothing and shows no client
+  ids, prices or orders, limits a request to 8 KiB and one second, and serves eight at once
+  ([docs/observability.md](docs/observability.md)). It is off by default. Its tests open ports on
+  127.0.0.1 only. The protocol is described in
   [docs/protocol.md](docs/protocol.md).
 - The replication library in the same crate (not started by the gateway binary) sends the log to
   replicas over in-process channels or over TCP, under the same loopback-only rule. Frames are
@@ -29,7 +33,9 @@ handle credentials.
   replica's port can send it records, and the monitor trusts each replica's report of its own
   state hash ([docs/replication.md](docs/replication.md)).
 - The replicated sequencer in the same crate (not started by the gateway binary) runs its nodes
-  on loopback ports only, one for the other nodes and one for clients. Messages between nodes
+  on loopback ports only, one for the other nodes and one for clients, and when switched on one
+  for the same kind of metrics endpoint, which also serves the times (no contents) of traced
+  records. Messages between nodes
   carry checksums but are not authenticated: any local process that can reach a node's port can
   send it votes and records. Its measurement tool writes logs only under a directory it creates in
   the system's temporary directory and removes it afterwards ([docs/consensus.md](docs/consensus.md)).

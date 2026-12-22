@@ -149,7 +149,9 @@ cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0
   have arrived in any order, and one older than the subscriber's book is ignored.
 - **Fan-out.** Each subscriber has its own writer thread and a bounded queue (4,096 batches by
   default). When a subscriber's queue is full, the batch is dropped for that subscriber only, and
-  it recovers as above; the core never waits for a subscriber.
+  it recovers as above; the core never waits for a subscriber. Answers to a subscriber's requests
+  wait in a queue of their own, which is written first and drops nothing, so a subscriber can
+  recover while orders keep coming; one that leaves 64 answers unread is disconnected.
 - `sentinel_gateway::feed` holds the publisher and the subscriber's book rebuild as state machines
   without input or output; `client::FeedSubscriber` connects one to a socket.
 - Trades missed in a gap that is closed by a snapshot are not sent again; the levels are.
@@ -158,9 +160,9 @@ cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0
 
 - The server refuses to bind an address that is not a loopback address, and accepts at most 64
   connections by default, and at most 64 feed subscribers; further connections are closed at once.
-- Answers to feed requests go through the same bounded queue as live messages and are dropped
-  when it is full; a subscriber whose queue stays full under sustained load stays in recovery
-  until the load drops. There is no authentication on the feed either.
+- A subscriber too slow for the load falls behind again and again: it recovers under load, but
+  is in step only part of the time (measured in [observability.md](observability.md#feed-recovery-under-load)).
+  There is no authentication on the feed either.
 - The record of reports per client, the set of used client order ids and the inbound queue are
   held in memory and are not bounded. Without a log directory a restart loses every session and
   the book; with one (`--wal`), every applied request is logged before its reports are sent and

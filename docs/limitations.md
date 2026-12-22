@@ -109,15 +109,17 @@ criteria. The [README](../README.md#limitations) has the short version.
 - The gateway has no authentication, and its sessions, their reports and the used client order
   ids grow without a bound, in memory and in its snapshots. Without a log directory a restart
   loses them; with one, the log grows without bound (a single gateway does not compact it), and
-  a commit synced on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency has
-  not been measured.
+  a commit synced on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency was
+  measured on one laptop over loopback only, at fixed request rates
+  ([docs/observability.md](observability.md#latency-objectives)); its metrics endpoint has no
+  authentication and no collector or alerting is included.
 - The pre-trade limits count a client's order rate in exchange requests, not in seconds (the log
   carries no time), do not distinguish instruments, and trust the operator client id, which is
   not authenticated. They are off unless switched on, and the replicas and any recovery must run
   with the same options ([docs/risk.md](risk.md)).
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
-  subscriber whose queue stays full under sustained load stays in recovery until the load drops.
+  subscriber too slow for the load recovers but falls behind again.
 - The Byzantine-fault-tolerant ordering runs only inside a seeded simulation on one thread, with
   replicas in memory, fixed members and keys derived from the run's seed. Faults that leave no
   evidence (silence, delay, a consistent reordering) are tolerated but not excluded. In the
@@ -127,7 +129,7 @@ criteria. The [README](../README.md#limitations) has the short version.
 - The replication library runs behind a single sequencer, which is a single point of failure;
   the replicated sequencer removes it but tolerates only nodes that stop, not nodes that lie,
   has fixed members, its leader may not compact its log under a steady stream of requests, and
-  a disk sync longer than the election timeout can start an election with no fault. Replicas are
+  a stall of a majority's disks holds up every commit. Replicas are
   compared only every K records, a strict majority decides (three replicas tolerate one fault,
   and two equal faults outvote a correct replica), the replication port has no authentication,
   and a faulty replica is detected but not proven faulty to a third party. Checkpoints hash the
