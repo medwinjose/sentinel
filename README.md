@@ -10,7 +10,8 @@ SENTINEL has three parts: a matching engine with the replication, consensus and
 Byzantine-fault-tolerant ordering an exchange needs to survive faults; a study of real
 order-book data; and a simulated market with a spoofer, in which a trust-based defence is to be
 tested. The first two have results, below, including the models that failed. **The main
-experiment, whether the defence helps, has not been run.**
+experiment, whether the defence helps, is [planned in full](docs/preregistration.md) and has not
+been run.**
 
 ## Problem
 

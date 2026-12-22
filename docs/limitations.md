@@ -10,7 +10,8 @@ criteria. The [README](../README.md#limitations) has the short version.
   horizon markout was −0.44 ticks per lot.
 - The reactions to the imbalance (θ = 0.5, ψ = 2 ticks) and the regime parameters (γ = 0.1;
   κ = 1.0, 1.0 and 0.05) are stated assumptions, not estimates.
-- The trust weights for displayed depth are shown on 20 pilot seeds only. They discount 15 % of
+- The trust weights for displayed depth are shown on pilot seeds only; the experiment that tests
+  them is [planned](preregistration.md) and has not been run. On the first 20 seeds they discount 15 % of
   honest displayed quantity even without a spoofer; a layer split into 25 orders keeps a mean
   weight of 0.59; and in the market whose honest orders live 0.59 s on average, as in the exchange
   data, layers are trusted more than honest orders. In the standard market a market maker that
@@ -65,8 +66,7 @@ criteria. The [README](../README.md#limitations) has the short version.
   to 150; 49 to 249 by UTC hour) against the market maker's σ² = 1. Its high-frequency returns are
   positively autocorrelated, so the usual model of an efficient price plus independent noise does
   not describe it ([details](empirical-microstructure.md)).
-- No hypothesis, test, sample size or multiple-comparison correction has been fixed; the sweep
-  commands write per-seed outputs only.
+- The `sentinel-sim` sweep commands write per-seed outputs only and test nothing.
 - The engine's arrival parameters are set by hand. On the 12 days of Deribit data, a two-type
   Hawkes model of aggressive orders with a rate per day and hour finds that about 85 % of orders
   follow from earlier orders, almost all of the same side (branching ratio 0.853, 95 % interval
