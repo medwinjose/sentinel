@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `depth-trust --theta` and `--psi`: how strongly the noise trader and the market maker react to
+  the order imbalance.
 - One command that starts the whole exchange as processes on one machine and checks it
   (`engine/crates/cluster`, `docs/cluster.md`, a CI job): three sequencer nodes, three replicas,
   the feed and the simulation's agents, with two nodes killed and one replica wrong on the way.

@@ -6,6 +6,7 @@
 //!     [--first-seed N] [--seeds N] [--steps N] [--threads N]
 //!     [--prior K] [--memory TAU] [--following]
 //!     [--layer-orders N] [--layer-size X] [--layer-distance D] [--spoofer-rate X]
+//!     [--theta X] [--psi X]
 //! ```
 //!
 //! Arms: `ignore` (ψ = 0), `unweighted`, `widening` (unweighted depth, the
@@ -17,7 +18,9 @@
 //!
 //! `--layer-size` and `--spoofer-rate` multiply the standard layer's size and
 //! the spoofer's base arrival rate; `--layer-distance` is in ticks behind the
-//! best price. `--following` uses the configuration whose noise trader follows the price
+//! best price. `--theta` is how strongly the noise trader's crossing orders lean
+//! with the imbalance, `--psi` the market maker's response to it in ticks (0 in
+//! the arm `ignore` whatever it says). `--following` uses the configuration whose noise trader follows the price
 //! in place of the standard one, with its spoofer unchanged. Money is in
 //! ticks × lots. Simulated; no test statistic is computed here.
 
@@ -52,6 +55,8 @@ struct Options {
     layer_size: f64,
     layer_distance: Option<i64>,
     spoofer_rate: f64,
+    theta: Option<f64>,
+    psi: Option<f64>,
     following: bool,
 }
 
@@ -70,6 +75,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
         layer_size: 1.0,
         layer_distance: None,
         spoofer_rate: 1.0,
+        theta: None,
+        psi: None,
         following: false,
     };
     let mut it = args.iter();
@@ -96,6 +103,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--layer-size" => o.layer_size = v.parse().map_err(|e| bad(&e))?,
             "--layer-distance" => o.layer_distance = Some(v.parse().map_err(|e| bad(&e))?),
             "--spoofer-rate" => o.spoofer_rate = v.parse().map_err(|e| bad(&e))?,
+            "--theta" => o.theta = Some(v.parse().map_err(|e| bad(&e))?),
+            "--psi" => o.psi = Some(v.parse().map_err(|e| bad(&e))?),
             _ => return Err(format!("unknown option {flag}")),
         }
     }
@@ -117,6 +126,12 @@ fn parse(args: &[String]) -> Result<Options, String> {
     }
     if o.layer_distance.is_some_and(|d| d < 0) {
         return Err("--layer-distance must be 0 or more".to_string());
+    }
+    if o.theta.is_some_and(|x| !(0.0..=1.0).contains(&x)) {
+        return Err("--theta must be between 0 and 1".to_string());
+    }
+    if o.psi.is_some_and(|x| !(x.is_finite() && x >= 0.0)) {
+        return Err("--psi must be 0 or more".to_string());
     }
     o.threads = o.threads.max(1);
     Ok(o)
@@ -156,7 +171,11 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
         memory_seconds: o.memory,
         record,
     });
+    if let (Some(noise), Some(theta)) = (cfg.noise.as_mut(), o.theta) {
+        noise.imbalance_reaction = theta;
+    }
     if let Some(mm) = cfg.mm.as_mut() {
+        mm.imbalance_weight = o.psi.unwrap_or(mm.imbalance_weight);
         match arm {
             "ignore" => mm.imbalance_weight = 0.0,
             "widening" => mm.trust_modifier_strength = 10.0,
@@ -353,6 +372,26 @@ mod tests {
         assert_eq!(spoofer("--layer-size 0.000001").unwrap().layer_min_qty, 1);
         for bad in ["--layer-size 0", "--spoofer-rate -1", "--layer-distance -1"] {
             assert!(spoofer(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn theta_and_psi_reach_the_noise_trader_and_the_market_maker() {
+        let cfg = |arm: &str, options: &str| {
+            let args = format!("--out runs.csv {options}");
+            let args: Vec<String> = args.split_whitespace().map(String::from).collect();
+            parse(&args).map(|o| config(&o, arm, 1, true, false))
+        };
+        let read = |c: SimConfig| {
+            let theta = c.noise.unwrap().imbalance_reaction;
+            (theta, c.mm.unwrap().imbalance_weight)
+        };
+        assert_eq!(read(cfg("anonymous", "").unwrap()), (0.5, 2.0));
+        assert_eq!(read(cfg("anonymous", "--theta 0.25").unwrap()), (0.25, 2.0));
+        assert_eq!(read(cfg("unweighted", "--psi 4").unwrap()), (0.5, 4.0));
+        assert_eq!(read(cfg("ignore", "--psi 4").unwrap()), (0.5, 0.0));
+        for bad in ["--theta 1.5", "--theta NaN", "--psi -1", "--psi inf"] {
+            assert!(cfg("anonymous", bad).is_err(), "{bad}");
         }
     }
 }
