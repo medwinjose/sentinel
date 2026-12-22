@@ -8,6 +8,7 @@
 
 pub mod book;
 pub mod depth;
+pub mod exec;
 pub mod sim;
 pub mod strategy;
 pub mod tardis;

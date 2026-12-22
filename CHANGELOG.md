@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Execution of parent orders on the backtester (`exec`, commands `execute` and `probe`): a
+  quantity per slot worked by posting at the touch, by crossing, or by crossing when the
+  displayed sizes lean against the order; an exact split of the cost against the mid at the
+  start; the cost of crossing a given size at fixed times.
 - A metrics endpoint for the gateway (`--metrics`) and for the nodes of the replicated sequencer:
   counts and latency histograms in the Prometheus text format, on a loopback address only, off
   by default; traces of a record's stages on every node (`telemetry`, `instruments`,

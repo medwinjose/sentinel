@@ -45,7 +45,8 @@ impl Side {
         }
     }
 
-    fn sign(self) -> i64 {
+    /// +1 for a buy, −1 for a sell.
+    pub fn sign(self) -> i64 {
         match self {
             Side::Buy => 1,
             Side::Sell => -1,

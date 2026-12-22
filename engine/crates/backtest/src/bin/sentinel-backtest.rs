@@ -10,11 +10,17 @@
 //!                            [--strategy join-touch|quote|idle] [--half-spread-ticks X]
 //!                            [--skew-ticks X] [--beta X] [--max-lots N]
 //! sentinel-backtest matching --l2 FILE --trades FILE [--windows-ms 0,1,5,10]
+//! sentinel-backtest execute  --l2 FILE --trades FILE --plan FILE [--lead-us 5000000]
+//!                            [--models ...] [--latencies-us ...] [--window-us N]
+//! sentinel-backtest probe    --l2 FILE --trades FILE --sizes 100,200 [--every-us 60000000]
 //! sentinel-backtest depth    --l2 FILE --trades FILE [--interval-us 100000] [--series-out FILE]
 //! ```
 //!
 //! Every command also takes `--decompress "PROGRAM ARGS"` (default `gzip -dc`) for `.gz`
-//! input. Output is `key=value` text, one line per configuration.
+//! input. Output is `key=value` text, one line per configuration (`execute`: one line per
+//! parent order and configuration). A plan line of `execute` is
+//! `LABEL buy|sell post|cross|lean:THETA START_US SLOT_US Q1,Q2,...`; the lines of a label run
+//! one after another in one simulated exchange and must be in time order.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -24,7 +30,8 @@ use std::process::ExitCode;
 
 use sentinel_backtest::book::{AggressiveEvent, TopRow};
 use sentinel_backtest::depth::{self, DepthSampler};
-use sentinel_backtest::sim::{CancelModel, Contract, SimConfig, Simulator};
+use sentinel_backtest::exec::{Child, DepthProbe, Executor, Outcome, Parent};
+use sentinel_backtest::sim::{CancelModel, Contract, Side, SimConfig, Simulator};
 use sentinel_backtest::strategy::{Idle, JoinTouch, QuoteParams, Quoter};
 use sentinel_backtest::tardis::{L2Reader, Merged, Source, TradeReader};
 use sentinel_backtest::Driver;
@@ -437,6 +444,172 @@ fn cmd_matching(a: &Args) -> Res<()> {
     Ok(())
 }
 
+/// Parent orders of each label, in file order, with the label's child rule.
+fn read_plan(path: &str) -> Res<Vec<(String, Child, Vec<Parent>)>> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut out: Vec<(String, Child, Vec<Parent>)> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let bad = |what: &str| format!("{path}:{}: {what}", n + 1);
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let [label, side, child, start, slot, slots] = f[..] else {
+            return Err(bad("expected six fields"));
+        };
+        let side = match side {
+            "buy" => Side::Buy,
+            "sell" => Side::Sell,
+            _ => return Err(bad("side must be buy or sell")),
+        };
+        let child = match (child, child.strip_prefix("lean:")) {
+            ("post", _) => Child::Post,
+            ("cross", _) => Child::Cross,
+            (_, Some(t)) => match t.parse::<f64>() {
+                Ok(t) if t.is_finite() => Child::Lean(t),
+                _ => return Err(bad("bad lean threshold")),
+            },
+            _ => return Err(bad("child must be post, cross or lean:THETA")),
+        };
+        let parent = Parent {
+            side,
+            start: start.parse().map_err(|_| bad("bad start"))?,
+            slot_us: slot.parse().map_err(|_| bad("bad slot length"))?,
+            slots: slots
+                .split(',')
+                .map(|q| q.parse().map_err(|_| bad("bad quantity")))
+                .collect::<Res<_>>()?,
+        };
+        match out.iter_mut().find(|(l, _, _)| l == label) {
+            Some((_, c, _)) if *c != child => return Err(bad("a label has one child rule")),
+            Some((_, _, ps)) => ps.push(parent),
+            None => out.push((label.to_string(), child, vec![parent])),
+        }
+    }
+    Ok(out)
+}
+
+fn cmd_execute(a: &Args) -> Res<()> {
+    a.check_known(&[
+        "l2",
+        "trades",
+        "plan",
+        "lead-us",
+        "models",
+        "latencies-us",
+        "window-us",
+    ])?;
+    let plan = read_plan(a.need("plan")?)?;
+    let lead_us = a.int("lead-us", 5_000_000)?;
+    let mut sims = Vec::new();
+    let mut rows = Vec::new();
+    for m in a.list("models", "proportional") {
+        for l in a.list("latencies-us", "10000") {
+            let cfg = SimConfig {
+                latency_us: l.parse().map_err(|_| format!("bad latency {l:?}"))?,
+                window_us: a.int("window-us", DEFAULT_WINDOW_US)?,
+                cancel_model: model(&m)?,
+                ..SimConfig::default()
+            };
+            for (label, child, parents) in &plan {
+                let e = Executor::new(parents.clone(), *child, lead_us)
+                    .map_err(|e| format!("{label}: {e}"))?;
+                rows.push((
+                    format!("label={label} model={m} latency_us={}", cfg.latency_us),
+                    parents.clone(),
+                    e.outcomes.clone(),
+                ));
+                sims.push(Simulator::new(cfg, Box::new(e)));
+            }
+        }
+    }
+    let mut stream = open_stream(a)?;
+    let mut d = Driver::new(sims);
+    drive(&mut stream, &mut d, |d| {
+        d.top_rows.clear();
+        d.events.clear();
+        Ok(())
+    })?;
+    let mut w = BufWriter::new(std::io::stdout().lock());
+    for (label, parents, outcomes) in &rows {
+        let outcomes = outcomes.borrow();
+        if outcomes.len() != parents.len() {
+            return Err(format!(
+                "{label}: {} of {} orders finished before the data ended",
+                outcomes.len(),
+                parents.len()
+            ));
+        }
+        for (p, o) in parents.iter().zip(outcomes.iter()) {
+            write_outcome(&mut w, label, p, o).map_err(|e| e.to_string())?;
+        }
+    }
+    w.flush().map_err(|e| e.to_string())
+}
+
+/// `fills` holds `market orders since the start:quantity:m|t` per fill.
+fn write_outcome(w: &mut impl Write, label: &str, p: &Parent, o: &Outcome) -> std::io::Result<()> {
+    let fills: Vec<String> = o
+        .fills
+        .iter()
+        .map(|f| {
+            let kind = if f.maker { 'm' } else { 't' };
+            format!("{}:{}:{kind}", f.market_orders, f.qty)
+        })
+        .collect();
+    writeln!(
+        w,
+        "{label} sign={} start={} qty={} arrival={} maker_qty={} taker_qty={} open={} timing={} maker_spread={} taker_spread={} open_spread={} shortfall={} done_at={} fills={}",
+        p.side.sign(),
+        o.start,
+        o.qty,
+        o.arrival,
+        o.maker_qty,
+        o.taker_qty,
+        o.open,
+        o.timing,
+        o.maker_spread,
+        o.taker_spread,
+        o.open_spread,
+        o.shortfall(),
+        o.done_at,
+        fills.join(";")
+    )
+}
+
+fn cmd_probe(a: &Args) -> Res<()> {
+    a.check_known(&["l2", "trades", "sizes", "every-us"])?;
+    a.need("sizes")?;
+    let sizes: Vec<i64> = a
+        .list("sizes", "")
+        .iter()
+        .map(|q| match q.parse() {
+            Ok(q) if q > 0 => Ok(q),
+            _ => Err(format!("bad size {q:?}")),
+        })
+        .collect::<Res<_>>()?;
+    let every_us = a.int("every-us", 60_000_000)?;
+    if every_us <= 0 {
+        return Err("--every-us must be positive".into());
+    }
+    let probe = DepthProbe::new(every_us, &sizes);
+    let out = probe.rows.clone();
+    let mut stream = open_stream(a)?;
+    let mut d = Driver::new(vec![Simulator::new(SimConfig::default(), Box::new(probe))]);
+    drive(&mut stream, &mut d, |d| {
+        d.top_rows.clear();
+        d.events.clear();
+        Ok(())
+    })?;
+    for r in out.borrow().iter() {
+        println!(
+            "qty={} samples={} short={} cost_usd={:e}",
+            r.qty, r.samples, r.short, r.cost
+        );
+    }
+    Ok(())
+}
+
 fn joined<T: std::fmt::Display>(v: impl IntoIterator<Item = T>) -> String {
     v.into_iter()
         .map(|x| x.to_string())
@@ -506,6 +679,8 @@ fn main() -> ExitCode {
         "replay" => cmd_replay(&a),
         "run" => cmd_run(&a),
         "matching" => cmd_matching(&a),
+        "execute" => cmd_execute(&a),
+        "probe" => cmd_probe(&a),
         "depth" => cmd_depth(&a),
         c => Err(format!("unknown command {c:?}")),
     });
