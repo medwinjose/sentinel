@@ -54,6 +54,11 @@ handle credentials.
   interpreter such as Python lets any local process run code as the user who started the worker.
   Start workers only while an experiment runs. The shared folder is trusted; its files are
   checked against accidental damage only ([docs/scheduler.md](docs/scheduler.md)).
+- The one-command cluster (`engine/crates/cluster`) starts the parts above as processes on loopback
+  ports it finds free, without authentication, for as long as its scenario runs. Its nodes also
+  serve their committed log, orders and prices included, to any local process that connects to
+  their tail port; no other program opens one. It writes under a folder of its own in the system's
+  temporary directory, removed after a run that passes ([docs/cluster.md](docs/cluster.md)).
 - No other Rust code opens a network connection or a port.
 - `analysis/sentinel_analysis/data/fetch_binance_l2.py` reads Binance's public market-data REST
   endpoints (one Python test calls it).

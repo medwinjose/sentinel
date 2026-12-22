@@ -295,5 +295,6 @@ The time to answer at a fixed request rate is in
   that follow the committed log. The publisher and replicas are not members of the cluster: they
   are fed what the simulation sees committed, not by a node over the network, and the replicas'
   links do not lose messages. The TCP layer is tested only by the loopback tests.
-- The gateway binary does not start a cluster; the cluster is used by the tests, the campaign
+- The gateway binary does not start a cluster. One command starts one with everything around it
+  ([cluster.md](cluster.md)); otherwise the cluster is used by the tests, the campaign
   and the measurement tool.

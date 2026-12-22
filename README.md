@@ -67,8 +67,10 @@ graph LR
 
 The gateway, simulation and backtester are separate programs today: the simulation calls the
 book directly, or runs its agents as clients of one gateway and its feed on a simulated network
-([docs/network-clients.md](docs/network-clients.md)); the gateway binary starts neither the
-replicas nor the consensus cluster, which run as libraries with their own tests and benchmarks.
+([docs/network-clients.md](docs/network-clients.md)). One command starts the replicated exchange,
+its replicas, its feed and the agents as processes on one machine and checks a run with failures
+([docs/cluster.md](docs/cluster.md)); the gateway binary itself starts neither replicas nor a
+cluster.
 
 | Topic | Page |
 |---|---|
@@ -77,7 +79,7 @@ replicas nor the consensus cluster, which run as libraries with their own tests 
 | Metrics, traces and latency | [observability](docs/observability.md) |
 | Experiments that survive lost workers and wrong results | [scheduler](docs/scheduler.md) |
 | Fuzzing, and clients that flood or do not read | [fuzzing](docs/fuzzing.md) |
-| Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
+| Agreement under crashes and under lying replicas; everything started at once | [consensus](docs/consensus.md) · [bft](docs/bft.md) · [cluster](docs/cluster.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, trust weights, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [execution-schedules](docs/execution-schedules.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
@@ -97,6 +99,7 @@ Seeded simulation unless marked otherwise; timings are from one laptop.
 | How long does an order take through the replicated exchange? | Median 2.2 ms with 3 nodes and 2.9 ms with 5 at 200 requests per second, every record on disk at a majority before the answer; 99th percentile about 3 to 4 ms in runs without a disk stall and 87 to 174 ms in runs with one. Pooled, within the objectives set beforehand. One gateway without a log: 0.04 and 0.15 ms at 5,000 per second ([observability](docs/observability.md)) |
 | What if replicas lie? | In 270 runs with up to f of 3f + 1 replicas faulty, no two correct replicas disagreed, every faulty replica that left evidence was excluded, and no correct one was. It costs about 190 to 360 times the processor time of the crash-tolerant version ([bft](docs/bft.md)) |
 | What survives a crash? | A log cut at each of 17,084 byte offsets recovered exactly the records before the cut, and each of 8,508 single-bit flips was reported ([durability](docs/durability.md)) |
+| Does it hold together as real processes? | One command starts three nodes, three replicas, the feed and the agents, kills two nodes and corrupts a replica on the way: in 20 of 20 runs on Windows and 10 of 10 on Linux the agents' results equalled a run without a network, the nodes' logs were equal, and the wrong replica was found and rebuilt ([cluster](docs/cluster.md)) |
 | Can an experiment outlive the processes that run it? | In 600 runs of the experiment scheduler with crashes, partitions and stalled workers, every job ended with its right result. In half of them one of five workers returned wrong results; it was found out each time, with one job in five given to two workers. As real processes: a network training whose worker was killed twice ended with the same predictions as an uninterrupted one ([scheduler](docs/scheduler.md)) |
 | How fast is the matching engine? | Median 56 to 72 ns per operation, 99th percentile 94 to 243 ns, 16.2 to 16.5 million operations per second on a mixed load, in-process under Linux (WSL2) ([benchmarks](docs/benchmarks.md)) |
 
@@ -146,7 +149,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 471 Rust tests (and two longer checks run by name) and 376 Python tests: unit, property-based, differential (the book
+- **Tests:** 476 Rust tests (and two longer checks run by name) and 376 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
@@ -157,8 +160,8 @@ move on ([details](docs/fi2010-benchmark.md)).
 - **Determinism:** a 500-seed sweep is byte-identical on Windows and Linux and with 1, 7 or 12
   threads.
 - **CI:** formatting, Clippy with warnings denied (no `unwrap`, `expect` or `panic!` outside
-  tests), all tests, the Kani proofs, one pass of each benchmark, and a documentation check that
-  rejects unsupported wording.
+  tests), all tests, the Kani proofs, one pass of each benchmark, the whole exchange run with
+  killed nodes, and a documentation check that rejects unsupported wording.
 
 What each check covers, and the bugs planted to test it: [docs/testing.md](docs/testing.md).
 
@@ -173,7 +176,10 @@ cd sentinel/engine
 cargo build --workspace
 cargo test --workspace
 cargo run --release -p sentinel-agents --bin sentinel-sim -- run --seed 42 --steps 5000
+cargo run --release -p sentinel-cluster
 ```
+
+The last command runs the whole exchange with failures for up to a minute and prints its checks.
 
 `sentinel-sim sweep --out sweep.csv` runs three parameter regimes for 500 seeds each, with the
 trust modifier off and at `s = 10`, and writes one row per seed; `phase-boundary` does the same
@@ -225,9 +231,8 @@ Planned:
    better. As a detector the anonymous score flags 92 % of the standard spoofer's orders and 4.5 %
    of honest ones, but 14 % of a layer split into 25 orders and 21 % of a patient spoofer's
    ([details](docs/depth-trust.md)).
-2. The agents as clients of the replicated exchange (today of one gateway), and one command
-   that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
-   ([docs/risk.md](docs/risk.md)) and are off until switched on.
+2. A page that collects every quantitative result. Pre-trade risk limits and a kill switch exist
+   in the gateway ([docs/risk.md](docs/risk.md)) and are off until switched on.
 
 ## Limitations
 
