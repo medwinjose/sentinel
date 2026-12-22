@@ -693,3 +693,45 @@ fn every_sync_policy_keeps_every_property() {
         assert!(r.passed(), "{policy:?}: {}", show(&r));
     }
 }
+
+#[test]
+fn a_leader_refuses_a_logon_only_once_a_majority_confirms_that_it_leads() {
+    let mut net = Net::new(3);
+    net.elect(1);
+    // Cut off, node 1 still leads as far as it knows. A client that was
+    // answered by its successor knows more reports than node 1 has.
+    let now = net.now;
+    let logon = ClientMsg::Logon {
+        client_id: 1,
+        next_seq: 6,
+        last_received: 5,
+        heartbeat_ms: 1_000,
+    };
+    let before = net.released.len();
+    net.nodes.get_mut(&1).unwrap().on_connect(9, now);
+    let a = net
+        .nodes
+        .get_mut(&1)
+        .unwrap()
+        .on_data(9, &logon.encode(), now);
+    net.take(1, a);
+    assert_eq!(net.nodes[&1].role(), Role::Leader);
+    assert_eq!(net.released.len(), before, "nobody confirmed it");
+    // Its followers hold the record: it does lead, and the refusal stands.
+    net.pump(|_, _, _| true);
+    let sent: Vec<ServerMsg> = net.released[before..]
+        .iter()
+        .filter_map(|(_, _, o)| match o {
+            Output::Send(_, b) => ServerMsg::decode(content(b)).ok(),
+            Output::Close(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        vec![ServerMsg::Logout {
+            reason: LogoutReason::BadLogon,
+            leader_port: 0
+        }]
+    );
+    assert_eq!(net.released.len(), before + 2, "then the connection closes");
+}

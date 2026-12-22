@@ -381,6 +381,15 @@ fn snap_file(s: &Snap) -> Vec<u8> {
     encode_snapshot(s.index, &payload)
 }
 
+/// Whether the output tells a client that its logon does not fit the state.
+fn refuses_logon(o: &Output) -> bool {
+    let refusal = ServerMsg::Logout {
+        reason: LogoutReason::BadLogon,
+        leader_port: 0,
+    };
+    matches!(o, Output::Send(_, bytes) if *bytes == refusal.encode())
+}
+
 /// The newest snapshot that checks out and decodes.
 fn newest_snapshot<S: Storage>(
     storage: &S,
@@ -903,6 +912,16 @@ impl<S: Storage> Node<S> {
                 });
             }
             if !self.append_local(records) {
+                return out;
+            }
+            self.applied = self.last_index();
+        }
+        // A client that knows more than this node is refused, but the node
+        // may lead no more without having heard of it: the refusal waits
+        // for a record of its own, which only the real leader commits.
+        if outputs.iter().any(refuses_logon) {
+            let noop = Record::noop(self.last_index() + 1, self.term);
+            if !self.append_local(vec![noop]) {
                 return out;
             }
             self.applied = self.last_index();
