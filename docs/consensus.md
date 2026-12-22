@@ -265,6 +265,8 @@ is being flushed, which Windows held up for as long as 217 ms in a run with a co
 With only the first moved, 9 of 20 runs still had an election; with the first two, 4 of 20. The
 lowest rates are runs in which the disk itself stalled, which every arrangement pays for.
 
+The table was measured before a thread per client took over the writing of answers; with 3 nodes
+that version answers 5 to 8 % more requests per second ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
 The time to answer at a fixed request rate is in
 [observability.md](observability.md#latency-objectives).
 
@@ -284,6 +286,9 @@ The time to answer at a fixed request rate is in
   written on the protocol thread, and encoding a snapshot's state takes that thread 20 to 40 ms
   at a median (84 ms at most) for the 5 to 13 MB states of the throughput runs.
 - All nodes run on one machine on loopback addresses; the measurements are of one laptop.
+- A node serves at most 64 clients at once. Its port for other nodes accepts any number of
+  connections. A client that sends without pause can load the nodes so much that they elect a new
+  leader when the disk work runs on the protocol thread ([fuzzing.md](fuzzing.md)).
 - The simulation covers the sequencer cluster, its clients, and a feed publisher and replicas
   that follow the committed log. The publisher and replicas are not members of the cluster: they
   are fed what the simulation sees committed, not by a node over the network, and the replicas'

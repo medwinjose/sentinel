@@ -46,6 +46,10 @@ build, all nodes on one SSD). Six runs of 20 s per row, in two passes of opposit
 The medians repeat between passes to within about a tenth. The 99th percentiles do not: they come
 from stalls that hit some runs and not others, and depend on this disk.
 
+These delays were measured before a thread per client took over the writing of answers, which
+added about 0.25 ms to the median ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
+The study below uses the delays as measured.
+
 ## The exchange's delay in the simulation
 
 The agents trade as network clients ([network-clients.md](network-clients.md)), each 1 ms from the

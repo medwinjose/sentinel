@@ -20,7 +20,8 @@ The binary prints the address it listens on and runs until stopped. A Rust clien
 | `protocol` | Message types, the binary encoding and decoding, and a buffer that cuts a byte stream into frames. |
 | `exchange` | The order book with the gateway's bookkeeping: exchange order ids, each client's order ids, match ids, and the reports each request produces. |
 | `gateway` | The session layer as a state machine without input or output: it takes bytes and the time from a connection and returns frames to send and connections to close. Logon, sequence numbers, duplicates, heartbeats, timeouts and replay live here. |
-| `server` | Threads and sockets: an acceptor, one reader thread per connection, and one core thread that owns the gateway and writes every response. |
+| `server` | Threads and sockets: an acceptor, a reader and a writer thread per connection, and one core thread that owns the gateway and hands every response to its writer. |
+| `intake`, `outbox` | What one connection may have waiting for the core, and what may wait to be written to it ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)). |
 | `client` | A blocking client that logs on, numbers its requests, keeps those not yet confirmed, and resends them after a reconnect. |
 
 Because the gateway does no input or output itself, its tests drive it with byte strings and
@@ -144,7 +145,8 @@ cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0
   the later messages and asks for the missing range. The server answers with those messages if it
   still holds them, otherwise with a snapshot of every level, numbered as of the last message
   published. A subscriber asks again after 50 ms without an answer, and asks for a snapshot after
-  three unanswered requests or when it holds more than 10,000 messages ahead of a gap. Duplicates
+  three unanswered requests or when it holds more than 10,000 messages ahead of a gap, of which it
+  keeps the newest. It puts together at most 8 snapshots at a time. Duplicates
   are ignored; snapshot levels carry their index, so a snapshot is complete when all its levels
   have arrived in any order, and one older than the subscriber's book is ignored.
 - **Fan-out.** Each subscriber has its own writer thread and a bounded queue (4,096 batches by
@@ -163,15 +165,17 @@ cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0
 - A subscriber too slow for the load falls behind again and again: it recovers under load, but
   is in step only part of the time (measured in [observability.md](observability.md#feed-recovery-under-load)).
   There is no authentication on the feed either.
-- The record of reports per client, the set of used client order ids and the inbound queue are
-  held in memory and are not bounded. Without a log directory a restart loses every session and
+- The record of reports per client and the set of used client order ids are held in memory and
+  are not bounded. A client that reads its reports too slowly is disconnected and gets the rest
+  at its next logon ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)). Without a log directory a restart loses every session and
   the book; with one (`--wal`), every applied request is logged before its reports are sent and
   the state is recovered at start ([durability.md](durability.md)). Per-client limits and the kill
   switch are in [risk.md](risk.md); they are off by default, and the rate is counted in requests,
   not seconds.
 - There is no authentication: any local process can log on as any client id, the operator's
   included.
-- Latency through the gateway has not been measured.
+- Latency through the gateway was measured on one laptop over loopback only
+  ([observability.md](observability.md#latency-objectives)).
 
 ## Tests
 

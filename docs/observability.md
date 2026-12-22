@@ -29,7 +29,7 @@ sending happen on the endpoint's threads. No dashboard or collector is included.
 | `feed_published_total` | counter | Market-data messages published once |
 | `feed_queued_total`, `feed_dropped_total`, `feed_answers_total`, `feed_overrun_total` | counter | Per subscriber and summed: messages queued, messages dropped at a full queue, answers to requests, subscribers closed with too many answers unread |
 | `log_records_total`, `log_syncs_total` | counter | Write-ahead log |
-| `stage_seconds{stage}` | histogram | For each batch of received bytes that applied a request: `queue` (waiting for the core), `apply`, `log` (append and sync), `send` (writing its outputs), `total` |
+| `stage_seconds{stage}` | histogram | For each batch of received bytes that applied a request: `queue` (waiting for the core), `apply`, `log` (append and sync), `send` (handing its outputs to the clients' writer threads), `total` |
 
 **A node of the replicated sequencer** (`sentinel_node_…`, one endpoint per node when the cluster
 is started with `Observe { metrics: true, .. }`):
@@ -42,7 +42,7 @@ is started with `Observe { metrics: true, .. }`):
 | `snapshots_total`, `installs_sent_total`, `installs_taken_total` | counter | Snapshots written, sent to a follower, taken over from a leader |
 | `messages_sent_total`, `messages_dropped_total` | counter | Messages to other nodes, and those dropped at a full queue |
 | `step_seconds`, `queue_seconds`, `sync_seconds` | histogram | One step of the core thread; an event waiting for it; a sync on the sync thread |
-| `commit_seconds`, `request_seconds` | histogram | On the leader: from appending a batch to its commit; from receiving it to writing its reports |
+| `commit_seconds`, `request_seconds` | histogram | On the leader: from appending a batch to its commit; from receiving it to handing its reports to the clients' writer threads |
 
 Histogram buckets are 1, 2 and 5 times each power of ten from 1 µs to 5 s.
 
@@ -65,15 +65,18 @@ TCP, every node's log on the same SSD:
 
 | Setting | Requests per second | Median: objective | measured | 99th percentile: objective | measured | 99.9th | Longest |
 |---|---|---|---|---|---|---|---|
-| 3 nodes, every record synced | 200 | 15 ms | 1.90 ms | 100 ms | 61.6 ms | 168 ms | 265 ms |
-| 5 nodes, every record synced | 200 | 25 ms | 2.75 ms | 150 ms | 98.0 ms | 211 ms | 266 ms |
-| 3 nodes, synced every 16 records | 1,000 | 15 ms | 6.02 ms | 60 ms | 10.2 ms | 11.5 ms | 35.7 ms |
-| One gateway, no log | 5,000 | 1 ms | 0.031 ms | 5 ms | 0.158 ms | 0.63 ms | 5.5 ms |
+| 3 nodes, every record synced | 200 | 15 ms | 2.18 ms | 100 ms | 3.15 ms | 186 ms | 283 ms |
+| 5 nodes, every record synced | 200 | 25 ms | 2.92 ms | 150 ms | 101 ms | 224 ms | 284 ms |
+| 3 nodes, synced every 16 records | 1,000 | 15 ms | 6.12 ms | 60 ms | 10.4 ms | 13.2 ms | 41.8 ms |
+| One gateway, no log | 5,000 | 1 ms | 0.038 ms | 5 ms | 0.151 ms | 0.48 ms | 4.1 ms |
 
-All four are met. An earlier version, which still wrote to the log on the protocol thread, missed
-the first one (99th percentile 111 ms). In the first two rows the 99th percentile comes from disk
-stalls, which occurred in 2 of the 5 runs each; in the runs without one it is 2.6 ms with 3 nodes
-and 3.5 to 3.7 ms with 5. It therefore depends on this disk more than on the program.
+All four are met. An early version, which still wrote to the log on the protocol thread, missed
+the first one (99th percentile 111 ms). In the first two rows the 99th percentile depends on disk
+stalls, which occurred in 1 of the 5 runs with 3 nodes and 3 of the 5 with 5; it is 87 to 174 ms in
+those runs and 2.8 to 3.8 ms in the others. When the version before this one was measured, with
+stalls in 2 of 5 runs each, the pooled figures were 61.6 and 98.0 ms. They say more about this disk
+than about the program. That version, whose core thread wrote to the clients itself, had medians of
+1.90, 2.75, 6.02 and 0.031 ms.
 
 ```
 cargo run --release -p sentinel-gateway --bin consensus_bench -- latency --nodes 3 --rate 200 --clients 2 --runs 5 --seconds 20

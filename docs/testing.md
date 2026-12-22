@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 400 Rust tests (and two longer checks run by name) and 357 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 424 Rust tests (and two longer checks run by name) and 357 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -140,6 +140,14 @@ put into the code or a specification on purpose, one at a time, to see whether a
   synthetic files whose derivative feature shows the next move a target from the input's own
   sample leaks while the gapped one does not; each of 30 bugs planted there made a test fail
   ([details](fi2010-benchmark.md)).
+- **Hostile input.** Seven coverage-guided fuzz targets drive the message decoders, the gateway's
+  sessions, the feed client, log recovery, the state decoder, the replication and consensus frames
+  and the metrics endpoint, and check properties besides not crashing. On the code as it was
+  they found four overflows and a decoder that accepted states no gateway writes, each fixed and
+  given an ordinary test; afterwards each ran for an hour without a failure. Tests over loopback TCP check that a client that floods
+  or never reads its reports holds up nobody else. Each of 16 bugs planted for the targets was
+  found, 4 of them only after the target was improved, and each of 43 in the parsers' limits, the
+  queues and the network runners made a test fail ([details](fuzzing.md)).
 - **Agents as network clients.** With every latency 0, the whole result of a run equals the
   in-process run's on 82 runs (20 seeds of each of four configurations, and the two
   fingerprint runs), with every request sent as protocol bytes, no report or feed message out
@@ -170,5 +178,5 @@ put into the code or a specification on purpose, one at a time, to see whether a
   heap allocation in a counted run ([details](benchmarks.md)).
 - **CI.** On each push and pull request: `rustfmt`, `clippy` with warnings as errors (denying
   `unwrap`, `expect` and `panic!` outside tests), the Rust and Python tests, one pass of each
-  benchmark, and `scripts/check-docs.sh`, which rejects unsupported performance or result wording
+  benchmark, a build of the fuzz targets, and `scripts/check-docs.sh`, which rejects unsupported performance or result wording
   and internal labels.

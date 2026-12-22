@@ -14,8 +14,10 @@ handle credentials.
   only processes on the same machine can connect. It has no authentication: any local process can
   log on as any client id, including the operator id that may kill and resume other clients when
   per-client risk limits are configured ([docs/risk.md](docs/risk.md); the limits are off by
-  default). Its per-client records and inbound queue are held in memory without a
-  bound, so a local client can exhaust memory. With `--wal DIR` it writes a log of every applied
+  default). Its per-client records are held in memory without a bound, so a
+  local client can exhaust memory by sending requests for long enough; what one connection can
+  have waiting, in either direction, is bounded, and the code that reads bytes from clients,
+  peers and files is fuzzed ([docs/fuzzing.md](docs/fuzzing.md)). With `--wal DIR` it writes a log of every applied
   request and snapshots of its state to DIR, without a bound on their size; the files are
   checksummed against accidental corruption but neither encrypted nor authenticated, so anyone
   who can write to DIR can change the state the gateway recovers
@@ -37,7 +39,8 @@ handle credentials.
   for the same kind of metrics endpoint, which also serves the times (no contents) of traced
   records. Messages between nodes
   carry checksums but are not authenticated: any local process that can reach a node's port can
-  send it votes and records. Its measurement tool writes logs only under a directory it creates in
+  send it votes and records. A node serves at most 64 clients at once; connections to its port for
+  peers are not limited. Its measurement tool writes logs only under a directory it creates in
   the system's temporary directory and removes it afterwards ([docs/consensus.md](docs/consensus.md)).
 - The Byzantine-fault-tolerant ordering (`engine/crates/bft`) opens no port: it runs only in a
   seeded simulation. Its messages are signed with Ed25519 (`ed25519-dalek`, with strict

@@ -121,7 +121,9 @@ criteria. The [README](../README.md#limitations) has the short version.
   a commit synced on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency was
   measured on one laptop over loopback only, at fixed request rates
   ([docs/observability.md](observability.md#latency-objectives)); its metrics endpoint has no
-  authentication and no collector or alerting is included.
+  authentication and no collector or alerting is included. A client next to one that floods the
+  gateway is served, but waits behind up to 64 pieces of the other's input
+  ([docs/fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
 - The pre-trade limits count a client's order rate in exchange requests, not in seconds (the log
   carries no time), do not distinguish instruments, and trust the operator client id, which is
   not authenticated. They are off unless switched on, and the replicas and any recovery must run

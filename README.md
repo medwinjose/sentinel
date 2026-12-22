@@ -75,6 +75,7 @@ replicas nor the consensus cluster, which run as libraries with their own tests 
 | Every component, and the simulation in detail | [architecture](docs/architecture.md) |
 | Network protocol, risk checks, log, replicas | [protocol](docs/protocol.md) · [risk](docs/risk.md) · [durability](docs/durability.md) · [replication](docs/replication.md) |
 | Metrics, traces and latency | [observability](docs/observability.md) |
+| Fuzzing, and clients that flood or do not read | [fuzzing](docs/fuzzing.md) |
 | Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
@@ -92,7 +93,7 @@ Seeded simulation unless marked otherwise; timings are from one laptop.
 | Do nodes agree when leaders crash, links partition and messages are lost? | Yes in all 300 runs with a sync on every batch (200 with 3 nodes, 100 with 5) and in the same 300 with a sync every 16 records: no two nodes committed different records, and every acknowledged request was applied once ([consensus](docs/consensus.md)) |
 | Do clients see a consistent exchange? | In 600 further runs with skewed clocks and resent requests, every client history was linearizable against a model written apart from the engine |
 | How long does failover take? | Median 203 ms with 3 nodes and 200 ms with 5, over loopback TCP, 50 runs each |
-| How long does an order take through the replicated exchange? | Median 1.9 ms and 99th percentile 62 ms with 3 nodes (2.8 and 98 ms with 5) at 200 requests per second, every record on disk at a majority before the answer; within the objectives set beforehand. One gateway without a log: 0.03 and 0.16 ms at 5,000 per second ([observability](docs/observability.md)) |
+| How long does an order take through the replicated exchange? | Median 2.2 ms with 3 nodes and 2.9 ms with 5 at 200 requests per second, every record on disk at a majority before the answer; 99th percentile about 3 to 4 ms in runs without a disk stall and 87 to 174 ms in runs with one. Pooled, within the objectives set beforehand. One gateway without a log: 0.04 and 0.15 ms at 5,000 per second ([observability](docs/observability.md)) |
 | What if replicas lie? | In 270 runs with up to f of 3f + 1 replicas faulty, no two correct replicas disagreed, every faulty replica that left evidence was excluded, and no correct one was. It costs about 190 to 360 times the processor time of the crash-tolerant version ([bft](docs/bft.md)) |
 | What survives a crash? | A log cut at each of 17,084 byte offsets recovered exactly the records before the cut, and each of 8,508 single-bit flips was reported ([durability](docs/durability.md)) |
 | How fast is the matching engine? | Median 56 to 72 ns per operation, 99th percentile 94 to 243 ns, 16.2 to 16.5 million operations per second on a mixed load, in-process under Linux (WSL2) ([benchmarks](docs/benchmarks.md)) |
@@ -143,9 +144,11 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 400 Rust tests (and two longer checks run by name) and 357 Python tests: unit, property-based, differential (the book
+- **Tests:** 424 Rust tests (and two longer checks run by name) and 357 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
+- **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
+  or a file; what they found is fixed and has a test each ([details](docs/fuzzing.md)).
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
   divergence check, with behaviours of the book's specification replayed through the Rust code;
   Kani proofs of the book's queues and of matching within a price level.
@@ -255,6 +258,7 @@ The full list, with figures: [docs/limitations.md](docs/limitations.md).
 | `engine/crates/metrics` | Markouts and exact P&L attribution |
 | `engine/crates/netsim` | The agents as clients of the gateway and feed |
 | `engine/crates/ffi` | C interface used from Python |
+| `engine/fuzz` | Fuzz targets (Linux, nightly) |
 | `analysis` | Data pipeline, estimators, model fits |
 | `spec` | TLA+ specifications and exported traces |
 | `docs` | One page per topic, figures, result files |
