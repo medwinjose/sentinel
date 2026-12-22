@@ -662,3 +662,24 @@ fn aggressor_signs_follow_the_incoming_side() {
         assert!(s.len() as u64 <= r.stats.trades);
     }
 }
+
+/// The market maker's markout split by counterparty adds up to the whole.
+#[test]
+fn the_markout_by_counterparty_sums_to_the_market_makers() {
+    for seed in 7500..7520 {
+        let r = run(&SimConfig::standard(seed, 4_000));
+        let mm = r.mm.unwrap();
+        let by = &mm.markout_by_counterparty;
+        let fills: Vec<_> = by.iter().map(|(id, m)| (*id, m.fills)).collect();
+        assert_eq!(fills, mm.fills_by_counterparty, "seed {seed}");
+        let sum = |f: fn(&sentinel_agents::mm_metrics::MarkoutSummary) -> f64| {
+            by.iter().map(|(_, m)| f(m)).sum::<f64>()
+        };
+        // Sums of multiples of half a tick: exact.
+        assert_eq!(sum(|m| m.matured_quantity), mm.markout.matured_quantity);
+        assert_eq!(sum(|m| m.effective_spread), mm.markout.effective_spread);
+        assert_eq!(sum(|m| m.adverse_selection), mm.markout.adverse_selection);
+        assert_eq!(sum(|m| m.realised_spread), mm.markout.realised_spread);
+        assert!(by.len() >= 2);
+    }
+}

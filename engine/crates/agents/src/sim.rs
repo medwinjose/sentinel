@@ -611,6 +611,8 @@ pub struct MmSummary {
     pub mean_effective_gamma: f64,
     /// Number of fills of the market maker's orders, by counterparty.
     pub fills_by_counterparty: Vec<(AgentId, u64)>,
+    /// `markout` split by who traded with the market maker.
+    pub markout_by_counterparty: Vec<(AgentId, MarkoutSummary)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -944,6 +946,8 @@ struct Simulation<'v, V: Venue> {
     mm_maker_fills: u64,
     mm_taker_fills: u64,
     markout: MarkoutTracker,
+    /// The same fills, one tracker per counterparty.
+    counterparty_markout: Vec<MarkoutTracker>,
     inventory_risk: InventoryRisk,
     /// The market maker's position as the exchange's fills give it.
     mm_position: i64,
@@ -1160,6 +1164,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
             mm_maker_fills: 0,
             mm_taker_fills: 0,
             markout: MarkoutTracker::new(horizon),
+            counterparty_markout: (0..AGENT_SLOTS)
+                .map(|_| MarkoutTracker::new(horizon))
+                .collect(),
             inventory_risk: InventoryRisk::default(),
             mm_position: 0,
             view_mid: [INITIAL_MID; AGENT_SLOTS],
@@ -1219,7 +1226,11 @@ impl<'v, V: Venue> Simulation<'v, V> {
     fn deliver(&mut self, due_us: u64) {
         self.now = due_us as f64 / 1_000_000.0;
         self.markout.advance(self.now, self.current_mid);
-        for t in self.agent_markout.iter_mut() {
+        for t in self
+            .agent_markout
+            .iter_mut()
+            .chain(self.counterparty_markout.iter_mut())
+        {
             t.advance(self.now, self.current_mid);
         }
         self.sample_gap(self.now, false);
@@ -1254,7 +1265,11 @@ impl<'v, V: Venue> Simulation<'v, V> {
         self.now = micros(time) as f64 / 1_000_000.0;
         // Fills due before this event are marked at the mid that held until now.
         self.markout.advance(self.now, self.current_mid);
-        for t in self.agent_markout.iter_mut() {
+        for t in self
+            .agent_markout
+            .iter_mut()
+            .chain(self.counterparty_markout.iter_mut())
+        {
             t.advance(self.now, self.current_mid);
         }
         self.sample_gap(self.now, false);
@@ -1479,8 +1494,12 @@ impl<'v, V: Venue> Simulation<'v, V> {
             }
             if self.mm.is_some() {
                 // `current_mid` is still the mid from before this fill's event.
-                self.markout
-                    .record_fill(self.now, f.side, f.price, f.quantity, self.current_mid);
+                for t in [
+                    &mut self.markout,
+                    &mut self.counterparty_markout[slot(f.counterparty)],
+                ] {
+                    t.record_fill(self.now, f.side, f.price, f.quantity, self.current_mid);
+                }
                 self.mm_position += match f.side {
                     Side::Bid => f.quantity as i64,
                     Side::Ask => -(f.quantity as i64),
@@ -1579,6 +1598,13 @@ impl<'v, V: Venue> Simulation<'v, V> {
             .filter(|(i, t)| *i != MM_ID as usize && t.fills() > 0)
             .map(|(i, t)| (i as AgentId, t.clone().finish(self.now, self.current_mid)))
             .collect();
+        let markout_by_counterparty = self
+            .counterparty_markout
+            .into_iter()
+            .enumerate()
+            .filter(|(_, t)| t.fills() > 0)
+            .map(|(i, t)| (i as AgentId, t.finish(self.now, self.current_mid)))
+            .collect();
         let markout = self.markout.finish(self.now, self.current_mid);
         let inventory_risk = self.inventory_risk.finish(self.now);
         let mm = self.mm.as_ref().map(|mm| {
@@ -1615,6 +1641,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
                     .filter(|(_, &n)| n > 0)
                     .map(|(i, &n)| (i as AgentId, n))
                     .collect(),
+                markout_by_counterparty,
             }
         });
         let trust_scores = self
