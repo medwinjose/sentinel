@@ -30,6 +30,12 @@ jobs:
       working-directory: ./engine
       run: cargo test --workspace
 
+    - name: Fuzz targets are formatted and build
+      working-directory: ./engine/fuzz
+      run: |
+        cargo fmt -- --check
+        cargo check --locked --all-targets
+
     - name: Run each order book benchmark once
       working-directory: ./engine
       run: cargo bench -p sentinel-core --bench lob_benchmark -- --test

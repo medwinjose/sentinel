@@ -344,6 +344,26 @@ pub struct Page {
     pub traces: Option<Arc<TraceRing>>,
 }
 
+impl Page {
+    /// The whole response to a request with this head.
+    pub fn answer(&self, head: &[u8]) -> Vec<u8> {
+        let line = head.split(|b| *b == b'\r').next().unwrap_or_default();
+        let line = String::from_utf8_lossy(line);
+        let mut words = line.split(' ');
+        let (method, path) = (words.next(), words.next());
+        let known = match (path, &self.traces) {
+            (Some("/metrics"), _) => Some(self.registry.render()),
+            (Some("/trace"), Some(t)) => Some(t.csv()),
+            _ => None,
+        };
+        match (method, known) {
+            (Some("GET"), Some(body)) => response("200 OK", "", &body),
+            (_, Some(_)) => response("405 Method Not Allowed", "Allow: GET\r\n", "GET only\n"),
+            (_, None) => response("404 Not Found", "", "try /metrics\n"),
+        }
+    }
+}
+
 /// Bytes of a request read, at most.
 const MAX_REQUEST: usize = 8 << 10;
 /// Time a client has to send its request and to take the answer.
@@ -472,22 +492,7 @@ fn answer(mut stream: TcpStream, page: &Page) {
             return;
         }
         Some(Err(())) => response("431 Request Header Fields Too Large", "", "too large\n"),
-        Some(Ok(head)) => {
-            let line = head.split(|b| *b == b'\r').next().unwrap_or_default();
-            let line = String::from_utf8_lossy(line);
-            let mut words = line.split(' ');
-            let (method, path) = (words.next(), words.next());
-            let known = match (path, &page.traces) {
-                (Some("/metrics"), _) => Some(page.registry.render()),
-                (Some("/trace"), Some(t)) => Some(t.csv()),
-                _ => None,
-            };
-            match (method, known) {
-                (Some("GET"), Some(body)) => response("200 OK", "", &body),
-                (_, Some(_)) => response("405 Method Not Allowed", "Allow: GET\r\n", "GET only\n"),
-                (_, None) => response("404 Not Found", "", "try /metrics\n"),
-            }
-        }
+        Some(Ok(head)) => page.answer(&head),
     };
     let deadline = Instant::now() + PATIENCE;
     let mut rest = bytes.as_slice();

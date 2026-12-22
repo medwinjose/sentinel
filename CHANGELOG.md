@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Fuzz targets for everything in the gateway crate that reads bytes from a client, a peer or a
+  file (`engine/fuzz`, `docs/fuzzing.md`), built on CI.
 - A study of what the exchange's answer delay and a trader's latency cost a market maker:
   `consensus_bench latency` saves the measured delays (`--quantiles`, `--series`), the networked
   venue can hold the exchange's outputs for such delays (`NetConfig::exchange_delay`),

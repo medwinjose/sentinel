@@ -1,0 +1,73 @@
+[package]
+name = "sentinel-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+libfuzzer-sys = "0.4"
+sentinel-core = { path = "../crates/core" }
+sentinel-gateway = { path = "../crates/gateway" }
+
+# Not a member of the engine's workspace: it needs nightly and is built only by
+# cargo-fuzz.
+[workspace]
+
+[profile.release]
+debug = 1
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "messages"
+path = "fuzz_targets/messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gateway"
+path = "fuzz_targets/gateway.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "feed_client"
+path = "fuzz_targets/feed_client.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "log_files"
+path = "fuzz_targets/log_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "state"
+path = "fuzz_targets/state.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "replica"
+path = "fuzz_targets/replica.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http"
+path = "fuzz_targets/http.rs"
+test = false
+doc = false
+bench = false

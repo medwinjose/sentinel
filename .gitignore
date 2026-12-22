@@ -1,5 +1,9 @@
 # Rust
 /engine/target/
+/engine/fuzz/target/
+/engine/fuzz/corpus/
+/engine/fuzz/artifacts/
+/engine/fuzz/coverage/
 **/*.rs.bk
 *.proptest-regressions
 
