@@ -1,0 +1,79 @@
+{
+  "host": "Windows-11-10.0.26300-SP0",
+  "workers": 8,
+  "rounds": 5,
+  "cases": {
+    "moments": {
+      "jobs": 48,
+      "results_equal": true,
+      "seconds": {
+        "process pool": [
+          48.145,
+          49.406,
+          50.402,
+          48.481,
+          49.325
+        ],
+        "bare processes": [
+          67.576,
+          69.095,
+          67.602,
+          70.564,
+          68.402
+        ],
+        "scheduler, every record": [
+          71.835,
+          70.299,
+          72.054,
+          77.095,
+          73.355
+        ],
+        "scheduler, every 16": [
+          71.04,
+          70.566,
+          72.489,
+          76.503,
+          73.789
+        ]
+      },
+      "median": {
+        "process pool": 49.325,
+        "bare processes": 68.402,
+        "scheduler, every record": 72.054,
+        "scheduler, every 16": 72.489
+      }
+    },
+    "small": {
+      "jobs": 400,
+      "results_equal": true,
+      "seconds": {
+        "bare processes": [
+          2.218,
+          1.92,
+          1.953,
+          2.254,
+          2.055
+        ],
+        "scheduler, every record": [
+          10.897,
+          7.685,
+          8.684,
+          9.007,
+          8.786
+        ],
+        "scheduler, every 16": [
+          7.214,
+          7.434,
+          7.282,
+          9.026,
+          8.03
+        ]
+      },
+      "median": {
+        "bare processes": 2.055,
+        "scheduler, every record": 8.786,
+        "scheduler, every 16": 7.434
+      }
+    }
+  }
+}

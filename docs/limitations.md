@@ -143,6 +143,9 @@ criteria. The [README](../README.md#limitations) has the short version.
   simulation it sent about 6 to 10 times as many messages between replicas per request as the
   crash-tolerant sequencer and needed about 190 to 360 times its processor time, mostly
   signature checks ([details](bft.md#measurements)).
+- The experiment scheduler has run on one machine only and has no authentication. It relies on
+  jobs that repeat exactly, finds a worker that returns wrong results only through the jobs it
+  repeats, and trusts its nodes ([docs/scheduler.md](scheduler.md#limits)).
 - The replication library runs behind a single sequencer, which is a single point of failure;
   the replicated sequencer removes it but tolerates only nodes that stop, not nodes that lie,
   has fixed members, its leader may not compact its log under a steady stream of requests, and

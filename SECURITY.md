@@ -47,6 +47,13 @@ handle credentials.
   verification) and its checkpoints hashed with SHA-256 (`sha2`). The simulation derives every
   replica's and client's key from the run's seed, so its keys are not secret; there is no key
   management, and the keys and members are fixed ([docs/bft.md](docs/bft.md)).
+- The experiment scheduler (`engine/crates/jobs`, binary `sentinel-jobs`) runs its nodes on
+  loopback ports only, without authentication: any local process that can reach one can submit
+  jobs, or register as a worker and return results. A worker therefore starts only the programs
+  named on its command line (`--allow`), but with any arguments and environment, so allowing an
+  interpreter such as Python lets any local process run code as the user who started the worker.
+  Start workers only while an experiment runs. The shared folder is trusted; its files are
+  checked against accidental damage only ([docs/scheduler.md](docs/scheduler.md)).
 - No other Rust code opens a network connection or a port.
 - `analysis/sentinel_analysis/data/fetch_binance_l2.py` reads Binance's public market-data REST
   endpoints (one Python test calls it).

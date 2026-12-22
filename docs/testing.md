@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 446 Rust tests (and two longer checks run by name) and 360 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 470 Rust tests (and two longer checks run by name) and 366 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -68,6 +68,13 @@ put into the code or a specification on purpose, one at a time, to see whether a
   (all 17,960 single-bit flips of one frame, and 1 % or 10 % of frames at random) are never
   applied; a crashed replica rejoins by state transfer or by replay. Each of 12 bugs planted in
   the checks and the rebuild made a test fail ([details](replication.md)).
+- **Experiment scheduler.** The job table is checked by hand-worked cases and by random requests in
+  any order, after each of which its own invariants, an auditor written apart from it, and the
+  encoding of every message and of the state must hold. 600 seeded runs of the whole cluster with
+  faults, half of them with a worker that returns wrong results, broke no rule, and tests kill
+  real workers, leaders and drivers. Of 38 bugs planted in it, 35 were caught and three
+  needed a further test each
+  ([details](scheduler.md)).
 - **Leader failover.** In 200 seeded simulated runs with 3 nodes and 100 with 5 (2,000 requests
   each; leader crashes at four phases of a commit, follower crashes, partitions, 10 % of messages
   lost, 5 % duplicated, reordering), no two nodes committed different records, no term had two
