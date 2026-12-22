@@ -363,6 +363,11 @@ def _run_job(args) -> np.ndarray:
     return run_sums(r)
 
 
+def run_seeds(seeds, steps: int, preset: str, params: dict) -> np.ndarray:
+    """The piece sums of a run per seed: a job for the scheduler."""
+    return np.array([_run_job((s, steps, preset, params)) for s in seeds])
+
+
 class Simulator:
     """Simulated piece sums for parameter values, with a pool kept across calls."""
 

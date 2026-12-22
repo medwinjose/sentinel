@@ -18,6 +18,7 @@ pub mod consensus_observers;
 pub mod consensus_sim;
 pub mod exchange;
 pub mod feed;
+pub mod follow;
 pub mod gateway;
 pub mod instruments;
 pub mod intake;

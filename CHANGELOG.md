@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A fault-tolerant scheduler for experiments (`engine/crates/jobs`, binary `sentinel-jobs`,
+  `sentinel_analysis.scheduler`): a replicated job table with leases, retries, checkpoints handed
+  on to the next worker, and repeated jobs that find out a worker returning wrong results; a
+  seeded fault simulation with an independent auditor (`jobs_campaign`); `docs/scheduler.md`.
 - Trust weights for displayed depth (`depth_trust`): each resting order counted by how likely
   orders like it are to stay, from an anonymous order feed; a score without order sizes and one
   from owner ids beside it; a spoofer that splits its layer (`layer_orders`); the `depth-trust`

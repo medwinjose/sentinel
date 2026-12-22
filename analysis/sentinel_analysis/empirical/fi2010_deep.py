@@ -284,6 +284,15 @@ def run_job(
     return out.name
 
 
+def scheduled_job(npy: str, layout: str, fold: int, k: int, device: str = "cuda") -> dict:
+    """``run_job`` as a job for the scheduler: its checkpoints are in the
+    folder the scheduler hands on, and the time it took is left out."""
+    name = run_job(Path(npy), Path(layout), Path("checkpoint"), fold, k, device)
+    rec = json.loads((Path("checkpoint") / name).read_text(encoding="utf-8"))
+    del rec["seconds"]
+    return rec
+
+
 def run_all(npy: Path, layout_path: Path, work: Path, device: str = "cuda") -> None:
     for fold in sorted(FOLDS, reverse=True):
         for k in HORIZONS:

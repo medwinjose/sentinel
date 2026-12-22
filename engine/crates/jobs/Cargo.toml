@@ -1,0 +1,15 @@
+[package]
+name = "sentinel-jobs"
+version = "0.1.0"
+edition = "2021"
+description = "Fault-tolerant scheduler for experiments: a job table on the replicated sequencer, workers and drivers"
+
+[dependencies]
+sentinel-gateway = { path = "../gateway" }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+proptest = "1.5.0"
+
+[lints]
+workspace = true

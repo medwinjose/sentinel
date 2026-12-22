@@ -844,6 +844,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sentinel-jobs"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "sentinel-gateway",
+ "sha2",
+]
+
+[[package]]
 name = "sentinel-metrics"
 version = "0.1.0"
 dependencies = [
