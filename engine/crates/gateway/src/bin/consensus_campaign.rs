@@ -6,12 +6,15 @@
 //! consensus_campaign [--nodes N] [--seeds FIRST..LAST] [--requests R]
 //!                    [--policy always|every16|never] [--threads T]
 //!                    [--skew S] [--resend-all P] [--no-history-check]
+//!                    [--deferred-sync]
 //!                    [--subscribers F] [--replicas R] [--hash-every K]
 //!
 //! `--requests` is per client (four clients). `--skew` sets the nodes' clock
 //! skew (rates in [1 − S, 1 + S]); `--resend-all` the share of logons after
 //! which a client resends every unanswered request. Each run's client history is checked for
-//! linearizability unless `--no-history-check` is given. `--subscribers` and
+//! linearizability unless `--no-history-check` is given. With `--deferred-sync`
+//! the nodes sync their logs beside their protocol work, on a simulated
+//! disk with delays and stalls. `--subscribers` and
 //! `--replicas` run a feed publisher with F subscribers and R
 //! divergence-checking replicas on the committed log (checkpoint every K
 //! records); each run then also checks their final state, and the summary
@@ -37,6 +40,7 @@ struct Args {
     skew: f64,
     resend_all: f64,
     check_history: bool,
+    deferred_sync: bool,
     subscribers: u32,
     replicas: u32,
     hash_every: u64,
@@ -53,6 +57,7 @@ fn parse() -> Result<Args, String> {
         skew: 0.0,
         resend_all: 0.0,
         check_history: true,
+        deferred_sync: false,
         subscribers: 0,
         replicas: 0,
         hash_every: 50,
@@ -61,6 +66,10 @@ fn parse() -> Result<Args, String> {
     while let Some(flag) = it.next() {
         if flag == "--no-history-check" {
             a.check_history = false;
+            continue;
+        }
+        if flag == "--deferred-sync" {
+            a.deferred_sync = true;
             continue;
         }
         let value = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -167,6 +176,7 @@ fn main() -> ExitCode {
                 cfg.clock_skew = args.skew;
                 cfg.resend_all = args.resend_all;
                 cfg.check_history = args.check_history;
+                cfg.deferred_sync = args.deferred_sync;
                 cfg.observers.subscribers = args.subscribers;
                 cfg.observers.replicas = args.replicas;
                 cfg.observers.hash_every = args.hash_every;
@@ -239,6 +249,15 @@ fn main() -> ExitCode {
         results.iter().map(|r| r.check_us / 1_000).max(),
         sum(&|r| r.duplicate_resends),
     );
+    if args.deferred_sync {
+        eprintln!(
+            "deferred syncs: {} finished, {} snapshot files written; {} jobs stalled, {} void",
+            sum(&|r| r.syncs),
+            sum(&|r| r.snapshot_files),
+            sum(&|r| r.sync_stalls),
+            sum(&|r| r.syncs_void),
+        );
+    }
     let seen: Vec<_> = results
         .iter()
         .filter_map(|r| r.observers.as_ref())

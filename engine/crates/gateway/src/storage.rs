@@ -185,6 +185,16 @@ impl MemStorage {
         );
     }
 
+    /// Makes the first `len` bytes of a file durable: a sync that was asked
+    /// for when the file held that many bytes and finishes only now.
+    pub fn sync_to(&mut self, name: &str, len: u64) {
+        if let Some(f) = self.files.get_mut(name) {
+            let len = usize::try_from(len).unwrap_or(usize::MAX);
+            f.durable = f.durable.max(len.min(f.data.len()));
+            self.syncs += 1;
+        }
+    }
+
     /// A file's content, if it exists.
     pub fn get(&self, name: &str) -> Option<&[u8]> {
         self.files.get(name).map(|f| f.data.as_slice())

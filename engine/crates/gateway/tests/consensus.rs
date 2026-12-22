@@ -7,15 +7,16 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use sentinel_gateway::consensus::{Action, Msg, Node, NodeConfig, Role};
+use sentinel_gateway::consensus::{Action, Msg, Node, NodeConfig, Role, SnapshotJob};
 use sentinel_gateway::consensus_sim::{run, SimConfig, SimReport};
-use sentinel_gateway::gateway::{ConnId, GatewayConfig, Output};
+use sentinel_gateway::exchange::Exchange;
+use sentinel_gateway::gateway::{ConnId, Gateway, GatewayConfig, Output};
 use sentinel_gateway::protocol::{
     content, ClientMsg, FrameBuffer, LogoutReason, Request, ServerMsg, SIDE_BID,
 };
 use sentinel_gateway::snapshot::state_hash;
-use sentinel_gateway::storage::MemStorage;
-use sentinel_gateway::wal::{Record, SyncPolicy};
+use sentinel_gateway::storage::{MemStorage, Storage};
+use sentinel_gateway::wal::{Record, SyncJob, SyncPolicy};
 
 // ---------------------------------------------------------------------------
 // A cluster driven by hand: messages are queued and delivered on request.
@@ -25,6 +26,8 @@ struct Net {
     queue: VecDeque<(u32, u32, Msg)>,
     /// Client outputs released, by node: (index, output).
     released: Vec<(u32, u64, Output)>,
+    /// Syncs the nodes asked for and that have not been carried out.
+    jobs: Vec<(u32, SyncJob)>,
     now: u64,
 }
 
@@ -59,6 +62,7 @@ impl Net {
             nodes: (1..=n).map(|i| (i, node(i, n))).collect(),
             queue: VecDeque::new(),
             released: Vec::new(),
+            jobs: Vec::new(),
             now: 0,
         }
     }
@@ -68,6 +72,8 @@ impl Net {
             match a {
                 Action::Send(to, m) => self.queue.push_back((from, to, m)),
                 Action::Client { index, output } => self.released.push((from, index, output)),
+                Action::Sync(job) => self.jobs.push((from, job)),
+                Action::Snapshot(_) => {}
             }
         }
     }
@@ -692,6 +698,301 @@ fn every_sync_policy_keeps_every_property() {
         let r = run(c);
         assert!(r.passed(), "{policy:?}: {}", show(&r));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Syncs carried out by the caller
+
+fn deferred(id: u32, n: u32, policy: SyncPolicy) -> Node<MemStorage> {
+    let mut c = config(id, n);
+    c.deferred_sync = true;
+    c.policy = policy;
+    Node::recover(c, GatewayConfig::default(), MemStorage::new(), 0).unwrap()
+}
+
+fn append(term: u64, prev: (u64, u64), entries: Vec<Record>) -> Msg {
+    Msg::Append {
+        term,
+        prev_index: prev.0,
+        prev_term: prev.1,
+        commit: 0,
+        entries,
+    }
+}
+
+fn jobs(actions: &[Action]) -> Vec<SyncJob> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Sync(j) => Some(j.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The indices acknowledged to node 2.
+fn acked(actions: &[Action]) -> Vec<u64> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Send(
+                2,
+                Msg::AppendReply {
+                    ok: true, index, ..
+                },
+            ) => Some(*index),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_follower_acknowledges_records_only_when_their_sync_is_done() {
+    let mut n = deferred(1, 3, SyncPolicy::Always);
+    let a = n.on_message(2, append(1, (0, 0), vec![Record::noop(1, 1)]), 1);
+    assert_eq!(acked(&a), [0], "nothing durable yet");
+    let first = jobs(&a);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].through, 1);
+    let held = n.storage().get(&first[0].file).unwrap().len();
+    assert_eq!(first[0].bytes, held as u64);
+    // Records that arrive meanwhile wait for the next job.
+    let more = vec![Record::noop(2, 1), Record::noop(3, 1)];
+    let a = n.on_message(2, append(1, (1, 1), more), 2);
+    assert_eq!(acked(&a), [0]);
+    assert!(jobs(&a).is_empty(), "one job at a time");
+    assert!(jobs(&n.on_tick(100)).is_empty(), "nor from the timer");
+    let now = n.storage().get(&first[0].file).unwrap().len();
+    assert_eq!(now, held, "nothing is written to a file being flushed");
+    let a = n.on_synced(&first[0], Ok(()), 101);
+    assert_eq!(acked(&a), [1], "the first job covers record 1 only");
+    assert_eq!(n.durable_index(), 1);
+    let second = jobs(&a);
+    assert_eq!((second.len(), second[0].through), (1, 3));
+    assert!(second[0].bytes > first[0].bytes);
+    let a = n.on_synced(&second[0], Ok(()), 102);
+    assert_eq!(acked(&a), [3]);
+    assert_eq!(n.durable_index(), 3);
+    assert!(jobs(&a).is_empty(), "nothing left to sync");
+}
+
+#[test]
+fn a_leader_counts_its_own_record_only_when_its_sync_is_done() {
+    let mut net = Net::new(3);
+    for (id, n) in net.nodes.iter_mut() {
+        *n = deferred(*id, 3, SyncPolicy::Always);
+    }
+    net.timeout(1);
+    net.pump(|_, to, _| to != 3);
+    assert_eq!(net.nodes[&1].role(), Role::Leader);
+    let finish = |net: &mut Net, id: u32| {
+        let i = net.jobs.iter().position(|(n, _)| *n == id).unwrap();
+        let (_, job) = net.jobs.remove(i);
+        let now = net.now;
+        let a = net.nodes.get_mut(&id).unwrap().on_synced(&job, Ok(()), now);
+        net.take(id, a);
+        net.pump(|_, to, _| to != 3);
+    };
+    finish(&mut net, 2);
+    assert_eq!(net.nodes[&2].durable_index(), 1);
+    assert_eq!(net.nodes[&1].commit_index(), 0, "one durable copy of three");
+    finish(&mut net, 1);
+    assert_eq!(net.nodes[&1].commit_index(), 1, "two of three");
+}
+
+#[test]
+fn a_sync_of_records_that_were_replaced_makes_nothing_durable() {
+    let mut n = deferred(1, 3, SyncPolicy::Always);
+    let a = n.on_message(3, append(1, (0, 0), vec![Record::noop(1, 1)]), 1);
+    let done = jobs(&a).remove(0);
+    let two = vec![Record::noop(2, 1), Record::noop(3, 1)];
+    let a = n.on_synced(&done, Ok(()), 2);
+    assert!(jobs(&a).is_empty());
+    let stale = jobs(&n.on_message(3, append(1, (1, 1), two), 3)).remove(0);
+    assert_eq!(stale.through, 3);
+    // A new leader replaces records 2 and 3 while their sync runs.
+    let other = vec![Record::noop(2, 2), Record::noop(3, 2)];
+    let a = n.on_message(2, append(2, (1, 1), other), 4);
+    assert_eq!(acked(&a), [1]);
+    assert!(!n.sync_is_current(&stale));
+    let a = n.on_synced(&stale, Ok(()), 5);
+    assert_eq!(n.durable_index(), 1, "the new records are not durable");
+    assert!(acked(&a).is_empty());
+    let next = jobs(&a).remove(0);
+    assert_eq!(acked(&n.on_synced(&next, Ok(()), 6)), [3]);
+}
+
+#[test]
+fn a_failed_sync_stops_the_node_unless_nothing_waits_for_it() {
+    let mut n = deferred(1, 3, SyncPolicy::Always);
+    let a = n.on_message(3, append(1, (0, 0), vec![Record::noop(1, 1)]), 1);
+    let job = jobs(&a).remove(0);
+    // The record is replaced; the old sync's failure no longer matters.
+    let a = n.on_message(2, append(2, (0, 0), vec![Record::noop(1, 2)]), 2);
+    assert!(jobs(&a).is_empty());
+    let a = n.on_synced(&job, Err("gone".into()), 3);
+    assert_eq!(n.failure(), None);
+    let job = jobs(&a).remove(0);
+    let a = n.on_synced(&job, Err("disk".into()), 4);
+    assert!(a.is_empty());
+    assert!(n.failure().unwrap().contains("disk"));
+    assert_eq!(n.durable_index(), 0);
+}
+
+#[test]
+fn deferred_syncs_follow_the_policy() {
+    let mut n = deferred(1, 3, SyncPolicy::EveryN(4));
+    let three = (1..=3).map(|i| Record::noop(i, 1)).collect();
+    assert!(jobs(&n.on_message(2, append(1, (0, 0), three), 1)).is_empty());
+    let a = n.on_message(2, append(1, (3, 1), vec![Record::noop(4, 1)]), 2);
+    assert_eq!(jobs(&a)[0].through, 4, "at the fourth record");
+    n.on_synced(&jobs(&a)[0], Ok(()), 3);
+    n.on_message(2, append(1, (4, 1), vec![Record::noop(5, 1)]), 4);
+    assert!(jobs(&n.on_tick(11)).is_empty(), "interval not over");
+    assert_eq!(jobs(&n.on_tick(12))[0].through, 5, "by the timer");
+}
+
+#[test]
+fn clusters_with_deferred_syncs_keep_every_property() {
+    let (mut stalls, mut files) = (0, 0);
+    for seed in 1..=6 {
+        for (nodes, policy) in [(3, SyncPolicy::Always), (5, SyncPolicy::EveryN(16))] {
+            let mut c = small(seed, nodes);
+            c.deferred_sync = true;
+            c.policy = policy;
+            c.clock_skew = 0.05;
+            c.resend_all = 0.5;
+            let r = run(c);
+            assert!(r.passed(), "{}", show(&r));
+            assert!(r.syncs > 100 && r.syncs_void > 0, "{} syncs", r.syncs);
+            files += r.snapshot_files;
+            stalls += r.sync_stalls;
+        }
+    }
+    assert!(stalls > 0 && files > 0);
+}
+
+fn snapshot_jobs(actions: &[Action]) -> Vec<SnapshotJob> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Snapshot(j) => Some(j.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A follower that has committed records 1 to 8, in small segments, with a
+/// snapshot due every 4 records and handed to the caller.
+fn with_a_snapshot_out() -> (Node<MemStorage>, SnapshotJob) {
+    let mut c = config(1, 3);
+    c.deferred_sync = true;
+    c.snapshot_every = 4;
+    c.segment_bytes = 64;
+    let mut n = Node::recover(c, GatewayConfig::default(), MemStorage::new(), 0).unwrap();
+    let mut snapshots = Vec::new();
+    for i in 1..=8 {
+        let m = Msg::Append {
+            term: 1,
+            prev_index: i - 1,
+            prev_term: u64::from(i > 1),
+            commit: i,
+            entries: vec![Record::noop(i, 1)],
+        };
+        let a = n.on_message(2, m, i);
+        snapshots.extend(snapshot_jobs(&a));
+        for j in jobs(&a) {
+            n.storage_mut().sync_to(&j.file, j.bytes);
+            n.on_synced(&j, Ok(()), i);
+        }
+    }
+    assert_eq!(n.commit_index(), 8);
+    assert_eq!(snapshots.len(), 1, "one at a time");
+    (n, snapshots.remove(0))
+}
+
+fn files(n: &Node<MemStorage>, prefix: &str) -> usize {
+    let names = n.storage().list().unwrap();
+    names.iter().filter(|f| f.starts_with(prefix)).count()
+}
+
+#[test]
+fn a_log_is_compacted_only_when_the_snapshot_that_covers_it_is_written() {
+    let (mut n, job) = with_a_snapshot_out();
+    assert_eq!(job.index(), 4);
+    let segments = files(&n, "wal-");
+    assert!(segments >= 4);
+    assert_eq!((n.base_index(), files(&n, "snap-")), (0, 0));
+    // A crash now recovers from the whole log.
+    let image = n.storage().crash(|_, _| 0);
+    let mut c = config(1, 3);
+    c.segment_bytes = 64;
+    let back = Node::recover(c, GatewayConfig::default(), image, 0).unwrap();
+    assert_eq!(back.last_index(), 8);
+    job.write(n.storage_mut()).unwrap();
+    let a = n.on_snapshot_written(&job, Ok(()), 9);
+    assert!(n.base_index() >= 3, "base {}", n.base_index());
+    assert!(files(&n, "wal-") < segments);
+    assert_eq!(files(&n, "snap-"), 1);
+    // Four more records are committed already: the next one is due.
+    assert_eq!(snapshot_jobs(&a)[0].index(), 8);
+    assert_eq!(n.stats().snapshots, 1);
+}
+
+#[test]
+fn a_snapshot_written_late_does_not_replace_a_newer_one() {
+    let (mut n, job) = with_a_snapshot_out();
+    // The leader's snapshot at 50 arrives while the node's own is written.
+    let state = Gateway::new(GatewayConfig::default(), Exchange::new()).encode_state();
+    let install = Msg::Install {
+        term: 1,
+        index: 50,
+        index_term: 1,
+        state,
+    };
+    n.on_message(2, install, 9);
+    assert_eq!((n.commit_index(), n.base_index()), (50, 50));
+    job.write(n.storage_mut()).unwrap();
+    n.on_snapshot_written(&job, Ok(()), 10);
+    assert_eq!(n.failure(), None);
+    assert_eq!((n.commit_index(), n.base_index()), (50, 50));
+    let next = Msg::Append {
+        term: 2,
+        prev_index: 50,
+        prev_term: 1,
+        commit: 50,
+        entries: vec![Record::noop(51, 2)],
+    };
+    n.on_message(3, next, 11);
+    // It comes to lead and loses its leadership: the state is rebuilt from
+    // the newest snapshot, which the log continues.
+    n.on_tick(1_000);
+    let term = n.term();
+    n.on_message(
+        3,
+        Msg::VoteReply {
+            term,
+            granted: true,
+        },
+        1_001,
+    );
+    assert_eq!(n.role(), Role::Leader);
+    let later = Msg::Vote {
+        term: term + 1,
+        last_index: 0,
+        last_term: 0,
+    };
+    n.on_message(3, later, 1_002);
+    assert_eq!(n.failure(), None);
+    assert_eq!((n.role(), n.applied_index()), (Role::Follower, 50));
+}
+
+#[test]
+fn a_snapshot_that_cannot_be_written_stops_the_node() {
+    let (mut n, job) = with_a_snapshot_out();
+    n.on_snapshot_written(&job, Err("disk".into()), 9);
+    assert!(n.failure().unwrap().contains("disk"));
+    assert_eq!(n.base_index(), 0);
 }
 
 #[test]

@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::consensus::{Action, Msg, Node, NodeConfig, Role};
+use crate::consensus::{Action, Msg, Node, NodeConfig, Role, SnapshotJob};
 use crate::consensus_observers::{ObserverConfig, ObserverReport, Observers};
 use crate::exchange::Exchange;
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
@@ -28,7 +28,7 @@ use crate::protocol::{
 };
 use crate::snapshot::state_hash;
 use crate::storage::MemStorage;
-use crate::wal::{Record, SyncPolicy};
+use crate::wal::{Record, SyncJob, SyncPolicy};
 
 /// Settings of one simulated run.
 #[derive(Clone, Debug)]
@@ -79,6 +79,14 @@ pub struct SimConfig {
     /// the gateway must ignore as duplicates); otherwise it resends from
     /// the number the server expects.
     pub resend_all: f64,
+    /// The nodes hand their syncs to the simulated disk and go on; each
+    /// finishes after a delay drawn from `sync_ms`, or from
+    /// `sync_stall_ms` with probability `sync_stall`. Off: a sync takes no
+    /// time.
+    pub deferred_sync: bool,
+    pub sync_ms: (u64, u64),
+    pub sync_stall_ms: (u64, u64),
+    pub sync_stall: f64,
     /// A feed publisher with subscribers and divergence-checking replicas
     /// following the committed log (off by default).
     pub observers: ObserverConfig,
@@ -113,6 +121,10 @@ impl SimConfig {
             check_history: true,
             history_limit: 5_000_000,
             resend_all: 0.0,
+            deferred_sync: false,
+            sync_ms: (1, 10),
+            sync_stall_ms: (200, 600),
+            sync_stall: 0.02,
             observers: ObserverConfig::default(),
         }
     }
@@ -173,6 +185,13 @@ pub struct SimReport {
     /// Requests resent below the number the server expected (duplicates
     /// the gateway must ignore).
     pub duplicate_resends: u64,
+    /// Syncs the simulated disk finished, those that found their node
+    /// crashed or their records removed, and the stalled ones.
+    pub syncs: u64,
+    pub syncs_void: u64,
+    pub sync_stalls: u64,
+    /// Snapshot files the simulated disk wrote.
+    pub snapshot_files: u64,
     /// What the observers did, when they ran.
     pub observers: Option<ObserverReport>,
     /// Everything that did not hold; empty for a passing run.
@@ -211,12 +230,35 @@ impl Rng {
 #[derive(Clone, Debug)]
 enum Ev {
     Tick,
-    Peer { from: u32, to: u32, bytes: Vec<u8> },
-    ToNode { conn: ConnId, bytes: Vec<u8> },
-    ToClient { conn: ConnId, output: Output },
+    Peer {
+        from: u32,
+        to: u32,
+        bytes: Vec<u8>,
+    },
+    ToNode {
+        conn: ConnId,
+        bytes: Vec<u8>,
+    },
+    ToClient {
+        conn: ConnId,
+        output: Output,
+    },
     Fault,
     Restart(u32),
     Heal,
+    /// The disk finished a node's sync; `life` is the node's start it was
+    /// asked in.
+    Synced {
+        node: u32,
+        life: u64,
+        job: SyncJob,
+    },
+    /// It finished writing a node's snapshot file.
+    Snapshot {
+        node: u32,
+        life: u64,
+        job: SnapshotJob,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,6 +355,10 @@ struct Sim {
     step: u64,
     /// Per node: clock rate and offset.
     clocks: BTreeMap<u32, (f64, u64)>,
+    /// Draws the syncs' delays, apart from the run's generator.
+    disk_rng: Rng,
+    /// Per node: how often it was started.
+    lives: BTreeMap<u32, u64>,
     obs: Option<Observers>,
 }
 
@@ -369,6 +415,7 @@ impl Sim {
             c.order_ports = ports.clone();
             c.seed = rng.next();
             c.keep_committed = true;
+            c.deferred_sync = cfg.deferred_sync;
             // A new node's storage is empty, so recovery cannot fail.
             let start = clocks.get(&id).map_or(0, |c| c.1);
             if let Ok(n) = Node::recover(c.clone(), gw_cfg, MemStorage::new(), start) {
@@ -416,6 +463,7 @@ impl Sim {
                 cfg.delay_ms,
             )
         });
+        let disk_rng = Rng(cfg.seed ^ 0xD15C_0F5E_ED5E_ED11);
         Self {
             cfg,
             gw_cfg,
@@ -441,6 +489,8 @@ impl Sim {
             hash: 0xcbf2_9ce4_8422_2325,
             step: 0,
             clocks,
+            disk_rng,
+            lives: BTreeMap::new(),
             obs,
         }
     }
@@ -495,6 +545,14 @@ impl Sim {
         for a in actions {
             match a {
                 Action::Send(to, msg) => self.send_peer(node, to, &msg),
+                Action::Sync(job) => {
+                    let (at, life) = self.disk(node);
+                    self.at(at, Ev::Synced { node, life, job });
+                }
+                Action::Snapshot(job) => {
+                    let (at, life) = self.disk(node);
+                    self.at(at, Ev::Snapshot { node, life, job });
+                }
                 Action::Client { index, output } => {
                     self.report.outputs += 1;
                     if index > commit {
@@ -618,6 +676,7 @@ impl Sim {
         match Node::recover(cfg, self.gw_cfg, storage, t) {
             Ok(n) => {
                 self.nodes.insert(id, n);
+                *self.lives.entry(id).or_default() += 1;
             }
             Err(e) => self.violation(format!("node {id} did not recover: {e}")),
         }
@@ -1063,6 +1122,54 @@ impl Sim {
         self.after_node(to, actions);
     }
 
+    /// When the disk finishes a job node `id` gives it now, and the life
+    /// the node is in.
+    fn disk(&mut self, id: u32) -> (u64, u64) {
+        let range = if self.disk_rng.chance(self.cfg.sync_stall) {
+            self.report.sync_stalls += 1;
+            self.cfg.sync_stall_ms
+        } else {
+            self.cfg.sync_ms
+        };
+        let delay = self.disk_rng.range(range.0, range.1);
+        let life = self.lives.get(&id).copied().unwrap_or(0);
+        (self.now + delay, life)
+    }
+
+    /// The disk finished a snapshot's file: it is there as a whole, unless
+    /// the node crashed since.
+    fn snapshot_done(&mut self, id: u32, life: u64, job: &SnapshotJob) {
+        let same = self.lives.get(&id).copied().unwrap_or(0) == life;
+        let t = self.local(id);
+        let Some(n) = self.nodes.get_mut(&id).filter(|_| same) else {
+            self.report.syncs_void += 1;
+            return;
+        };
+        self.report.snapshot_files += 1;
+        let done = job.write(n.storage_mut()).map_err(|e| e.to_string());
+        let actions = n.on_snapshot_written(job, done, t);
+        self.after_node(id, actions);
+    }
+
+    /// The disk finished a sync: the bytes the file held when it was asked
+    /// for are durable, unless the node crashed or cut its log since.
+    fn sync_done(&mut self, id: u32, life: u64, job: &SyncJob) {
+        self.report.syncs += 1;
+        let same = self.lives.get(&id).copied().unwrap_or(0) == life;
+        let t = self.local(id);
+        let Some(n) = self.nodes.get_mut(&id).filter(|_| same) else {
+            self.report.syncs_void += 1;
+            return;
+        };
+        if n.sync_is_current(job) {
+            n.storage_mut().sync_to(&job.file, job.bytes);
+        } else {
+            self.report.syncs_void += 1;
+        }
+        let actions = n.on_synced(job, Ok(()), t);
+        self.after_node(id, actions);
+    }
+
     /// After a node's step: observe it, and if a crash after commit is
     /// armed and the step releases a report, crash the leader before it
     /// leaves.
@@ -1125,6 +1232,16 @@ impl Sim {
             Ev::Fault => fnv(&mut h, b"f"),
             Ev::Restart(i) => fnv(&mut h, &[b'r', *i as u8]),
             Ev::Heal => fnv(&mut h, b"h"),
+            Ev::Synced { node, life, job } => {
+                fnv(&mut h, &[b's', *node as u8]);
+                fnv(&mut h, &life.to_le_bytes());
+                fnv(&mut h, &job.through.to_le_bytes());
+            }
+            Ev::Snapshot { node, life, job } => {
+                fnv(&mut h, &[b'n', *node as u8]);
+                fnv(&mut h, &life.to_le_bytes());
+                fnv(&mut h, &job.index().to_le_bytes());
+            }
         }
         self.hash = h;
     }
@@ -1168,6 +1285,8 @@ impl Sim {
                     }
                 }
                 Ev::Heal => self.blocked.clear(),
+                Ev::Synced { node, life, job } => self.sync_done(node, life, &job),
+                Ev::Snapshot { node, life, job } => self.snapshot_done(node, life, &job),
             }
             if let Some(o) = self.obs.as_mut() {
                 o.advance(self.now, self.faulting, &self.committed);

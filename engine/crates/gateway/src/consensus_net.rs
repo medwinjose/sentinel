@@ -267,6 +267,8 @@ fn core(
         }
         for a in actions {
             match a {
+                // Asked for only with `NodeConfig::deferred_sync`.
+                Action::Sync(_) | Action::Snapshot(_) => {}
                 Action::Send(to, msg) => {
                     if let Some(q) = outboxes.get(&to) {
                         // A full queue drops the message, as a lossy link would.

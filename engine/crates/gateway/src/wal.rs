@@ -420,6 +420,20 @@ fn scan_from<S: Storage + ?Sized>(
     })
 }
 
+/// A sync of the log to be carried out by the caller (deferred mode): make
+/// the first `bytes` bytes of `file` durable, then report it with
+/// [`Wal::synced`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncJob {
+    pub file: String,
+    pub bytes: u64,
+    /// The last record those bytes hold.
+    pub through: u64,
+    /// Raised whenever records are removed from the end of the log: a job
+    /// issued before says nothing about the records written after.
+    generation: u64,
+}
+
 /// Appends records to the log.
 pub struct Wal<S: Storage> {
     storage: S,
@@ -438,6 +452,13 @@ pub struct Wal<S: Storage> {
     unsynced: u64,
     /// Highest sequence number known durable.
     durable_seq: u64,
+    /// `commit` does nothing; records are written and synced through
+    /// [`SyncJob`]s.
+    deferred: bool,
+    generation: u64,
+    /// Records appended and syncs made by this writer.
+    appended: u64,
+    syncs: u64,
 }
 
 impl<S: Storage> Wal<S> {
@@ -482,7 +503,52 @@ impl<S: Storage> Wal<S> {
             pending: Vec::new(),
             unsynced: 0,
             durable_seq: scan.next_seq - 1,
+            deferred: false,
+            generation: 0,
+            appended: 0,
+            syncs: 0,
         })
+    }
+
+    /// Leaves the writes and syncs of [`commit`](Self::commit) to be done
+    /// with [`sync_job`](Self::sync_job). A full segment is still
+    /// synced here before the next one starts, and so are truncations.
+    pub fn set_deferred(&mut self, on: bool) {
+        self.deferred = on;
+    }
+
+    /// Writes what is still in memory and names the sync that would make
+    /// every record durable; none if every record is.
+    pub fn sync_job(&mut self) -> io::Result<Option<SyncJob>> {
+        self.flush()?;
+        if self.unsynced == 0 {
+            return Ok(None);
+        }
+        Ok(self.current.clone().map(|file| SyncJob {
+            file,
+            bytes: self.current_len,
+            through: self.next_seq - 1,
+            generation: self.generation,
+        }))
+    }
+
+    /// Whether the job still says something new about this log: no record
+    /// was removed since it was issued, and its records are not known
+    /// durable by other means.
+    pub fn is_current(&self, job: &SyncJob) -> bool {
+        job.generation == self.generation && job.through > self.durable_seq
+    }
+
+    /// The job is done: its records are durable. Returns whether that
+    /// raised the highest durable record; a job that is no longer current
+    /// changes nothing.
+    pub fn synced(&mut self, job: &SyncJob) -> bool {
+        if !self.is_current(job) {
+            return false;
+        }
+        self.durable_seq = job.through;
+        self.unsynced = self.next_seq - 1 - job.through;
+        true
     }
 
     pub fn next_seq(&self) -> u64 {
@@ -553,6 +619,7 @@ impl<S: Storage> Wal<S> {
         self.pending.extend_from_slice(&bytes);
         self.next_seq += 1;
         self.unsynced += 1;
+        self.appended += 1;
         Ok(seq)
     }
 
@@ -567,14 +634,26 @@ impl<S: Storage> Wal<S> {
         Ok(())
     }
 
+    /// Records appended and syncs made since the log was opened (a sync of
+    /// a [`SyncJob`] is the caller's and not counted).
+    pub fn counts(&self) -> (u64, u64) {
+        (self.appended, self.syncs)
+    }
+
     fn mark_synced(&mut self) {
+        self.syncs += 1;
         self.unsynced = 0;
         self.durable_seq = self.next_seq - 1;
     }
 
     /// Hands the batch to the storage in one write and syncs as the policy
-    /// says. Returns true if it synced.
+    /// says. Returns true if it synced. In deferred mode the batch stays in
+    /// memory until the next [`sync_job`](Self::sync_job): a write to a file
+    /// can wait for a flush of the same file that is under way.
     pub fn commit(&mut self) -> io::Result<bool> {
+        if self.deferred {
+            return Ok(false);
+        }
         self.flush()?;
         let due = match self.policy {
             SyncPolicy::Always => self.unsynced > 0,
@@ -616,6 +695,7 @@ impl<S: Storage> Wal<S> {
         if seq + 1 >= self.next_seq {
             return self.sync();
         }
+        self.generation += 1;
         self.flush()?;
         // Segments that start after `seq` go whole.
         while let Some((first, name)) = self.segments.last().cloned() {
@@ -670,6 +750,7 @@ impl<S: Storage> Wal<S> {
     /// Removes every segment; the next record gets `next_seq` (for a log
     /// replaced by a snapshot).
     pub fn reset(&mut self, next_seq: u64) -> io::Result<()> {
+        self.generation += 1;
         self.pending.clear();
         for (_, name) in std::mem::take(&mut self.segments) {
             self.storage.remove(&name)?;

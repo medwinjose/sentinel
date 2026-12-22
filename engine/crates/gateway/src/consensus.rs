@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, ErrorKind};
+use std::sync::Arc;
 
 use crate::exchange::Exchange;
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
@@ -38,7 +39,8 @@ use crate::snapshot::{
 };
 use crate::storage::Storage;
 use crate::wal::{
-    corrupt, crc32, decode_record, encode_record, scan_any, Record, SyncPolicy, Wal, WalError,
+    corrupt, crc32, decode_record, encode_record, scan_any, Record, SyncJob, SyncPolicy, Wal,
+    WalError,
 };
 
 /// The file that holds the term, the vote and the log's base.
@@ -69,6 +71,12 @@ pub struct NodeConfig {
     /// every timer event would sync far more often than the policy says
     /// when the timer is fast.
     pub sync_interval_ms: u64,
+    /// Leave the log's syncs and the snapshot files to the caller
+    /// ([`Action::Sync`] and [`Node::on_synced`], [`Action::Snapshot`] and
+    /// [`Node::on_snapshot_written`]), so that a slow disk does not stop the
+    /// node from handling messages. Off: the node does both inside its
+    /// calls.
+    pub deferred_sync: bool,
     pub segment_bytes: u64,
     /// Committed records between snapshots; 0: none.
     pub snapshot_every: u64,
@@ -93,6 +101,7 @@ impl NodeConfig {
             max_in_flight: 4096,
             policy: SyncPolicy::Always,
             sync_interval_ms: 10,
+            deferred_sync: false,
             segment_bytes: crate::wal::DEFAULT_SEGMENT_BYTES,
             snapshot_every: 10_000,
             order_ports: BTreeMap::new(),
@@ -325,6 +334,35 @@ pub enum Action {
     /// the state the output shows; the node returns an output only once that
     /// index is committed (0: the output shows no state).
     Client { index: u64, output: Output },
+    /// Sync the log as the job says, then call [`Node::on_synced`]. The
+    /// node has at most one job out; records written meanwhile go into the
+    /// next one.
+    Sync(SyncJob),
+    /// Write the snapshot's file, then call
+    /// [`Node::on_snapshot_written`]. At most one is out.
+    Snapshot(SnapshotJob),
+}
+
+/// A snapshot file to be written by the caller.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SnapshotJob(Arc<Snap>);
+
+impl SnapshotJob {
+    /// The record the snapshot covers.
+    pub fn index(&self) -> u64 {
+        self.0.index
+    }
+
+    /// Writes the file as a whole; when this returns it is durable.
+    pub fn write<S: Storage>(&self, storage: &mut S) -> io::Result<()> {
+        storage.write_atomic(&snapshot_name(self.0.index), &snap_file(&self.0))
+    }
+}
+
+impl std::fmt::Debug for SnapshotJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SnapshotJob({})", self.0.index)
+    }
 }
 
 /// The term, the vote and the log's base, as kept on disk.
@@ -365,7 +403,7 @@ fn decode_persistent(b: &[u8]) -> Result<Persistent, &'static str> {
 }
 
 /// A snapshot of the committed state after record `index`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Snap {
     index: u64,
     term: u64,
@@ -436,6 +474,18 @@ struct Peer {
     install_sent_ms: Option<u64>,
 }
 
+/// What a node did since it started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NodeStats {
+    pub elections: u64,
+    /// Terms the node came to lead, and those it lost to a later term.
+    pub won: u64,
+    pub lost: u64,
+    pub snapshots: u64,
+    pub installs_sent: u64,
+    pub installs_taken: u64,
+}
+
 /// One node of the cluster.
 pub struct Node<S: Storage> {
     cfg: NodeConfig,
@@ -455,7 +505,9 @@ pub struct Node<S: Storage> {
     /// The gateway holds the state after this record.
     applied: u64,
     gw: Gateway,
-    snap: Option<Snap>,
+    snap: Option<Arc<Snap>>,
+    /// A snapshot job is with the caller.
+    snapshotting: bool,
     election_at: u64,
     rng: u64,
     votes: BTreeSet<u32>,
@@ -472,6 +524,9 @@ pub struct Node<S: Storage> {
     now: u64,
     /// When the timer last synced the log.
     synced_at: u64,
+    /// A sync job is with the caller.
+    syncing: bool,
+    stats: NodeStats,
 }
 
 /// SplitMix64: the election timeouts' generator.
@@ -591,7 +646,8 @@ impl<S: Storage> Node<S> {
             commit: start,
             applied: start,
             gw,
-            snap,
+            snap: snap.map(Arc::new),
+            snapshotting: false,
             election_at: 0,
             rng,
             votes: BTreeSet::new(),
@@ -603,7 +659,10 @@ impl<S: Storage> Node<S> {
             failure: None,
             now,
             synced_at: now,
+            syncing: false,
+            stats: NodeStats::default(),
         };
+        node.wal.set_deferred(node.cfg.deferred_sync);
         node.reset_election();
         Ok(node)
     }
@@ -669,6 +728,15 @@ impl<S: Storage> Node<S> {
         self.wal.storage()
     }
 
+    pub fn storage_mut(&mut self) -> &mut S {
+        self.wal.storage_mut()
+    }
+
+    /// Whether completing the job would tell this node anything new.
+    pub fn sync_is_current(&self, job: &SyncJob) -> bool {
+        self.wal.is_current(job)
+    }
+
     pub fn into_storage(self) -> S {
         self.wal.into_storage()
     }
@@ -676,6 +744,21 @@ impl<S: Storage> Node<S> {
     /// Client outputs held until their state is committed.
     pub fn held_outputs(&self) -> usize {
         self.held.len()
+    }
+
+    pub fn stats(&self) -> NodeStats {
+        self.stats
+    }
+
+    /// On the leader, the records of its log that follower `id` has not
+    /// acknowledged; 0 otherwise.
+    pub fn follower_lag(&self, id: u32) -> u64 {
+        if self.role != Role::Leader {
+            return 0;
+        }
+        self.peers
+            .get(&id)
+            .map_or(0, |p| self.last_index().saturating_sub(p.matched))
     }
 
     /// The highest record held durably.
@@ -790,24 +873,78 @@ impl<S: Storage> Node<S> {
         } else if now >= self.election_at {
             self.start_election(&mut out);
         }
-        if self.wal.unsynced() > 0 && now >= self.synced_at + self.cfg.sync_interval_ms {
+        let sync_due = self.wal.unsynced() > 0 && now >= self.synced_at + self.cfg.sync_interval_ms;
+        if sync_due && self.cfg.deferred_sync {
+            self.issue_sync(&mut out);
+        } else if sync_due {
             self.synced_at = now;
             let r = self.wal.sync();
             if self.check(r).is_none() {
                 return out;
             }
-            if self.role == Role::Follower {
-                if let Some(l) = self.leader {
-                    out.push(Action::Send(
-                        l,
-                        Msg::AppendReply {
-                            term: self.term,
-                            ok: true,
-                            index: self.ack(),
-                        },
-                    ));
+            self.acknowledge(&mut out);
+        }
+        self.after(&mut out);
+        out
+    }
+
+    /// A follower tells its leader what it now holds durably.
+    fn acknowledge(&self, out: &mut Vec<Action>) {
+        if self.role != Role::Follower {
+            return;
+        }
+        if let Some(l) = self.leader {
+            out.push(Action::Send(
+                l,
+                Msg::AppendReply {
+                    term: self.term,
+                    ok: true,
+                    index: self.ack(),
+                },
+            ));
+        }
+    }
+
+    /// Hands the caller a sync of every record written so far, unless one
+    /// is out already.
+    fn issue_sync(&mut self, out: &mut Vec<Action>) {
+        if self.syncing {
+            return;
+        }
+        let r = self.wal.sync_job();
+        if let Some(Some(job)) = self.check(r) {
+            self.syncing = true;
+            self.synced_at = self.now;
+            out.push(Action::Sync(job));
+        }
+    }
+
+    /// The caller finished a sync job, or failed to (`Err`).
+    pub fn on_synced(
+        &mut self,
+        job: &SyncJob,
+        result: Result<(), String>,
+        now: u64,
+    ) -> Vec<Action> {
+        let mut out = Vec::new();
+        self.now = now;
+        self.syncing = false;
+        if self.failure.is_some() {
+            return out;
+        }
+        match result {
+            Ok(()) => {
+                if self.wal.synced(job) {
+                    self.acknowledge(&mut out);
                 }
             }
+            // A file removed since the job was issued cannot be synced, and
+            // nothing waits for it.
+            Err(why) if self.wal.is_current(job) => {
+                self.fail(format!("storage: sync of {}: {why}", job.file));
+                return out;
+            }
+            Err(_) => {}
         }
         self.after(&mut out);
         out
@@ -951,6 +1088,7 @@ impl<S: Storage> Node<S> {
     }
 
     fn start_election(&mut self, out: &mut Vec<Action>) {
+        self.stats.elections += 1;
         self.term += 1;
         self.voted_for = Some(self.cfg.id);
         self.role = Role::Candidate;
@@ -1009,6 +1147,7 @@ impl<S: Storage> Node<S> {
     }
 
     fn become_leader(&mut self, out: &mut Vec<Action>) {
+        self.stats.won += 1;
         self.role = Role::Leader;
         self.leader = Some(self.cfg.id);
         self.votes.clear();
@@ -1051,6 +1190,7 @@ impl<S: Storage> Node<S> {
         self.votes.clear();
         self.peers.clear();
         if was_leader {
+            self.stats.lost += 1;
             self.held.clear();
             let conns: Vec<ConnId> = self.conns.iter().copied().collect();
             for conn in conns {
@@ -1322,7 +1462,7 @@ impl<S: Storage> Node<S> {
         self.peers.insert(to, p);
     }
 
-    fn send_install(&self, to: u32, p: &mut Peer, out: &mut Vec<Action>) {
+    fn send_install(&mut self, to: u32, p: &mut Peer, out: &mut Vec<Action>) {
         let Some(s) = &self.snap else {
             return;
         };
@@ -1340,6 +1480,7 @@ impl<S: Storage> Node<S> {
                 state: s.state.clone(),
             },
         ));
+        self.stats.installs_sent += 1;
         p.install_sent_ms = Some(self.now);
         p.last_sent_ms = self.now;
     }
@@ -1398,8 +1539,9 @@ impl<S: Storage> Node<S> {
         self.gw = gw;
         self.commit = index;
         self.applied = index;
-        self.snap = Some(snap);
+        self.snap = Some(Arc::new(snap));
         self.verified = self.verified.max(index);
+        self.stats.installs_taken += 1;
         out.push(reply(self.term, index));
     }
 
@@ -1444,17 +1586,31 @@ impl<S: Storage> Node<S> {
             }
             out.push(Action::Client { index, output });
         }
-        self.maybe_snapshot();
+        self.maybe_snapshot(out);
+        if self.cfg.deferred_sync {
+            let due = match self.cfg.policy {
+                SyncPolicy::Always => self.wal.unsynced() > 0,
+                SyncPolicy::EveryN(n) => self.wal.unsynced() >= u64::from(n.max(1)),
+                SyncPolicy::Never => false,
+            };
+            if due {
+                self.issue_sync(out);
+            }
+        }
     }
 
     // ------------------------------------------------------------ snapshots
 
     fn write_snapshot(&mut self, snap: &Snap) -> bool {
-        let storage = self.wal.storage_mut();
-        let r = storage.write_atomic(&snapshot_name(snap.index), &snap_file(snap));
-        if self.check(r).is_none() {
-            return false;
-        }
+        let r = self
+            .wal
+            .storage_mut()
+            .write_atomic(&snapshot_name(snap.index), &snap_file(snap));
+        self.check(r).is_some() && self.prune_snapshots()
+    }
+
+    /// Removes all but the newest snapshot files.
+    fn prune_snapshots(&mut self) -> bool {
         let names = self.wal.storage().list();
         let Some(names) = self.check(names) else {
             return false;
@@ -1477,7 +1633,10 @@ impl<S: Storage> Node<S> {
     /// Takes a snapshot of the committed state when enough records were
     /// committed since the last one, then removes the log segments it
     /// covers.
-    fn maybe_snapshot(&mut self) {
+    fn maybe_snapshot(&mut self, out: &mut Vec<Action>) {
+        if self.snapshotting {
+            return;
+        }
         let every = self.cfg.snapshot_every;
         let last = self.snap.as_ref().map_or(0, |s| s.index);
         if every == 0 || self.applied != self.commit || self.commit < last + every {
@@ -1492,9 +1651,49 @@ impl<S: Storage> Node<S> {
             term,
             state: self.gw.encode_state(),
         };
-        if !self.write_snapshot(&snap) {
-            return;
+        let snap = Arc::new(snap);
+        if self.cfg.deferred_sync {
+            // The log stays whole until the file is there.
+            self.snapshotting = true;
+            out.push(Action::Snapshot(SnapshotJob(snap)));
+        } else if self.write_snapshot(&snap) {
+            self.compact_to(snap);
         }
+    }
+
+    /// The caller wrote a snapshot's file, or failed to (`Err`).
+    pub fn on_snapshot_written(
+        &mut self,
+        job: &SnapshotJob,
+        result: Result<(), String>,
+        now: u64,
+    ) -> Vec<Action> {
+        let mut out = Vec::new();
+        self.now = now;
+        self.snapshotting = false;
+        if self.failure.is_some() {
+            return out;
+        }
+        if let Err(why) = result {
+            self.fail(format!("storage: snapshot {}: {why}", job.index()));
+            return out;
+        }
+        if !self.prune_snapshots() {
+            return out;
+        }
+        // A snapshot from the leader may have overtaken this one.
+        if self.snap.as_ref().is_none_or(|s| s.index < job.index()) {
+            self.compact_to(Arc::clone(&job.0));
+        }
+        self.after(&mut out);
+        out
+    }
+
+    /// Takes over a snapshot whose file is written and removes the log
+    /// segments it covers.
+    fn compact_to(&mut self, snap: Arc<Snap>) {
+        let index = snap.index;
+        self.stats.snapshots += 1;
         self.snap = Some(snap);
         // Compaction: the base moves to the record before the first one
         // kept, written before the segments go.
