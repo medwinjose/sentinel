@@ -32,6 +32,11 @@ criteria. The [README](../README.md#limitations) has the short version.
   mainly by trading less, and their best risk aversion is the largest of the grid tried. The fill
   model assumes our orders do not change other participants' behaviour
   ([quoting-strategies.md](quoting-strategies.md)).
+- Execution schedules are compared in a replay whose prices do not react to the order, so
+  crossing looks cheaper than it is: a rough model of the missing impact outweighs the gain that
+  crossing shows over posting. The test days have judged earlier analyses, the schedules' mean
+  costs do not differ measurably there, and one hour of 2026-10-01 with few orders in the book raises every mean
+  ([execution-schedules.md](execution-schedules.md)).
 - On the FI-2010 dataset as published, an up or down label at k = 1 has the sign of the mid
   change from the previous sample into the current one in 97.5–98.3 % of cases and of the change
   to the next sample in 58–59 %; at k = 10 the label agrees with its definition moved back by

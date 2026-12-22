@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 377 Rust tests (and two longer checks run by name) and 328 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 390 Rust tests (and two longer checks run by name) and 347 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -114,6 +114,14 @@ put into the code or a specification on purpose, one at a time, to see whether a
   paper's bid and ask forms. Each of 11 bugs planted in the quoter and 8 in the formulas,
   selection and paired test made a test fail
   ([details](quoting-strategies.md)).
+- **Execution schedules.** The front-loaded schedule equals its closed form and has the lowest
+  cost plus risk among 1,200 random changes; child orders are checked against fills computed by
+  hand and on 1,000 generated markets with two orders each, at four latencies (nothing is
+  overfilled, the parts of the cost sum to the cost computed from the fills alone); on a book of
+  constant depth, 1,000 simulated orders per schedule cost exactly what the linear-impact model
+  says and their variance agrees with it. Each of 22 bugs planted in the Rust code and 22 in
+  the Python code made a test fail, 4 and 5 of them only after tests were added
+  ([details](execution-schedules.md)).
 - **Signal research.** On simulated data, purging and the embargo remove the skill of a
   forecaster that copies overlapping labels; under the null, Holm and Benjamini–Hochberg made
   a false discovery in 5.0 % of 200 runs; the deflated Sharpe ratio reproduces the paper's

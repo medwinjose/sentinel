@@ -142,6 +142,32 @@ simulated exchange each, and prints one line per combination. From `analysis/`:
 for every day, and `python -m sentinel_analysis.backtest` runs the example strategy over every
 day and writes the results as JSON.
 
+## Executing a parent order
+
+`sentinel-backtest execute --plan FILE` works parent orders whose quantity per slot is given in
+the plan (`LABEL buy|sell post|cross|lean:THETA START_US SLOT_US Q1,Q2,...`), one simulated
+exchange per label:
+
+- `post`: the slot's quantity is posted at the near touch and follows it; five seconds before the
+  slot ends (`--lead-us`) what is left crosses. `cross`: it crosses at the start of the slot.
+  `lean:THETA`: as `post`, but it crosses at once when the weighted mid lies at least THETA of the
+  half-spread towards the order's worse side.
+- An order is replaced only after its cancel is confirmed, so a parent is never overfilled.
+  Crossing orders have no price limit. What a slot leaves unfilled is added to the next; after
+  the last slot one more order crosses, and anything still open is valued at the last opposite
+  touch and reported.
+- The cost is measured against the mid in force when the order starts, and splits exactly into
+  the mid's move, the posted fills, the crossing fills and the open quantity, each against the
+  mid just before the fill. A posted fill can cost more than nothing: the mid may have moved
+  through the order's price before the fill.
+
+`sentinel-backtest probe --sizes ...` reports the mean cost of crossing given sizes at fixed
+times, without placing anything. Tests: hand-computed fills, 1 000 generated markets with two
+orders each (no overfill, the cost equal to the one computed from the fills alone), and 1 000
+simulated orders per schedule on a book of constant depth, whose cost equals the linear-impact
+model's and whose variance agrees with it. Schedules are compared in
+[execution-schedules.md](execution-schedules.md).
+
 ## Example: joining the touch
 
 `--strategy join-touch` quotes 100 USD post-only at the best bid and the best ask, requotes
