@@ -16,6 +16,10 @@ criteria. The [README](../README.md#limitations) has the short version.
   data, layers are trusted more than honest orders. In the standard market a market maker that
   ignores depth does better than one that weights it, with and without the spoofer
   ([depth-trust.md](depth-trust.md)).
+- As a detector the anonymous score misses most orders of a layer split into 25 (13.9 % flagged)
+  and of a spoofer that acts a quarter as often (20.9 %); layers as small as honest orders are
+  flagged together with 43.5 % of the honest ones. At first sight 60 % of honest orders have a
+  weight below one half.
 - With only the adaptive spoofer as counterparty, the spoofer's trades run one way and the market
   maker reaches its inventory limit in each of four runs, then quotes one side only. The mid-price
   was on average 5.2 to 10.6 ticks from V in those runs, and in 6 of 20 further runs it was more

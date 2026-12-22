@@ -146,7 +146,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 470 Rust tests (and two longer checks run by name) and 366 Python tests: unit, property-based, differential (the book
+- **Tests:** 471 Rust tests (and two longer checks run by name) and 376 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
@@ -220,9 +220,10 @@ ignoring depth will be reported in the same way as a win.
 
 Planned:
 
-1. The accuracy of the trust weights as a detector, and the pre-registered experiment, including a
-   spoofer that adapts to the defence. On pilot seeds the weights remove about three quarters of
-   what ignoring depth removes, and ignoring depth does better
+1. The pre-registered experiment, including a spoofer that adapts to the defence. On pilot seeds
+   the weights remove about three quarters of what ignoring depth removes, and ignoring depth does
+   better. As a detector the anonymous score flags 92 % of the standard spoofer's orders and 4.5 %
+   of honest ones, but 14 % of a layer split into 25 orders and 21 % of a patient spoofer's
    ([details](docs/depth-trust.md)).
 2. The agents as clients of the replicated exchange (today of one gateway), and one command
    that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway

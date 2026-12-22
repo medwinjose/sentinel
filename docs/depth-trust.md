@@ -2,8 +2,9 @@
 
 A market maker that reads the depth of the book acts on orders that are never meant to trade. The
 defence studied here lets each resting order count only as far as it can be believed, judged from
-what an anonymous order-level feed shows. Everything on this page is simulated, on 20 pilot seeds,
-and describes; the confirmatory experiment has not been run.
+what an anonymous order-level feed shows. Everything on this page is simulated and describes; the
+confirmatory experiment has not been run. The first results below are on 20 pilot seeds, those of
+the detector on 40 others.
 
 ## The weight
 
@@ -61,6 +62,54 @@ the share of (layer, honest order) pairs in which the layer has the lower mean w
   trader follows the price, and whose order lifetimes come from exchange data (0.59 s on average),
   a layer outlives most honest orders and is trusted fully.
 
+## As a detector
+
+The defence never decides that an order is a layer: it scales the order's quantity. How well could
+one decide from the same weights? An order is flagged when its weight is below a threshold. The
+threshold was set on 20 seeds of the standard market, as high as possible with at most 5 % of the
+honest orders flagged there (0.12 for the anonymous score), and then used unchanged on 40 other
+seeds and on spoofers that behave differently. Orders are judged **at first sight**, with nothing
+of their own future in the weight. Brackets are 95 % intervals from a bootstrap over seeds.
+
+![Flagging spoofing orders in the simulation](figures/depth-detector.svg)
+
+| The spoofer | Layer orders flagged | Honest orders flagged | AUC |
+|---|---|---|---|
+| Standard: one order of 500–1,000 lots, 2 ticks behind, about one cycle a second | 91.6 % [90.6, 92.4] | 4.5 % [3.1, 5.9] | 0.962 |
+| orders a twentieth of the size | 73.4 % [69.7, 77.0] | **43.5 % [37.8, 49.1]** | 0.748 |
+| four times the size | 91.5 % [90.5, 92.4] | 3.5 % [2.3, 4.8] | 0.962 |
+| at the best price | 97.5 % [97.1, 97.9] | 3.5 % [2.0, 5.3] | 0.988 |
+| 4 ticks behind | 88.7 % [87.5, 89.9] | 4.4 % [3.0, 6.0] | 0.948 |
+| **a quarter as often** | **20.9 % [15.2, 27.0]** | 3.7 % [2.5, 5.0] | 0.639 |
+| four times as often | 98.6 % [98.5, 98.7] | 5.6 % [3.5, 8.1] | 0.991 |
+| layer split into 5 orders | 96.2 % [95.6, 96.8] | 1.8 % [1.1, 2.5] | 0.975 |
+| **layer split into 25 orders** | **13.9 % [11.7, 16.2]** | 8.1 % [5.6, 11.2] | 0.589 |
+| standard, in the market whose noise trader follows the price | 0.2 % [0.0, 0.4] | 9.0 % [8.1, 9.9] | 0.290 |
+
+- **In the market it was set for, it works:** nine of ten flagged orders are layers (90.7 %), and
+  the honest orders flagged hold 1.9 % of the honest quantity. The first layer order is flagged
+  10.6 s after the spoofer's first layer at the median, its ninth layer, and after 28 s at most.
+  With no spoofer in the market 4.5 % of the honest orders are flagged. The informed trader's are
+  flagged more often than the noise trader's (7.1 % against 3.9 %).
+- **Three ways round it.** A layer in many small orders, as above. A *patient* spoofer: the score
+  learns from cancels and forgets them, so a quarter of the activity leaves too little evidence;
+  in 6 of 40 runs no layer was ever flagged. And a layer the size of honest orders is still
+  flagged, but takes 43.5 % of the honest orders with it, because the score judges groups, not
+  orders.
+- **The defence's own discount is much blunter than this threshold.** At first sight 60 % of the
+  honest orders have a weight below one half (57 % of the noise trader's, 77 % of the informed
+  trader's), nearly as many with no spoofer present: any young order is likely to be cancelled
+  soon. Over an order's displayed life it is 30 % of them, with 5 % of the honest quantity.
+- **Owner ids find all of these but the last** (98.7 to 99.8 % of layers, 0.1 to 0.2 % of honest
+  orders). Where the noise trader follows the price they fail as well, flagging 98.7 % of honest
+  orders: honest owners there trade so little of what they show that the spoofer looks better.
+- Without the size of orders the anonymous score flags 39 % of standard layers, so more than half
+  of its power comes from layers being larger than anything honest.
+
+Precision depends on how many layers there are: 95 % of the orders flagged in the 25-order setting
+are layers, but so are 92 % of all orders there. Two more settings (a fifth of the size, 1 tick
+behind) are close to the standard one and are in the result file with every other rate.
+
 ## What does it do for the market maker?
 
 Mean adverse selection at 5 s, in ticks × lots per run of 5,000 events, standard market, and its
@@ -86,9 +135,12 @@ selection by only 36.4.
 ```bash
 cd engine && cargo build --release -p sentinel-agents && cd ..
 python -m sentinel_analysis.depth_trust --out docs/evidence/depth-trust.json
+python -m sentinel_analysis.depth_detector run --out docs/evidence/depth-detector.json
+python -m sentinel_analysis.depth_detector plot --json docs/evidence/depth-detector.json \
+    --out docs/figures/depth-detector.svg
 ```
 
-It takes about 10 s. The runs are byte-identical on Windows and Linux and for any number of
+The first takes about 10 s, the second about a minute and a half. The runs are byte-identical on Windows and Linux and for any number of
 threads. The options of `depth-trust` are listed at the top of
 `engine/crates/agents/src/bin/depth-trust.rs`; `--orders` writes one row per order.
 
