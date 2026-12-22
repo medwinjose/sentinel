@@ -50,7 +50,7 @@ fn open(addr: SocketAddr) -> io::Result<TcpStream> {
 const POLL: Duration = Duration::from_micros(200);
 
 /// Reads what has arrived, waiting up to `wait`; `None` if nothing came.
-fn read_within(
+pub(crate) fn read_within(
     stream: &mut TcpStream,
     buf: &mut [u8],
     wait: Duration,
@@ -305,6 +305,12 @@ impl FeedSubscriber {
     /// Handles what arrives within `timeout`, then the
     /// client's timers. An error means the connection is unusable.
     pub fn poll(&mut self, timeout: Duration) -> io::Result<()> {
+        self.poll_messages(timeout).map(drop)
+    }
+
+    /// As [`poll`](Self::poll); returns every message that arrived.
+    pub fn poll_messages(&mut self, timeout: Duration) -> io::Result<Vec<FeedMsg>> {
+        let mut seen = Vec::new();
         let mut buf = [0u8; 8192];
         if let Some(n) = read_within(&mut self.stream, &mut buf, timeout)? {
             self.frames.push(&buf[..n]);
@@ -315,13 +321,15 @@ impl FeedSubscriber {
             .map_err(|e| protocol_error(e.to_string()))?
         {
             let msg = FeedMsg::decode(&frame).map_err(|e| protocol_error(e.to_string()))?;
+            seen.push(msg);
             let now = self.now_ms();
             let reqs = self.client.on_msg(msg, now);
             self.send(&reqs)?;
         }
         let now = self.now_ms();
         let reqs = self.client.on_tick(now);
-        self.send(&reqs)
+        self.send(&reqs)?;
+        Ok(seen)
     }
 
     pub fn client(&self) -> &FeedClient {

@@ -916,9 +916,37 @@ impl<L: ReplicaLink, F: FnMut(u64, &mut Vec<u8>)> ReplicaLink for CorruptingLink
     }
 }
 
+/// Where a replica's missing records come from.
+pub trait Source {
+    /// The records from `from` on, encoded, in frames of a bounded size.
+    fn log_from(&self, from: u64) -> Result<Vec<Vec<u8>>, WalError>;
+}
+
+impl<S: Storage> Source for Sequencer<S> {
+    fn log_from(&self, from: u64) -> Result<Vec<Vec<u8>>, WalError> {
+        Sequencer::log_from(self, from)
+    }
+}
+
+/// A log followed from elsewhere, kept in memory. Its first record has
+/// number 1.
+#[derive(Default)]
+pub struct Followed(pub Vec<Record>);
+
+impl Source for Followed {
+    fn log_from(&self, from: u64) -> Result<Vec<Vec<u8>>, WalError> {
+        let skip = self.0.len().min(from.saturating_sub(1) as usize);
+        let rest = self.0[skip..].chunks(RESEND_CHUNK);
+        Ok(rest.map(encode_records).collect())
+    }
+}
+
 /// A sequencer, its monitor and the links to its replicas.
-pub struct Cluster<S: Storage> {
-    pub sequencer: Sequencer<S>,
+pub type Cluster<S> = ReplicaSet<Sequencer<S>>;
+
+/// A source of records, a monitor and the links to the replicas it feeds.
+pub struct ReplicaSet<L> {
+    pub sequencer: L,
     pub monitor: Monitor,
     links: BTreeMap<u32, Box<dyn ReplicaLink>>,
     /// Everything the monitor reported, in order.
@@ -927,8 +955,26 @@ pub struct Cluster<S: Storage> {
     pub bad_reports: u64,
 }
 
-impl<S: Storage> Cluster<S> {
-    pub fn new(sequencer: Sequencer<S>, links: BTreeMap<u32, Box<dyn ReplicaLink>>) -> Self {
+impl<S: Storage> ReplicaSet<Sequencer<S>> {
+    /// Applies and logs a batch, then ships its records to every replica
+    /// that is not down. Returns the records.
+    pub fn submit(&mut self, batch: &[(u32, u64, Request)]) -> io::Result<Vec<Record>> {
+        let records = self.sequencer.apply_batch(batch)?;
+        self.ship(&records);
+        Ok(records)
+    }
+}
+
+impl ReplicaSet<Followed> {
+    /// Takes on the next records of the log and ships them.
+    pub fn follow(&mut self, records: &[Record]) {
+        self.sequencer.0.extend_from_slice(records);
+        self.ship(records);
+    }
+}
+
+impl<L: Source> ReplicaSet<L> {
+    pub fn new(sequencer: L, links: BTreeMap<u32, Box<dyn ReplicaLink>>) -> Self {
         Self {
             sequencer,
             monitor: Monitor::new(links.keys().copied()),
@@ -938,20 +984,18 @@ impl<S: Storage> Cluster<S> {
         }
     }
 
-    /// Applies and logs a batch, then ships its records to every replica
-    /// that is not down. Returns the records.
-    pub fn submit(&mut self, batch: &[(u32, u64, Request)]) -> io::Result<Vec<Record>> {
-        let records = self.sequencer.apply_batch(batch)?;
-        if !records.is_empty() {
-            let frame = ToReplica::Records(encode_records(&records)).encode();
-            let ids: Vec<u32> = self.links.keys().copied().collect();
-            for id in ids {
-                if self.monitor.status(id) != Some(Status::Down) {
-                    self.send_or_down(id, frame.clone());
-                }
+    /// Sends records to every replica that is not down.
+    fn ship(&mut self, records: &[Record]) {
+        if records.is_empty() {
+            return;
+        }
+        let frame = ToReplica::Records(encode_records(records)).encode();
+        let ids: Vec<u32> = self.links.keys().copied().collect();
+        for id in ids {
+            if self.monitor.status(id) != Some(Status::Down) {
+                self.send_or_down(id, frame.clone());
             }
         }
-        Ok(records)
     }
 
     fn send_or_down(&mut self, id: u32, frame: Vec<u8>) {

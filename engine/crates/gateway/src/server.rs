@@ -19,23 +19,24 @@
 //! core applies to the log before it sends any output of that request
 //! (reports, fills, feed messages), syncing as the policy says.
 
-use std::collections::{HashMap, VecDeque};
-use std::io::{self, ErrorKind, Read, Write};
+use std::collections::HashMap;
+use std::io::{self, ErrorKind};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SendError, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::exchange::Exchange;
-use crate::feed::{FeedRequest, Publisher, DEFAULT_RING};
+use crate::feed::DEFAULT_RING;
+pub use crate::feed_server::MAX_ANSWERS;
+use crate::feed_server::{accept_subscribers, Feed, FeedEvent};
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
 use crate::instruments::{ServerMetrics, Stage};
-use crate::intake::{read_client, Intake, Slot, SLOTS};
+use crate::intake::{read_client, Slot};
 use crate::outbox::Outbox;
-use crate::protocol::FrameBuffer;
 use crate::snapshot::{recover, DurableConfig, RecoveryReport};
 use crate::storage::DirStorage;
 use crate::telemetry::{serve, Endpoint, Gauge, Page, Registry};
@@ -92,9 +93,7 @@ enum Event {
     Connected(ConnId, Outbox),
     Data(ConnId, Vec<u8>, Slot),
     Closed(ConnId),
-    FeedConnected(ConnId, TcpStream),
-    FeedRequest(ConnId, FeedRequest, Slot),
-    FeedClosed(ConnId),
+    Feed(FeedEvent),
 }
 
 /// An event and when it reached this process.
@@ -121,123 +120,6 @@ impl Inbox {
             event,
         })
     }
-}
-
-/// Answers waiting for one subscriber, at most.
-pub const MAX_ANSWERS: usize = 64;
-
-#[derive(Default)]
-struct FeedQueue {
-    market: VecDeque<Vec<u8>>,
-    answers: VecDeque<Vec<u8>>,
-    closed: bool,
-}
-
-/// A subscriber's two queues, shared by the core and its writer thread.
-struct FeedQueues {
-    state: Mutex<FeedQueue>,
-    ready: Condvar,
-    /// Market-data messages held, at most.
-    cap: usize,
-}
-
-/// What became of a message for a subscriber.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Offer {
-    Queued,
-    Dropped,
-    /// The subscriber is gone, or must be closed.
-    Gone,
-}
-
-impl FeedQueues {
-    /// Queues a market-data message, or drops it if the queue is full.
-    fn offer(&self, bytes: Vec<u8>) -> Offer {
-        let Ok(mut q) = self.state.lock() else {
-            return Offer::Gone;
-        };
-        if q.closed {
-            return Offer::Gone;
-        }
-        if q.market.len() >= self.cap {
-            return Offer::Dropped;
-        }
-        q.market.push_back(bytes);
-        self.ready.notify_one();
-        Offer::Queued
-    }
-
-    /// Queues an answer; never dropped, but a subscriber that leaves too
-    /// many unread is to be closed.
-    fn answer(&self, bytes: Vec<u8>) -> Offer {
-        let Ok(mut q) = self.state.lock() else {
-            return Offer::Gone;
-        };
-        if q.closed || q.answers.len() >= MAX_ANSWERS {
-            return Offer::Gone;
-        }
-        q.answers.push_back(bytes);
-        self.ready.notify_one();
-        Offer::Queued
-    }
-
-    fn close(&self) {
-        if let Ok(mut q) = self.state.lock() {
-            q.closed = true;
-        }
-        self.ready.notify_all();
-    }
-
-    /// The next bytes to write, answers first; `None` once closed.
-    fn next(&self) -> Option<Vec<u8>> {
-        let mut q = self.state.lock().ok()?;
-        loop {
-            if q.closed {
-                return None;
-            }
-            if let Some(b) = q.answers.pop_front() {
-                return Some(b);
-            }
-            if let Some(b) = q.market.pop_front() {
-                return Some(b);
-            }
-            q = self.ready.wait(q).ok()?;
-        }
-    }
-}
-
-/// A feed subscriber as the core sees it: its writer's queues and a handle
-/// to close the connection.
-struct Subscriber {
-    queues: Arc<FeedQueues>,
-    stream: TcpStream,
-}
-
-impl Drop for Subscriber {
-    fn drop(&mut self) {
-        self.queues.close();
-        let _ = self.stream.shutdown(Shutdown::Both);
-    }
-}
-
-/// Offers a market-data message to every subscriber and forgets those that
-/// are gone.
-fn broadcast(
-    subs: &mut HashMap<ConnId, Subscriber>,
-    bytes: &[u8],
-    metrics: Option<&ServerMetrics>,
-) {
-    subs.retain(|_, s| {
-        let o = s.queues.offer(bytes.to_vec());
-        if let Some(m) = metrics {
-            match o {
-                Offer::Queued => m.feed_sent.add(1),
-                Offer::Dropped => m.feed_dropped.add(1),
-                Offer::Gone => {}
-            }
-        }
-        o != Offer::Gone
-    });
 }
 
 pub struct Server {
@@ -332,7 +214,9 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
             Some(
                 thread::Builder::new()
                     .name("feed-accept".into())
-                    .spawn(move || feed_accept_loop(&l, &tx, &stop))?,
+                    .spawn(move || {
+                        accept_subscribers(&l, &stop, move |e| tx.send(Event::Feed(e)).is_ok());
+                    })?,
             )
         }
         None => None,
@@ -346,9 +230,12 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
             .spawn(move || {
                 let mut failure: Option<io::Error> = None;
                 let mut streams: HashMap<ConnId, Outbox> = HashMap::new();
-                let mut publisher = Publisher::new(cfg.feed_ring);
-                let mut subs: HashMap<ConnId, Subscriber> = HashMap::new();
-                let mut last_heartbeat = 0u64;
+                let mut feed = Feed::new(
+                    cfg.feed_ring,
+                    cfg.feed_queue,
+                    cfg.max_connections,
+                    cfg.feed_heartbeat_ms,
+                );
                 let started = Instant::now();
                 let now = || started.elapsed().as_millis() as u64;
                 while !stop.load(Ordering::Relaxed) {
@@ -380,38 +267,8 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                             }
                             Vec::new()
                         }
-                        Ok(Event::FeedConnected(id, stream)) => {
-                            if subs.len() < cfg.max_connections {
-                                if let Some(s) = subscribe(id, stream, cfg.feed_queue.max(1)) {
-                                    subs.insert(id, s);
-                                }
-                            } else {
-                                let _ = stream.shutdown(Shutdown::Both);
-                            }
-                            Vec::new()
-                        }
-                        Ok(Event::FeedRequest(id, req, _slot)) => {
-                            let answer: Vec<u8> = publisher
-                                .on_request(req, gw.exchange().book())
-                                .iter()
-                                .flat_map(|m| m.encode())
-                                .collect();
-                            if let Some(s) = subs.get(&id).filter(|_| !answer.is_empty()) {
-                                let o = s.queues.answer(answer);
-                                if o == Offer::Gone {
-                                    subs.remove(&id);
-                                }
-                                if let Some(m) = &metrics {
-                                    match o {
-                                        Offer::Gone => m.feed_closed.add(1),
-                                        _ => m.feed_answers.add(1),
-                                    }
-                                }
-                            }
-                            Vec::new()
-                        }
-                        Ok(Event::FeedClosed(id)) => {
-                            subs.remove(&id);
+                        Ok(Event::Feed(e)) => {
+                            feed.on_event(e, gw.exchange().book(), metrics.as_ref());
                             Vec::new()
                         }
                         Err(RecvTimeoutError::Timeout) => Vec::new(),
@@ -441,19 +298,9 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                     lap(&metrics, Stage::Log);
                     // Market data of whatever the event applied.
                     let (trades, levels) = gw.exchange_mut().take_market_data();
-                    if !trades.is_empty() || !levels.is_empty() {
-                        let msgs = publisher.publish(gw.exchange().book(), &trades, &levels);
-                        if let Some(m) = &metrics {
-                            m.feed_published.add(msgs.len() as u64);
-                        }
-                        for m in msgs {
-                            broadcast(&mut subs, &m.encode(), metrics.as_ref());
-                        }
-                    }
-                    if feed_addr.is_some() && now() >= last_heartbeat + cfg.feed_heartbeat_ms {
-                        last_heartbeat = now();
-                        let bytes = publisher.heartbeat().encode();
-                        broadcast(&mut subs, &bytes, metrics.as_ref());
+                    feed.publish(gw.exchange().book(), &trades, &levels, metrics.as_ref());
+                    if feed_addr.is_some() {
+                        feed.on_tick(now(), metrics.as_ref());
                     }
                     let ticks = gw.on_tick(now());
                     for o in outputs.into_iter().chain(ticks) {
@@ -481,7 +328,7 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                         }
                         m.show(gw.stats());
                         m.connections.set(streams.len() as u64);
-                        m.subscribers.set(subs.len() as u64);
+                        m.subscribers.set(feed.subscribers() as u64);
                         if let Some(d) = &durable {
                             let (records, syncs) = d.wal().counts();
                             m.log_records.set(records);
@@ -491,7 +338,7 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                 }
                 streams.values().for_each(Outbox::close);
                 streams.values().for_each(Outbox::wait_closed);
-                subs.clear();
+                drop(feed);
                 if let Some(d) = durable.as_mut() {
                     if let Err(e) = d.wal_mut().sync() {
                         failure.get_or_insert(e);
@@ -514,107 +361,6 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
         recovery,
         endpoint,
     })
-}
-
-/// Starts a subscriber's writer thread; none if the stream cannot be
-/// cloned or the thread cannot start (the connection is then closed).
-fn subscribe(id: ConnId, stream: TcpStream, queue: usize) -> Option<Subscriber> {
-    let queues = Arc::new(FeedQueues {
-        state: Mutex::new(FeedQueue::default()),
-        ready: Condvar::new(),
-        cap: queue,
-    });
-    let for_writer = Arc::clone(&queues);
-    let Ok(writer) = stream.try_clone() else {
-        let _ = stream.shutdown(Shutdown::Both);
-        return None;
-    };
-    let spawned = thread::Builder::new()
-        .name(format!("feed-write-{id}"))
-        .spawn(move || write_loop(writer, &for_writer));
-    if spawned.is_err() {
-        let _ = stream.shutdown(Shutdown::Both);
-        return None;
-    }
-    Some(Subscriber { queues, stream })
-}
-
-fn write_loop(mut stream: TcpStream, queues: &FeedQueues) {
-    while let Some(bytes) = queues.next() {
-        if stream.write_all(&bytes).is_err() {
-            queues.close();
-            let _ = stream.shutdown(Shutdown::Both);
-            return;
-        }
-    }
-}
-
-fn feed_accept_loop(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool) {
-    let mut next: ConnId = 0;
-    while !stop.load(Ordering::Relaxed) {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                next += 1;
-                let id = next;
-                let reader = stream
-                    .set_nonblocking(false)
-                    .and_then(|()| stream.set_nodelay(true))
-                    .and_then(|()| stream.try_clone());
-                let Ok(reader) = reader else {
-                    let _ = stream.shutdown(Shutdown::Both);
-                    continue;
-                };
-                if tx.send(Event::FeedConnected(id, stream)).is_err() {
-                    return;
-                }
-                let reader_tx = tx.clone();
-                let spawned = thread::Builder::new()
-                    .name(format!("feed-read-{id}"))
-                    .spawn(move || feed_read_loop(id, reader, &reader_tx));
-                if spawned.is_err() {
-                    let _ = tx.send(Event::FeedClosed(id));
-                }
-            }
-            Err(_) => thread::sleep(Duration::from_millis(2)),
-        }
-    }
-}
-
-/// Reads a subscriber's requests; a malformed frame closes the subscriber.
-fn feed_read_loop(id: ConnId, mut stream: TcpStream, tx: &Inbox) {
-    let mut buf = [0u8; 1024];
-    let intake = Intake::new(SLOTS);
-    let mut frames = FrameBuffer::default();
-    loop {
-        let n = match stream.read(&mut buf) {
-            Ok(0) | Err(_) => 0,
-            Ok(n) => n,
-        };
-        if n == 0 {
-            let _ = tx.send(Event::FeedClosed(id));
-            return;
-        }
-        frames.push(&buf[..n]);
-        loop {
-            let req = match frames.next_frame() {
-                Ok(Some(c)) => FeedRequest::decode(&c).map(Some),
-                Ok(None) => Ok(None),
-                Err(e) => Err(e),
-            };
-            match req {
-                Ok(Some(r)) => {
-                    if tx.send(Event::FeedRequest(id, r, intake.slot())).is_err() {
-                        return;
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => {
-                    let _ = tx.send(Event::FeedClosed(id));
-                    return;
-                }
-            }
-        }
-    }
 }
 
 fn accept_loop(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool) {
@@ -707,61 +453,5 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    fn queues(cap: usize) -> FeedQueues {
-        FeedQueues {
-            state: Mutex::new(FeedQueue::default()),
-            ready: Condvar::new(),
-            cap,
-        }
-    }
-
-    #[test]
-    fn answers_are_kept_at_a_full_queue_and_written_first() {
-        let q = queues(2);
-        assert_eq!(q.offer(vec![1]), Offer::Queued);
-        assert_eq!(q.offer(vec![2]), Offer::Queued);
-        assert_eq!(q.offer(vec![3]), Offer::Dropped);
-        assert_eq!(q.answer(vec![9]), Offer::Queued);
-        assert_eq!(q.next(), Some(vec![9]));
-        assert_eq!(q.next(), Some(vec![1]));
-        assert_eq!(q.offer(vec![4]), Offer::Queued);
-        for i in 0..MAX_ANSWERS {
-            assert_eq!(q.answer(vec![0]), Offer::Queued, "answer {i}");
-        }
-        assert_eq!(q.answer(vec![0]), Offer::Gone);
-        q.close();
-        assert_eq!(q.next(), None);
-        assert_eq!(q.offer(vec![5]), Offer::Gone);
-    }
-
-    #[test]
-    fn a_broadcast_counts_what_it_queued_and_what_it_dropped() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut registry = Registry::default();
-        let m = ServerMetrics::new(&mut registry);
-        // No writer thread, so nothing leaves the queues.
-        let mut subs: HashMap<ConnId, Subscriber> = [2, 4, 0]
-            .into_iter()
-            .zip(1..)
-            .map(|(cap, id)| {
-                let stream = TcpStream::connect(l.local_addr().unwrap()).unwrap();
-                let queues = Arc::new(queues(cap));
-                (id, Subscriber { queues, stream })
-            })
-            .collect();
-        subs[&3].queues.close();
-        for _ in 0..5 {
-            broadcast(&mut subs, b"x", Some(&m));
-        }
-        assert_eq!((m.feed_sent.get(), m.feed_dropped.get()), (6, 4));
-        assert_eq!(subs.len(), 2, "a closed subscriber is forgotten");
     }
 }

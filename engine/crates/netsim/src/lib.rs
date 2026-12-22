@@ -123,6 +123,28 @@ pub struct NetStats {
     /// own quantity there.
     pub crossed_views: u64,
     pub negative_others: u64,
+    /// Reports and feed messages that came over a [`Wire`] and were not
+    /// what this venue's own gateway and publisher said.
+    pub wire_differences: u64,
+    /// Why the wire failed; the run went on without it.
+    pub wire_failure: Option<String>,
+}
+
+/// What one request caused, by client.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Caused {
+    pub reports: [Vec<Report>; CLIENTS],
+    pub feed: [Vec<FeedMsg>; CLIENTS],
+}
+
+/// A real exchange behind the venue. Each agent's request goes to it as well
+/// as to the venue's own gateway, and what the agents then get is what came
+/// back from it: the venue's gateway only says how much there is to wait for
+/// and what it should be.
+pub trait Wire {
+    /// Sends one request and returns what it caused, waiting until every
+    /// client has as many reports and feed messages as in `want`.
+    fn exchange(&mut self, client: u32, request: Request, want: &Caused) -> Result<Caused, String>;
 }
 
 impl NetStats {
@@ -139,6 +161,8 @@ impl NetStats {
             && self.view_mismatches == 0
             && self.crossed_views == 0
             && self.negative_others == 0
+            && self.wire_differences == 0
+            && self.wire_failure.is_none()
     }
 }
 
@@ -254,9 +278,19 @@ pub struct NetVenue {
     delay_state: u64,
     /// Where in its series the exchange delay starts, in microseconds.
     series_start_us: u64,
+    wire: Option<Box<dyn Wire>>,
 }
 
 impl NetVenue {
+    /// A venue whose agents trade on a real exchange behind `wire`. Every
+    /// latency must be 0: the time a message takes there is real and the
+    /// simulated clock does not know it.
+    pub fn on_wire(wire: Box<dyn Wire>) -> Self {
+        let mut v = Self::new(NetConfig::sequenced());
+        v.wire = Some(wire);
+        v
+    }
+
     pub fn new(cfg: NetConfig) -> Self {
         let delay_state = cfg.exchange_delay.as_ref().map_or(0, |d| d.seed);
         let mut v = Self {
@@ -273,6 +307,7 @@ impl NetVenue {
             release_us: 0,
             delay_state,
             series_start_us: 0,
+            wire: None,
         };
         if let Some(d) = &v.cfg.exchange_delay {
             let length = d.table_us.len() as u64 * d.step_us.unwrap_or(0);
@@ -472,9 +507,20 @@ impl NetVenue {
             }
             _ => false,
         };
-        let outputs = self
+        let mut outputs = self
             .gateway
             .on_data(u64::from(conn), bytes, self.now_us / 1_000);
+        let (trades, levels) = self.gateway.exchange_mut().take_market_data();
+        let msgs = if trades.is_empty() && levels.is_empty() {
+            Vec::new()
+        } else {
+            let book = self.gateway.exchange().book();
+            self.publisher.publish(book, &trades, &levels)
+        };
+        let mut feed: [Vec<FeedMsg>; CLIENTS] = std::array::from_fn(|_| msgs.clone());
+        if action.is_some() && self.wire.is_some() {
+            self.over_the_wire(conn, bytes, &mut outputs, &mut feed);
+        }
         if let Some(action) = action {
             let mut reports = Vec::new();
             for out in &outputs {
@@ -492,23 +538,79 @@ impl NetVenue {
         for out in outputs {
             self.route(out);
         }
-        let (trades, levels) = self.gateway.exchange_mut().take_market_data();
-        if trades.is_empty() && levels.is_empty() {
-            return;
-        }
-        let msgs = self
-            .publisher
-            .publish(self.gateway.exchange().book(), &trades, &levels);
-        for m in msgs {
-            let bytes = m.encode();
-            for id in 0..CLIENTS as u32 {
-                let msg = Msg::Feed {
-                    client: id,
-                    bytes: bytes.clone(),
-                };
-                self.send_to_client(id, msg);
+        // Message by message, each to every client in turn.
+        let most = feed.iter().map(Vec::len).max().unwrap_or(0);
+        for i in 0..most {
+            for (client, msgs) in (0..).zip(&feed) {
+                if let Some(m) = msgs.get(i) {
+                    let bytes = m.encode();
+                    self.send_to_client(client, Msg::Feed { client, bytes });
+                }
             }
         }
+    }
+
+    /// Sends the request to the real exchange and puts what it answered in
+    /// place of `outputs` and `feed`, counting what differs.
+    fn over_the_wire(
+        &mut self,
+        client: u32,
+        bytes: &[u8],
+        outputs: &mut Vec<Output>,
+        feed: &mut [Vec<FeedMsg>; CLIENTS],
+    ) {
+        let mut frames = FrameBuffer::default();
+        frames.push(bytes);
+        let request = match frames
+            .next_frame()
+            .map(|f| f.map(|f| ClientMsg::decode(&f)))
+        {
+            Ok(Some(Ok(ClientMsg::App { request, .. }))) => request,
+            _ => return,
+        };
+        let mut want = Caused {
+            feed: feed.clone(),
+            ..Caused::default()
+        };
+        let mut sent: Vec<(u64, ServerMsg)> = Vec::new();
+        for out in outputs.iter() {
+            if let Output::Send(to, b) = out {
+                for m in decode_server(b, &mut self.stats) {
+                    if let ServerMsg::App { report, .. } = m {
+                        want.reports[*to as usize % CLIENTS].push(report);
+                    }
+                    sent.push((*to, m));
+                }
+            }
+        }
+        let Some(wire) = self.wire.as_mut() else {
+            return;
+        };
+        let got = match wire.exchange(client, request, &want) {
+            Ok(got) => got,
+            Err(why) => {
+                self.stats.wire_failure = Some(why);
+                self.wire = None;
+                return;
+            }
+        };
+        for i in 0..CLIENTS {
+            self.stats.wire_differences += differences(&got.reports[i], &want.reports[i]);
+            self.stats.wire_differences += differences(&got.feed[i], &want.feed[i]);
+        }
+        let mut reports = got.reports.map(Vec::into_iter);
+        outputs.retain(|o| matches!(o, Output::Close(_)));
+        for (to, m) in sent {
+            let m = match m {
+                ServerMsg::App { seq, .. } => match reports[to as usize % CLIENTS].next() {
+                    Some(report) => ServerMsg::App { seq, report },
+                    None => continue,
+                },
+                other => other,
+            };
+            outputs.push(Output::Send(to, m.encode()));
+        }
+        *feed = got.feed;
     }
 
     /// A client's session decodes what the gateway sent it.
@@ -613,6 +715,12 @@ impl NetVenue {
             }
         }
     }
+}
+
+/// Places at which two lists differ, missing entries included.
+fn differences<T: PartialEq>(a: &[T], b: &[T]) -> u64 {
+    let same = a.iter().zip(b).filter(|(x, y)| x == y).count();
+    (a.len().max(b.len()) - same) as u64
 }
 
 /// The exchange-side event of one agent action, from every report its

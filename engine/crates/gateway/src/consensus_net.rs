@@ -33,6 +33,7 @@ use crate::machine::{Machine, Wire};
 use crate::outbox::Outbox;
 use crate::replication::{frame_len, FRAME_HEADER, MAX_BODY};
 use crate::storage::DirStorage;
+use crate::tail::{serve_follower, Followers};
 use crate::telemetry::{serve, Endpoint, Gauge, Page, Registry, Trace, TraceRing};
 use crate::wal::SyncJob;
 
@@ -69,6 +70,9 @@ enum Event<Q> {
     Synced(SyncJob, Result<(), String>, Duration),
     /// A snapshot's file, likewise.
     Snapshot(SnapshotJob, Result<(), String>),
+    /// A follower of the committed log, and its first record.
+    Follow(ConnId, Outbox, u64),
+    Unfollow(ConnId),
 }
 
 /// An event and when it reached this process.
@@ -295,6 +299,7 @@ pub fn start_observed(
             peers: pl,
             clients: ol,
             metrics: loopback(),
+            tail: None,
         };
         let node = start_node::<Exchange>(cfg, gateway, dir, ports, peers.clone(), observe, clock)?;
         nodes.push(node);
@@ -309,6 +314,9 @@ pub struct Ports {
     pub clients: TcpListener,
     /// The metrics endpoint, if the node has one; port 0 for a free port.
     pub metrics: SocketAddr,
+    /// Where the committed log can be followed ([`crate::tail`]), if
+    /// anywhere.
+    pub tail: Option<TcpListener>,
 }
 
 impl Ports {
@@ -318,7 +326,14 @@ impl Ports {
             peers: TcpListener::bind((Ipv4Addr::LOCALHOST, peers))?,
             clients: TcpListener::bind((Ipv4Addr::LOCALHOST, clients))?,
             metrics: SocketAddr::from((Ipv4Addr::LOCALHOST, metrics)),
+            tail: None,
         })
+    }
+
+    /// Adds a tail port on 127.0.0.1.
+    pub fn with_tail(mut self, port: u16) -> io::Result<Self> {
+        self.tail = Some(TcpListener::bind((Ipv4Addr::LOCALHOST, port))?);
+        Ok(self)
     }
 }
 
@@ -336,7 +351,11 @@ pub fn start_node<M: Machine>(
 ) -> io::Result<NetNode> {
     let id = cfg.id;
     let (peer_listener, order_listener) = (ports.peers, ports.clients);
-    for l in [&peer_listener, &order_listener] {
+    let tail_listener = ports.tail;
+    for l in [&peer_listener, &order_listener]
+        .into_iter()
+        .chain(&tail_listener)
+    {
         if !l.local_addr()?.ip().is_loopback() {
             let what = "a node listens on loopback addresses only";
             return Err(io::Error::new(ErrorKind::InvalidInput, what));
@@ -411,6 +430,14 @@ pub fn start_node<M: Machine>(
             thread::Builder::new()
                 .name(format!("node{id}-clients"))
                 .spawn(move || accept_clients(&order_listener, &tx, &stop, &streams))?,
+        );
+    }
+    if let Some(listener) = tail_listener {
+        let (tx, stop, streams) = (tx.clone(), stop.clone(), streams.clone());
+        threads.push(
+            thread::Builder::new()
+                .name(format!("node{id}-tail"))
+                .spawn(move || accept_followers(&listener, &tx, &stop, &streams))?,
         );
     }
     let disk = if deferred {
@@ -492,6 +519,7 @@ fn core<M: Machine>(
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
     let mut clients: BTreeMap<ConnId, Outbox> = BTreeMap::new();
+    let mut followers = Followers::default();
     let mut last_tick = 0;
     let mut longest_step_ms = 0;
     // The end of the last long step: events that arrived before it go
@@ -538,6 +566,14 @@ fn core<M: Machine>(
                     s.close();
                 }
                 node.on_disconnect(conn);
+                Vec::new()
+            }
+            Ok(Event::Follow(conn, to, from)) => {
+                followers.add(conn, to, from);
+                Vec::new()
+            }
+            Ok(Event::Unfollow(conn)) => {
+                followers.remove(conn);
                 Vec::new()
             }
             Err(RecvTimeoutError::Timeout) => Vec::new(),
@@ -606,6 +642,7 @@ fn core<M: Machine>(
                 },
             }
         }
+        followers.advance(&node);
         if let Some(i) = instruments.as_mut() {
             let at = Instant::now();
             i.waiting.written(at, &i.metrics);
@@ -772,6 +809,38 @@ fn accept_clients<Q: Wire>(
         if spawned.is_err() {
             let _ = tx.send(Event::Closed(conn));
         }
+    });
+}
+
+fn accept_followers<Q: Wire>(
+    listener: &TcpListener,
+    tx: &Inbox<Q>,
+    stop: &AtomicBool,
+    streams: &Arc<Streams>,
+) {
+    let mut next: ConnId = 0;
+    accept_loop(listener, stop, streams, |stream, open| {
+        next += 1;
+        let conn = next;
+        let Ok(reader) = stream.try_clone() else {
+            return;
+        };
+        let Ok(outbox) = Outbox::start(stream, format!("node-tail-{conn}")) else {
+            return;
+        };
+        let tx = tx.clone();
+        // Without the thread the connection closes: its last handle is
+        // dropped.
+        let _ = thread::Builder::new()
+            .name(format!("node-follower-{conn}"))
+            .spawn(move || {
+                let _open = open;
+                serve_follower(reader, |from| {
+                    tx.send(Event::Follow(conn, outbox.clone(), from)).is_ok()
+                });
+                outbox.close();
+                let _ = tx.send(Event::Unfollow(conn));
+            });
     });
 }
 
