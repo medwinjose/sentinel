@@ -47,6 +47,9 @@ exchange's book. No agent asks who owns another agent's order.
 messages) takes that client's stated one-way latency, in whole microseconds; the gateway
 applies requests in the order they arrive, and messages due at the same time keep the order in
 which they were sent. With every latency 0 every message arrives at once, in that order.
+Optionally the exchange holds its outputs (`exchange_delay`), as a replicated exchange does until
+a commit: for delays drawn from a table or read from a measured series, never releasing them
+before those of an earlier request.
 
 ## What is checked
 
@@ -90,10 +93,10 @@ First row: means over seeds; other rows: mean paired differences. The hypothesis
 supported: a slower market maker has *lower* adverse selection in this market (p = 0.0015 at
 5 ms and p < 0.0001 at 20 ms, both below their Holm limits, in the opposite direction), with a
 lower effective spread, more fills and no difference in P&L that the intervals can show. Its
-cancels more often arrive after the quote has filled. Why the two spread measures fall
-together has not been traced; the agents were written for an exchange that answers at once
-and do not allow for orders in flight. The latency study with stated hypotheses is planned
-work; these runs measure only what the networked mode changes.
+cancels more often arrive after the quote has filled. The two spread measures fall together
+because a stale quote fills after the mid has moved: the loss is then in the effective spread, not
+in the adverse selection that follows the fill ([exchange-latency.md](exchange-latency.md)). The
+agents were written for an exchange that answers at once and do not allow for orders in flight.
 
 ## Limits
 

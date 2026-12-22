@@ -79,7 +79,7 @@ replicas nor the consensus cluster, which run as libraries with their own tests 
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
 | Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [execution-schedules](docs/execution-schedules.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
-| Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) |
+| Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) · [exchange-latency](docs/exchange-latency.md) |
 
 ## Results
 
@@ -114,6 +114,7 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 | Can the next move be predicted? | Its direction, in part: boosted trees reach an AUC of 0.788 at 1 s, 0.030 [0.026, 0.034] above the micro-price. Its size, hardly: the best forecast lowers the squared error by about 2 %, at 10 s. No trading cost is included |
 | Do the signals survive the size of the search? | Yes for the book-state signals: of 39 signal-horizon trials tested with purged folds, Holm keeps 29 and Benjamini–Hochberg 32; the best trading rule has a deflated Sharpe ratio above 0.9999 and a probability of backtest overfitting of 0. Trading it breaks even at a fee of 0.3–0.7 bp, with no latency modelled ([details](docs/signal-research.md)) |
 | How should a 30-minute order be spread? | Trading early (Almgren–Chriss, κT = 3) lowers the cost's standard deviation from 15.7 to 11.9 bp, on every test day, at no measurable extra cost. Posting at the touch costs 1.5 bp on average against 0.6 for crossing at the start of each minute, but the replay's prices do not react to the order, and a rough model of the missing impact reverses that ranking ([details](docs/execution-schedules.md)) |
+| What does latency cost a market maker? | On the replayed days, 10 ms between a decision and its effect raises the daily loss of the better quoting rule to 2.4 times that without latency, on every day: not through more adverse selection per unit traded, which falls, but because more of its stale quotes are hit. In the simulation, the 2–6 ms that the replicated exchange typically adds show no measurable cost ([details](docs/exchange-latency.md)) |
 
 On the public FI-2010 dataset (five Nasdaq Nordic stocks, ten days of June 2010; Ntakaris et
 al., CC BY 4.0), with the dataset paper's nine anchored folds, boosted trees and a network that
@@ -142,7 +143,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 390 Rust tests (and two longer checks run by name) and 347 Python tests: unit, property-based, differential (the book
+- **Tests:** 400 Rust tests (and two longer checks run by name) and 357 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the

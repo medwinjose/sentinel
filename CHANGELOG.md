@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A study of what the exchange's answer delay and a trader's latency cost a market maker:
+  `consensus_bench latency` saves the measured delays (`--quantiles`, `--series`), the networked
+  venue can hold the exchange's outputs for such delays (`NetConfig::exchange_delay`),
+  `latency_study` runs the simulation, and `sentinel_analysis.latency` the replay and the
+  statistics; results in `docs/evidence/exchange-latency.json` and `docs/exchange-latency.md`.
+- The market maker's markout split by counterparty (`MmSummary::markout_by_counterparty`).
 - Execution of parent orders on the backtester (`exec`, commands `execute` and `probe`): a
   quantity per slot worked by posting at the touch, by crossing, or by crossing when the
   displayed sizes lean against the order; an exact split of the cost against the mid at the
