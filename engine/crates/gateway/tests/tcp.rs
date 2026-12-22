@@ -505,3 +505,20 @@ fn connections_above_the_limit_are_closed() {
     drop((a, b));
     srv.shutdown().expect("shutdown");
 }
+
+#[test]
+#[allow(clippy::expect_used)] // a failed connection fails the test
+fn a_receive_without_waiting_returns_what_has_arrived() {
+    let srv = server();
+    let mut c = Client::connect(srv.local_addr(), 1, 60_000).expect("connect");
+    assert_eq!(c.recv(Duration::ZERO).expect("recv"), None);
+    c.send(Request::Cancel { cl_ord_id: 7 }).expect("send");
+    let deadline = std::time::Instant::now() + T;
+    loop {
+        if let Some(m) = c.recv(Duration::ZERO).expect("recv") {
+            assert!(matches!(m, ServerMsg::App { seq: 1, .. }), "{m:?}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "nothing arrived");
+    }
+}

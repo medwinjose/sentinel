@@ -167,7 +167,8 @@ impl Client {
         self.write(msg)
     }
 
-    /// The next message from the server, waiting up to `timeout`. Reports
+    /// The next message from the server, waiting up to `timeout` (zero: only
+    /// what has already arrived). Reports
     /// already received are dropped; heartbeats are answered and not
     /// returned.
     pub fn recv(&mut self, timeout: Duration) -> io::Result<Option<ServerMsg>> {
@@ -205,20 +206,21 @@ impl Client {
                     .map_err(|e| protocol_error(e.to_string()));
             }
             let now = Instant::now();
-            if now >= deadline {
-                return Ok(None);
-            }
             if now.duration_since(self.last_tx)
                 >= Duration::from_millis(u64::from(self.heartbeat_ms) / 2)
             {
                 self.write(&ClientMsg::Heartbeat)?;
             }
-            let wait = (deadline - now).min(
+            let wait = deadline.saturating_duration_since(now).min(
                 Duration::from_millis(u64::from(self.heartbeat_ms) / 4)
                     .max(Duration::from_millis(1)),
             );
-            if let Some(n) = read_within(&mut self.stream, &mut buf, wait)? {
-                self.frames.push(&buf[..n]);
+            match read_within(&mut self.stream, &mut buf, wait)? {
+                Some(n) => self.frames.push(&buf[..n]),
+                // The socket was read at least once, also with no time to
+                // wait: what had arrived is not missed.
+                None if Instant::now() >= deadline => return Ok(None),
+                None => {}
             }
         }
     }
