@@ -530,6 +530,10 @@ fn a_traced_record_passes_its_stages_in_order_on_every_node() {
         let mut base = NodeConfig::new(1, vec![1]);
         base.seed = 9;
         base.deferred_sync = deferred;
+        // Longer than a slow sync on a busy machine, which would otherwise
+        // start an election and close the client's connection.
+        base.election_min_ms = 2_000;
+        base.election_max_ms = 3_000;
         let observe = Observe {
             metrics: true,
             trace_every: 1,
