@@ -475,6 +475,9 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The replicated sequencer, its log, snapshots, sessions and client run any deterministic state
+  machine (`sentinel_gateway::machine`); the exchange is the default under the old names, and its
+  protocol, files and behaviour are unchanged.
 - Each connection may have at most 64 pieces of input waiting for the core, and a feed client
   holds at most 10,000 messages and 8 unfinished snapshots. All were unlimited.
 - On TCP, the nodes of the replicated sequencer sync their logs and write their snapshots on

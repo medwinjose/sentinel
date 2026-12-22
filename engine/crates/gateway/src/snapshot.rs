@@ -26,38 +26,38 @@ pub(crate) const SNAPSHOTS_KEPT: usize = 2;
 
 /// Little-endian encoder for the canonical state encoding.
 #[derive(Default)]
-pub(crate) struct Enc(pub(crate) Vec<u8>);
+pub struct Enc(pub Vec<u8>);
 
 impl Enc {
-    pub(crate) fn u8(&mut self, v: u8) {
+    pub fn u8(&mut self, v: u8) {
         self.0.push(v);
     }
-    pub(crate) fn u32(&mut self, v: u32) {
+    pub fn u32(&mut self, v: u32) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
-    pub(crate) fn u64(&mut self, v: u64) {
+    pub fn u64(&mut self, v: u64) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
-    pub(crate) fn i64(&mut self, v: i64) {
+    pub fn i64(&mut self, v: i64) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
-    pub(crate) fn bytes(&mut self, v: &[u8]) {
+    pub fn bytes(&mut self, v: &[u8]) {
         self.0.extend_from_slice(v);
     }
 }
 
 /// Decoder that fails on short input instead of reading zeros.
-pub(crate) struct Dec<'a>(pub(crate) &'a [u8]);
+pub struct Dec<'a>(pub &'a [u8]);
 
 /// Largest counter or position a decoded state may hold. No run gets near it,
 /// and what counts on from it cannot overflow.
-pub(crate) const MAX_COUNTER: u64 = 1 << 62;
+pub const MAX_COUNTER: u64 = 1 << 62;
 
 /// Why a state encoding could not be decoded.
-pub(crate) type DecResult<T> = Result<T, &'static str>;
+pub type DecResult<T> = Result<T, &'static str>;
 
 impl<'a> Dec<'a> {
-    pub(crate) fn take(&mut self, n: usize) -> DecResult<&'a [u8]> {
+    pub fn take(&mut self, n: usize) -> DecResult<&'a [u8]> {
         if self.0.len() < n {
             return Err("state ends early");
         }
@@ -70,21 +70,21 @@ impl<'a> Dec<'a> {
         a.copy_from_slice(self.take(N)?);
         Ok(a)
     }
-    pub(crate) fn u8(&mut self) -> DecResult<u8> {
+    pub fn u8(&mut self) -> DecResult<u8> {
         Ok(self.arr::<1>()?[0])
     }
-    pub(crate) fn u32(&mut self) -> DecResult<u32> {
+    pub fn u32(&mut self) -> DecResult<u32> {
         Ok(u32::from_le_bytes(self.arr()?))
     }
-    pub(crate) fn u64(&mut self) -> DecResult<u64> {
+    pub fn u64(&mut self) -> DecResult<u64> {
         Ok(u64::from_le_bytes(self.arr()?))
     }
-    pub(crate) fn i64(&mut self) -> DecResult<i64> {
+    pub fn i64(&mut self) -> DecResult<i64> {
         Ok(i64::from_le_bytes(self.arr()?))
     }
     /// A count of items, each at least `min_size` bytes, that must fit in
     /// what is left (so a corrupt count cannot ask for a huge allocation).
-    pub(crate) fn count(&mut self, min_size: usize) -> DecResult<usize> {
+    pub fn count(&mut self, min_size: usize) -> DecResult<usize> {
         let n = self.u64()?;
         let fits = (self.0.len() / min_size.max(1)) as u64;
         if n > fits {
@@ -92,7 +92,7 @@ impl<'a> Dec<'a> {
         }
         Ok(n as usize)
     }
-    pub(crate) fn done(&self) -> DecResult<()> {
+    pub fn done(&self) -> DecResult<()> {
         if self.0.is_empty() {
             Ok(())
         } else {

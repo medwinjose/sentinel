@@ -31,16 +31,17 @@ use std::io::{self, ErrorKind};
 use std::sync::Arc;
 
 use crate::exchange::Exchange;
-use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
-use crate::protocol::{LogoutReason, ServerMsg};
+use crate::gateway::{ConnId, GatewayConfig, Output, Sessions};
+use crate::machine::{Machine, Wire};
+use crate::protocol::{LogoutReason, Request, ServerMsg};
 use crate::replication::{frame, unframe};
 use crate::snapshot::{
     decode_snapshot, encode_snapshot, parse_snapshot_name, snapshot_name, SNAPSHOTS_KEPT,
 };
 use crate::storage::Storage;
 use crate::wal::{
-    corrupt, crc32, decode_record, encode_record, scan_any, Record, SyncJob, SyncPolicy, Wal,
-    WalError,
+    corrupt, crc32, decode_log_record, encode_record, scan_log, LogRecord, SyncJob, SyncPolicy,
+    Wal, WalError,
 };
 
 /// The file that holds the term, the vote and the log's base.
@@ -72,8 +73,8 @@ pub struct NodeConfig {
     /// when the timer is fast.
     pub sync_interval_ms: u64,
     /// Leave the log's syncs and the snapshot files to the caller
-    /// ([`Action::Sync`] and [`Node::on_synced`], [`Action::Snapshot`] and
-    /// [`Node::on_snapshot_written`]), so that a slow disk does not stop the
+    /// ([`Step::Sync`] and [`Replicated::on_synced`], [`Step::Snapshot`] and
+    /// [`Replicated::on_snapshot_written`]), so that a slow disk does not stop the
     /// node from handling messages. Off: the node does both inside its
     /// calls.
     pub deferred_sync: bool,
@@ -85,7 +86,7 @@ pub struct NodeConfig {
     /// Seed of the election timeouts.
     pub seed: u64,
     /// Keep each record as it is committed, for
-    /// [`Node::take_committed`].
+    /// [`Replicated::take_committed`].
     pub keep_committed: bool,
 }
 
@@ -118,9 +119,12 @@ pub enum Role {
     Leader,
 }
 
+/// Messages between the nodes of the replicated exchange.
+pub type Msg = PeerMsg<Request>;
+
 /// Messages between nodes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Msg {
+pub enum PeerMsg<Q> {
     /// A candidate asks for a vote.
     Vote {
         term: u64,
@@ -138,7 +142,7 @@ pub enum Msg {
         prev_index: u64,
         prev_term: u64,
         commit: u64,
-        entries: Vec<Record>,
+        entries: Vec<LogRecord<Q>>,
     },
     /// `ok`: the follower holds the leader's records up to `index`
     /// durably. Otherwise `index` is where the leader should resume (0: the
@@ -188,15 +192,15 @@ fn get32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(a))
 }
 
-impl Msg {
+impl<Q: Wire> PeerMsg<Q> {
     pub fn term(&self) -> u64 {
         match self {
-            Msg::Vote { term, .. }
-            | Msg::VoteReply { term, .. }
-            | Msg::Append { term, .. }
-            | Msg::AppendReply { term, .. }
-            | Msg::Install { term, .. }
-            | Msg::InstallReply { term, .. } => *term,
+            PeerMsg::Vote { term, .. }
+            | PeerMsg::VoteReply { term, .. }
+            | PeerMsg::Append { term, .. }
+            | PeerMsg::AppendReply { term, .. }
+            | PeerMsg::Install { term, .. }
+            | PeerMsg::InstallReply { term, .. } => *term,
         }
     }
 
@@ -205,7 +209,7 @@ impl Msg {
     pub fn encode(&self, from: u32) -> Vec<u8> {
         let mut b = from.to_le_bytes().to_vec();
         let kind = match self {
-            Msg::Vote {
+            PeerMsg::Vote {
                 term,
                 last_index,
                 last_term,
@@ -215,12 +219,12 @@ impl Msg {
                 put64(&mut b, *last_term);
                 K_VOTE
             }
-            Msg::VoteReply { term, granted } => {
+            PeerMsg::VoteReply { term, granted } => {
                 put64(&mut b, *term);
                 b.push(u8::from(*granted));
                 K_VOTE_REPLY
             }
-            Msg::Append {
+            PeerMsg::Append {
                 term,
                 prev_index,
                 prev_term,
@@ -236,13 +240,13 @@ impl Msg {
                 }
                 K_APPEND
             }
-            Msg::AppendReply { term, ok, index } => {
+            PeerMsg::AppendReply { term, ok, index } => {
                 put64(&mut b, *term);
                 b.push(u8::from(*ok));
                 put64(&mut b, *index);
                 K_APPEND_REPLY
             }
-            Msg::Install {
+            PeerMsg::Install {
                 term,
                 index,
                 index_term,
@@ -254,7 +258,7 @@ impl Msg {
                 b.extend_from_slice(state);
                 K_INSTALL
             }
-            Msg::InstallReply { term, index } => {
+            PeerMsg::InstallReply { term, index } => {
                 put64(&mut b, *term);
                 put64(&mut b, *index);
                 K_INSTALL_REPLY
@@ -265,7 +269,7 @@ impl Msg {
 
     /// The sender and the message of a whole frame; an error if the frame
     /// or its body does not check out.
-    pub fn decode(bytes: &[u8]) -> Result<(u32, Msg), &'static str> {
+    pub fn decode(bytes: &[u8]) -> Result<(u32, Self), &'static str> {
         const BAD: &str = "malformed consensus message";
         let (kind, b) = unframe(bytes)?;
         let from = get32(b, 0).ok_or(BAD)?;
@@ -276,12 +280,12 @@ impl Msg {
             _ => Err(BAD),
         };
         let msg = match (kind, body.len()) {
-            (K_VOTE, 24) => Msg::Vote {
+            (K_VOTE, 24) => PeerMsg::Vote {
                 term: get64(body, 0).ok_or(BAD)?,
                 last_index: get64(body, 8).ok_or(BAD)?,
                 last_term: get64(body, 16).ok_or(BAD)?,
             },
-            (K_VOTE_REPLY, 9) => Msg::VoteReply {
+            (K_VOTE_REPLY, 9) => PeerMsg::VoteReply {
                 term: get64(body, 0).ok_or(BAD)?,
                 granted: flag(8)?,
             },
@@ -290,14 +294,14 @@ impl Msg {
                 let mut entries = Vec::new();
                 let mut at = 32;
                 while at < n {
-                    let (rec, used) = decode_record(&body[at..])?;
+                    let (rec, used) = decode_log_record(&body[at..])?;
                     if rec.seq != prev_index + 1 + entries.len() as u64 {
                         return Err(BAD);
                     }
                     entries.push(rec);
                     at += used;
                 }
-                Msg::Append {
+                PeerMsg::Append {
                     term: get64(body, 0).ok_or(BAD)?,
                     prev_index,
                     prev_term: get64(body, 16).ok_or(BAD)?,
@@ -305,18 +309,18 @@ impl Msg {
                     entries,
                 }
             }
-            (K_APPEND_REPLY, 17) => Msg::AppendReply {
+            (K_APPEND_REPLY, 17) => PeerMsg::AppendReply {
                 term: get64(body, 0).ok_or(BAD)?,
                 ok: flag(8)?,
                 index: get64(body, 9).ok_or(BAD)?,
             },
-            (K_INSTALL, n) if n >= 24 => Msg::Install {
+            (K_INSTALL, n) if n >= 24 => PeerMsg::Install {
                 term: get64(body, 0).ok_or(BAD)?,
                 index: get64(body, 8).ok_or(BAD)?,
                 index_term: get64(body, 16).ok_or(BAD)?,
                 state: body[24..].to_vec(),
             },
-            (K_INSTALL_REPLY, 16) => Msg::InstallReply {
+            (K_INSTALL_REPLY, 16) => PeerMsg::InstallReply {
                 term: get64(body, 0).ok_or(BAD)?,
                 index: get64(body, 8).ok_or(BAD)?,
             },
@@ -326,21 +330,24 @@ impl Msg {
     }
 }
 
+/// What the caller of the replicated exchange must do.
+pub type Action = Step<Request>;
+
 /// What the caller must do after a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Action {
+pub enum Step<Q> {
     /// Send a message to another node.
-    Send(u32, Msg),
+    Send(u32, PeerMsg<Q>),
     /// Write to, or close, a client connection. `index` is the log index of
     /// the state the output shows; the node returns an output only once that
     /// index is committed (0: the output shows no state).
     Client { index: u64, output: Output },
-    /// Sync the log as the job says, then call [`Node::on_synced`]. The
+    /// Sync the log as the job says, then call [`Replicated::on_synced`]. The
     /// node has at most one job out; records written meanwhile go into the
     /// next one.
     Sync(SyncJob),
     /// Write the snapshot's file, then call
-    /// [`Node::on_snapshot_written`]. At most one is out.
+    /// [`Replicated::on_snapshot_written`]. At most one is out.
     Snapshot(SnapshotJob),
 }
 
@@ -430,10 +437,10 @@ fn refuses_logon(o: &Output) -> bool {
 }
 
 /// The newest snapshot that checks out and decodes.
-fn newest_snapshot<S: Storage>(
+fn newest_snapshot<S: Storage, M: Machine>(
     storage: &S,
     gw_cfg: GatewayConfig,
-) -> Result<Option<(Snap, Gateway)>, WalError> {
+) -> Result<Option<(Snap, Sessions<M>)>, WalError> {
     let mut snaps: Vec<(u64, String)> = storage
         .list()?
         .into_iter()
@@ -449,7 +456,7 @@ fn newest_snapshot<S: Storage>(
             continue;
         };
         let state = &payload[8..];
-        if let Ok(gw) = Gateway::decode_state(gw_cfg, state) {
+        if let Ok(gw) = Sessions::decode_state(gw_cfg, state) {
             let snap = Snap {
                 index: *index,
                 term,
@@ -487,8 +494,11 @@ pub struct NodeStats {
     pub installs_taken: u64,
 }
 
-/// One node of the cluster.
-pub struct Node<S: Storage> {
+/// One node of the replicated exchange.
+pub type Node<S> = Replicated<S, Exchange>;
+
+/// One node of a cluster that keeps a [`Machine`] in agreement.
+pub struct Replicated<S: Storage, M: Machine> {
     cfg: NodeConfig,
     gw_cfg: GatewayConfig,
     quorum: usize,
@@ -501,11 +511,11 @@ pub struct Node<S: Storage> {
     base: u64,
     base_term: u64,
     /// Records `base + 1` to the last, as in the write-ahead log.
-    log: Vec<Record>,
+    log: Vec<LogRecord<M::Request>>,
     commit: u64,
     /// The gateway holds the state after this record.
     applied: u64,
-    gw: Gateway,
+    gw: Sessions<M>,
     snap: Option<Arc<Snap>>,
     /// A snapshot job is with the caller.
     snapshotting: bool,
@@ -520,7 +530,7 @@ pub struct Node<S: Storage> {
     /// Client connections open to this node.
     conns: BTreeSet<ConnId>,
     /// Records committed since the last `take_committed`.
-    committed: Vec<Record>,
+    committed: Vec<LogRecord<M::Request>>,
     failure: Option<String>,
     now: u64,
     /// When the timer last synced the log.
@@ -539,13 +549,13 @@ fn next_random(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-fn fresh_gateway(gw_cfg: GatewayConfig) -> Gateway {
-    let mut gw = Gateway::new(gw_cfg, Exchange::new());
+fn fresh_gateway<M: Machine>(gw_cfg: GatewayConfig) -> Sessions<M> {
+    let mut gw = Sessions::start(gw_cfg);
     gw.record_applied();
     gw
 }
 
-impl<S: Storage> Node<S> {
+impl<S: Storage, M: Machine> Replicated<S, M> {
     /// Starts a node from its storage (empty for a new node): the newest
     /// snapshot gives the state, the log is read whole and checked against
     /// its base and the snapshot. The node starts as a follower.
@@ -562,7 +572,7 @@ impl<S: Storage> Node<S> {
         };
         let snapshot = newest_snapshot(&storage, gw_cfg)?;
         let mut log = Vec::new();
-        let found = scan_any(&storage, &mut |r| {
+        let found = scan_log(&storage, false, &mut |r| {
             log.push(r);
             Ok(())
         })?;
@@ -707,7 +717,7 @@ impl<S: Storage> Node<S> {
     }
 
     /// A record of the log, if this node still holds it.
-    pub fn record(&self, index: u64) -> Option<&Record> {
+    pub fn record(&self, index: u64) -> Option<&LogRecord<M::Request>> {
         if index <= self.base {
             return None;
         }
@@ -715,7 +725,7 @@ impl<S: Storage> Node<S> {
     }
 
     /// The gateway, holding the state after `applied_index`.
-    pub fn gateway(&self) -> &Gateway {
+    pub fn gateway(&self) -> &Sessions<M> {
         &self.gw
     }
 
@@ -770,7 +780,7 @@ impl<S: Storage> Node<S> {
     /// The records this node committed since the last call, in order, if
     /// `keep_committed` is set. Records committed through a snapshot from
     /// the leader are not among them.
-    pub fn take_committed(&mut self) -> Vec<Record> {
+    pub fn take_committed(&mut self) -> Vec<LogRecord<M::Request>> {
         std::mem::take(&mut self.committed)
     }
 
@@ -849,7 +859,7 @@ impl<S: Storage> Node<S> {
 
     /// Timers: elections, heartbeats, the gateway's own timers and syncing
     /// records the policy left unsynced. Call it regularly.
-    pub fn on_tick(&mut self, now: u64) -> Vec<Action> {
+    pub fn on_tick(&mut self, now: u64) -> Vec<Step<M::Request>> {
         let mut out = Vec::new();
         self.now = now;
         if self.failure.is_some() {
@@ -890,14 +900,14 @@ impl<S: Storage> Node<S> {
     }
 
     /// A follower tells its leader what it now holds durably.
-    fn acknowledge(&self, out: &mut Vec<Action>) {
+    fn acknowledge(&self, out: &mut Vec<Step<M::Request>>) {
         if self.role != Role::Follower {
             return;
         }
         if let Some(l) = self.leader {
-            out.push(Action::Send(
+            out.push(Step::Send(
                 l,
-                Msg::AppendReply {
+                PeerMsg::AppendReply {
                     term: self.term,
                     ok: true,
                     index: self.ack(),
@@ -908,7 +918,7 @@ impl<S: Storage> Node<S> {
 
     /// Hands the caller a sync of every record written so far, unless one
     /// is out already.
-    fn issue_sync(&mut self, out: &mut Vec<Action>) {
+    fn issue_sync(&mut self, out: &mut Vec<Step<M::Request>>) {
         if self.syncing {
             return;
         }
@@ -916,7 +926,7 @@ impl<S: Storage> Node<S> {
         if let Some(Some(job)) = self.check(r) {
             self.syncing = true;
             self.synced_at = self.now;
-            out.push(Action::Sync(job));
+            out.push(Step::Sync(job));
         }
     }
 
@@ -926,7 +936,7 @@ impl<S: Storage> Node<S> {
         job: &SyncJob,
         result: Result<(), String>,
         now: u64,
-    ) -> Vec<Action> {
+    ) -> Vec<Step<M::Request>> {
         let mut out = Vec::new();
         self.now = now;
         self.syncing = false;
@@ -952,7 +962,12 @@ impl<S: Storage> Node<S> {
     }
 
     /// A message from another node.
-    pub fn on_message(&mut self, from: u32, msg: Msg, now: u64) -> Vec<Action> {
+    pub fn on_message(
+        &mut self,
+        from: u32,
+        msg: PeerMsg<M::Request>,
+        now: u64,
+    ) -> Vec<Step<M::Request>> {
         let mut out = Vec::new();
         self.now = now;
         if self.failure.is_some() || from == self.cfg.id || !self.cfg.nodes.contains(&from) {
@@ -960,19 +975,20 @@ impl<S: Storage> Node<S> {
         }
         if msg.term() > self.term {
             // Records and snapshots come only from the term's leader.
-            let leader = matches!(msg, Msg::Append { .. } | Msg::Install { .. }).then_some(from);
+            let leader =
+                matches!(msg, PeerMsg::Append { .. } | PeerMsg::Install { .. }).then_some(from);
             self.observe_term(msg.term(), leader, &mut out);
             if self.failure.is_some() {
                 return out;
             }
         }
         match msg {
-            Msg::Vote {
+            PeerMsg::Vote {
                 term,
                 last_index,
                 last_term,
             } => self.on_vote(from, term, last_index, last_term, &mut out),
-            Msg::VoteReply { term, granted } => {
+            PeerMsg::VoteReply { term, granted } => {
                 if self.role == Role::Candidate && term == self.term && granted {
                     self.votes.insert(from);
                     if self.votes.len() >= self.quorum {
@@ -980,25 +996,25 @@ impl<S: Storage> Node<S> {
                     }
                 }
             }
-            Msg::Append {
+            PeerMsg::Append {
                 term,
                 prev_index,
                 prev_term,
                 commit,
                 entries,
             } => self.on_append(from, term, prev_index, prev_term, commit, entries, &mut out),
-            Msg::AppendReply { term, ok, index } => {
+            PeerMsg::AppendReply { term, ok, index } => {
                 if self.role == Role::Leader && term == self.term {
                     self.on_append_reply(from, ok, index, &mut out);
                 }
             }
-            Msg::Install {
+            PeerMsg::Install {
                 term,
                 index,
                 index_term,
                 state,
             } => self.on_install(from, term, index, index_term, state, &mut out),
-            Msg::InstallReply { term, index } => {
+            PeerMsg::InstallReply { term, index } => {
                 if self.role == Role::Leader && term == self.term && index > 0 {
                     self.on_ack(from, index, &mut out);
                 }
@@ -1025,7 +1041,7 @@ impl<S: Storage> Node<S> {
 
     /// Bytes from a client. A node that is not the leader answers with a
     /// "not the leader" logout naming the leader's port if it knows it.
-    pub fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: u64) -> Vec<Action> {
+    pub fn on_data(&mut self, conn: ConnId, bytes: &[u8], now: u64) -> Vec<Step<M::Request>> {
         let mut out = Vec::new();
         self.now = now;
         if self.failure.is_some() || !self.conns.contains(&conn) {
@@ -1037,11 +1053,11 @@ impl<S: Storage> Node<S> {
         }
         let outputs = self.gw.on_data(conn, bytes, now);
         let applied = self.gw.take_applied();
-        let _ = self.gw.exchange_mut().take_market_data();
+        self.gw.machine_mut().discard_side_outputs();
         if !applied.is_empty() {
             let mut records = Vec::with_capacity(applied.len());
             for (client, client_seq, request) in applied {
-                records.push(Record {
+                records.push(LogRecord {
                     seq: self.last_index() + 1 + records.len() as u64,
                     term: self.term,
                     client,
@@ -1058,7 +1074,7 @@ impl<S: Storage> Node<S> {
         // may lead no more without having heard of it: the refusal waits
         // for a record of its own, which only the real leader commits.
         if outputs.iter().any(refuses_logon) {
-            let noop = Record::noop(self.last_index() + 1, self.term);
+            let noop = LogRecord::noop(self.last_index() + 1, self.term);
             if !self.append_local(vec![noop]) {
                 return out;
             }
@@ -1077,7 +1093,7 @@ impl<S: Storage> Node<S> {
     /// A higher term was seen: adopt it, forget the vote, follow (`leader`
     /// if the message came from the term's leader, so that a redirect can
     /// name it).
-    fn observe_term(&mut self, term: u64, leader: Option<u32>, out: &mut Vec<Action>) {
+    fn observe_term(&mut self, term: u64, leader: Option<u32>, out: &mut Vec<Step<M::Request>>) {
         self.term = term;
         self.voted_for = None;
         self.leader = leader;
@@ -1088,7 +1104,7 @@ impl<S: Storage> Node<S> {
         self.persist();
     }
 
-    fn start_election(&mut self, out: &mut Vec<Action>) {
+    fn start_election(&mut self, out: &mut Vec<Step<M::Request>>) {
         self.stats.elections += 1;
         self.term += 1;
         self.voted_for = Some(self.cfg.id);
@@ -1106,9 +1122,9 @@ impl<S: Storage> Node<S> {
         }
         let (last_index, last_term) = (self.last_index(), self.last_term());
         for p in self.others() {
-            out.push(Action::Send(
+            out.push(Step::Send(
                 p,
-                Msg::Vote {
+                PeerMsg::Vote {
                     term: self.term,
                     last_index,
                     last_term,
@@ -1123,7 +1139,7 @@ impl<S: Storage> Node<S> {
         term: u64,
         last_index: u64,
         last_term: u64,
-        out: &mut Vec<Action>,
+        out: &mut Vec<Step<M::Request>>,
     ) {
         let up_to_date = last_term > self.last_term()
             || (last_term == self.last_term() && last_index >= self.last_index());
@@ -1138,16 +1154,16 @@ impl<S: Storage> Node<S> {
             }
             self.reset_election();
         }
-        out.push(Action::Send(
+        out.push(Step::Send(
             from,
-            Msg::VoteReply {
+            PeerMsg::VoteReply {
                 term: self.term,
                 granted,
             },
         ));
     }
 
-    fn become_leader(&mut self, out: &mut Vec<Action>) {
+    fn become_leader(&mut self, out: &mut Vec<Step<M::Request>>) {
         self.stats.won += 1;
         self.role = Role::Leader;
         self.leader = Some(self.cfg.id);
@@ -1161,7 +1177,7 @@ impl<S: Storage> Node<S> {
             self.gw.on_connect(conn, self.now);
         }
         // A no-op of this term commits the records of earlier terms.
-        let noop = Record::noop(self.last_index() + 1, self.term);
+        let noop = LogRecord::noop(self.last_index() + 1, self.term);
         if !self.append_local(vec![noop]) {
             return;
         }
@@ -1185,7 +1201,7 @@ impl<S: Storage> Node<S> {
     /// Leaves leadership (or candidacy). A leader drops every output it
     /// held, sends its clients a "not the leader" logout, and rebuilds its
     /// state from the committed records only.
-    fn step_down(&mut self, out: &mut Vec<Action>) {
+    fn step_down(&mut self, out: &mut Vec<Step<M::Request>>) {
         let was_leader = self.role == Role::Leader;
         self.role = Role::Follower;
         self.votes.clear();
@@ -1206,7 +1222,7 @@ impl<S: Storage> Node<S> {
     /// records after it.
     fn rebuild_committed(&mut self) {
         let (start, gw) = match &self.snap {
-            Some(s) => match Gateway::decode_state(self.gw_cfg, &s.state) {
+            Some(s) => match Sessions::decode_state(self.gw_cfg, &s.state) {
                 Ok(mut gw) => {
                     gw.record_applied();
                     (s.index, gw)
@@ -1224,7 +1240,7 @@ impl<S: Storage> Node<S> {
     }
 
     /// Answers a client of a node that is not the leader and closes it.
-    fn refuse(&mut self, conn: ConnId, out: &mut Vec<Action>) {
+    fn refuse(&mut self, conn: ConnId, out: &mut Vec<Step<M::Request>>) {
         let leader_port = self
             .leader
             .filter(|l| *l != self.cfg.id)
@@ -1234,11 +1250,11 @@ impl<S: Storage> Node<S> {
             reason: LogoutReason::NotLeader,
             leader_port,
         };
-        out.push(Action::Client {
+        out.push(Step::Client {
             index: 0,
             output: Output::Send(conn, msg.encode()),
         });
-        out.push(Action::Client {
+        out.push(Step::Client {
             index: 0,
             output: Output::Close(conn),
         });
@@ -1250,7 +1266,7 @@ impl<S: Storage> Node<S> {
 
     /// Appends records to the log (memory and write-ahead log) and commits
     /// the write under the sync policy.
-    fn append_local(&mut self, records: Vec<Record>) -> bool {
+    fn append_local(&mut self, records: Vec<LogRecord<M::Request>>) -> bool {
         for rec in records {
             let r = self.wal.append_record(&rec);
             if self.check(r).is_none() {
@@ -1279,7 +1295,7 @@ impl<S: Storage> Node<S> {
             self.applied = index;
         }
         let _ = self.gw.take_applied();
-        let _ = self.gw.exchange_mut().take_market_data();
+        self.gw.machine_mut().discard_side_outputs();
     }
 
     /// The highest record this node holds durably and knows to match the
@@ -1296,11 +1312,11 @@ impl<S: Storage> Node<S> {
         prev_index: u64,
         prev_term: u64,
         commit: u64,
-        entries: Vec<Record>,
-        out: &mut Vec<Action>,
+        entries: Vec<LogRecord<M::Request>>,
+        out: &mut Vec<Step<M::Request>>,
     ) {
         let reply = |term: u64, ok: bool, index: u64| {
-            Action::Send(from, Msg::AppendReply { term, ok, index })
+            Step::Send(from, PeerMsg::AppendReply { term, ok, index })
         };
         if term < self.term {
             out.push(reply(self.term, false, 0));
@@ -1324,7 +1340,8 @@ impl<S: Storage> Node<S> {
                 self.fail(format!("leader differs at committed record {}", self.base));
                 return;
             }
-            let keep: Vec<Record> = entries.into_iter().filter(|e| e.seq > self.base).collect();
+            let keep: Vec<LogRecord<M::Request>> =
+                entries.into_iter().filter(|e| e.seq > self.base).collect();
             (self.base, self.base_term, keep)
         } else {
             (prev_index, prev_term, entries)
@@ -1380,7 +1397,13 @@ impl<S: Storage> Node<S> {
         out.push(reply(self.term, true, self.ack()));
     }
 
-    fn on_append_reply(&mut self, from: u32, ok: bool, index: u64, out: &mut Vec<Action>) {
+    fn on_append_reply(
+        &mut self,
+        from: u32,
+        ok: bool,
+        index: u64,
+        out: &mut Vec<Step<M::Request>>,
+    ) {
         if ok {
             self.on_ack(from, index, out);
             return;
@@ -1398,7 +1421,7 @@ impl<S: Storage> Node<S> {
     }
 
     /// A follower holds the leader's records up to `index` durably.
-    fn on_ack(&mut self, from: u32, index: u64, out: &mut Vec<Action>) {
+    fn on_ack(&mut self, from: u32, index: u64, out: &mut Vec<Step<M::Request>>) {
         let index = index.min(self.last_index());
         if let Some(p) = self.peers.get_mut(&from) {
             p.matched = p.matched.max(index);
@@ -1414,7 +1437,7 @@ impl<S: Storage> Node<S> {
 
     /// Sends a follower the records after what was sent to it, within the
     /// window; with `heartbeat`, sends a message even if there is none.
-    fn send_new(&mut self, to: u32, heartbeat: bool, out: &mut Vec<Action>) {
+    fn send_new(&mut self, to: u32, heartbeat: bool, out: &mut Vec<Step<M::Request>>) {
         let Some(mut p) = self.peers.get(&to).copied() else {
             return;
         };
@@ -1440,12 +1463,12 @@ impl<S: Storage> Node<S> {
                 self.send_install(to, &mut p, out);
                 break;
             };
-            let entries: Vec<Record> = (from..=to_index)
+            let entries: Vec<LogRecord<M::Request>> = (from..=to_index)
                 .filter_map(|i| self.record(i).copied())
                 .collect();
-            out.push(Action::Send(
+            out.push(Step::Send(
                 to,
-                Msg::Append {
+                PeerMsg::Append {
                     term: self.term,
                     prev_index,
                     prev_term,
@@ -1463,7 +1486,7 @@ impl<S: Storage> Node<S> {
         self.peers.insert(to, p);
     }
 
-    fn send_install(&mut self, to: u32, p: &mut Peer, out: &mut Vec<Action>) {
+    fn send_install(&mut self, to: u32, p: &mut Peer, out: &mut Vec<Step<M::Request>>) {
         let Some(s) = &self.snap else {
             return;
         };
@@ -1472,9 +1495,9 @@ impl<S: Storage> Node<S> {
         {
             return;
         }
-        out.push(Action::Send(
+        out.push(Step::Send(
             to,
-            Msg::Install {
+            PeerMsg::Install {
                 term: self.term,
                 index: s.index,
                 index_term: s.term,
@@ -1493,9 +1516,9 @@ impl<S: Storage> Node<S> {
         index: u64,
         index_term: u64,
         state: Vec<u8>,
-        out: &mut Vec<Action>,
+        out: &mut Vec<Step<M::Request>>,
     ) {
-        let reply = |term: u64, index: u64| Action::Send(from, Msg::InstallReply { term, index });
+        let reply = |term: u64, index: u64| Step::Send(from, PeerMsg::InstallReply { term, index });
         if term < self.term {
             out.push(reply(self.term, 0));
             return;
@@ -1512,7 +1535,7 @@ impl<S: Storage> Node<S> {
             out.push(reply(self.term, self.commit.min(self.wal.durable_seq())));
             return;
         }
-        let Ok(mut gw) = Gateway::decode_state(self.gw_cfg, &state) else {
+        let Ok(mut gw) = Sessions::decode_state(self.gw_cfg, &state) else {
             return;
         };
         gw.record_applied();
@@ -1573,7 +1596,7 @@ impl<S: Storage> Node<S> {
 
     /// Releases held outputs, commits for a single-node majority and takes
     /// a snapshot when one is due.
-    fn after(&mut self, out: &mut Vec<Action>) {
+    fn after(&mut self, out: &mut Vec<Step<M::Request>>) {
         if self.failure.is_some() {
             return;
         }
@@ -1585,7 +1608,7 @@ impl<S: Storage> Node<S> {
             if let Output::Close(conn) = output {
                 self.conns.remove(&conn);
             }
-            out.push(Action::Client { index, output });
+            out.push(Step::Client { index, output });
         }
         self.maybe_snapshot(out);
         if self.cfg.deferred_sync {
@@ -1634,7 +1657,7 @@ impl<S: Storage> Node<S> {
     /// Takes a snapshot of the committed state when enough records were
     /// committed since the last one, then removes the log segments it
     /// covers.
-    fn maybe_snapshot(&mut self, out: &mut Vec<Action>) {
+    fn maybe_snapshot(&mut self, out: &mut Vec<Step<M::Request>>) {
         if self.snapshotting {
             return;
         }
@@ -1656,7 +1679,7 @@ impl<S: Storage> Node<S> {
         if self.cfg.deferred_sync {
             // The log stays whole until the file is there.
             self.snapshotting = true;
-            out.push(Action::Snapshot(SnapshotJob(snap)));
+            out.push(Step::Snapshot(SnapshotJob(snap)));
         } else if self.write_snapshot(&snap) {
             self.compact_to(snap);
         }
@@ -1668,7 +1691,7 @@ impl<S: Storage> Node<S> {
         job: &SnapshotJob,
         result: Result<(), String>,
         now: u64,
-    ) -> Vec<Action> {
+    ) -> Vec<Step<M::Request>> {
         let mut out = Vec::new();
         self.now = now;
         self.snapshotting = false;

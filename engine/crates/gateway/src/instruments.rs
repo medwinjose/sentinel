@@ -5,8 +5,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::consensus::{Node, Role};
+use crate::consensus::{Replicated, Role};
 use crate::gateway::{GatewayStats, REJECT_REASONS, REPORT_KINDS, REQUEST_KINDS};
+use crate::machine::Machine;
 use crate::storage::Storage;
 use crate::telemetry::{Counter, Gauge, Histogram, Registry, Trace, TraceRing};
 
@@ -243,7 +244,7 @@ impl NodeMetrics {
         }
     }
 
-    pub fn show<S: Storage>(&self, node: &Node<S>) {
+    pub fn show<S: Storage, M: Machine>(&self, node: &Replicated<S, M>) {
         let leads = node.role() == Role::Leader;
         self.leader.set(u64::from(leads));
         self.term.set(node.term());
@@ -278,9 +279,9 @@ pub struct Waiting {
 impl Waiting {
     /// After the node handled an event (received at `arrived`) at `at`, and
     /// before its outputs are written.
-    pub fn step<S: Storage>(
+    pub fn step<S: Storage, M: Machine>(
         &mut self,
-        node: &Node<S>,
+        node: &Replicated<S, M>,
         before: u64,
         arrived: Option<Instant>,
         at: Instant,
@@ -338,7 +339,12 @@ impl Tracer {
 
     /// After the node handled an event (client bytes received at `arrived`)
     /// at `at`, and before anything it decided leaves it.
-    pub fn step<S: Storage>(&mut self, node: &Node<S>, arrived: Option<Instant>, at: Instant) {
+    pub fn step<S: Storage, M: Machine>(
+        &mut self,
+        node: &Replicated<S, M>,
+        arrived: Option<Instant>,
+        at: Instant,
+    ) {
         let at = self.us(at);
         let leads = node.role() == Role::Leader;
         // Records that were replaced, or whose node changed its role, are

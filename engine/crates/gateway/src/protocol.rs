@@ -9,6 +9,8 @@
 
 use std::fmt;
 
+use crate::machine::Wire;
+
 pub const VERSION: u8 = 3;
 /// Largest value of the length prefix (version + type + body), in bytes.
 pub const MAX_FRAME: usize = 128;
@@ -130,9 +132,13 @@ pub enum Request {
     },
 }
 
+/// The exchange's messages from a client and from the server.
+pub type ClientMsg = ClientMessage<Request>;
+pub type ServerMsg = ServerMessage<Report>;
+
 /// Messages a client sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClientMsg {
+pub enum ClientMessage<Q> {
     /// `next_seq`: the sequence number of the client's next request;
     /// `last_received`: the last server application sequence number it has
     /// (0 for none); `heartbeat_ms`: the interval both sides keep.
@@ -144,7 +150,7 @@ pub enum ClientMsg {
     },
     App {
         seq: u64,
-        request: Request,
+        request: Q,
     },
     Heartbeat,
     Logout,
@@ -189,7 +195,7 @@ pub enum Report {
 
 /// Messages the server sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServerMsg {
+pub enum ServerMessage<R> {
     /// `next_expected`: the client sequence number the server expects next
     /// (the client resends from there); `next_seq`: the server's next
     /// application sequence number after the replay that follows.
@@ -199,7 +205,7 @@ pub enum ServerMsg {
     },
     App {
         seq: u64,
-        report: Report,
+        report: R,
     },
     Heartbeat,
     /// `leader_port`: with reason `NotLeader`, the leader's order port on
@@ -251,30 +257,34 @@ const T_S_LOGOUT: u8 = 0x87;
 const T_KILL_STATE: u8 = 0x88;
 
 /// Little-endian writer for one frame.
-pub(crate) struct Writer(Vec<u8>);
+pub struct Writer(Vec<u8>);
 
 impl Writer {
     pub(crate) fn new(msg_type: u8) -> Self {
         Self(vec![0, 0, VERSION, msg_type])
     }
-    pub(crate) fn u8(mut self, v: u8) -> Self {
+    pub fn u8(mut self, v: u8) -> Self {
         self.0.push(v);
         self
     }
-    pub(crate) fn u16(mut self, v: u16) -> Self {
+    pub fn u16(mut self, v: u16) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    pub(crate) fn u32(mut self, v: u32) -> Self {
+    pub fn u32(mut self, v: u32) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    pub(crate) fn u64(mut self, v: u64) -> Self {
+    pub fn u64(mut self, v: u64) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
-    pub(crate) fn i64(mut self, v: i64) -> Self {
+    pub fn i64(mut self, v: i64) -> Self {
         self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn bytes(mut self, v: &[u8]) -> Self {
+        self.0.extend_from_slice(v);
         self
     }
     pub(crate) fn finish(mut self) -> Vec<u8> {
@@ -286,37 +296,206 @@ impl Writer {
 }
 
 /// Little-endian reader over a body whose size was checked first.
-pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
+pub struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl Reader<'_> {
-    fn take<const N: usize>(&mut self) -> [u8; N] {
+    pub fn take<const N: usize>(&mut self) -> [u8; N] {
         let mut out = [0u8; N];
         let n = N.min(self.0.len());
         out[..n].copy_from_slice(&self.0[..n]);
         self.0 = &self.0[n..];
         out
     }
-    pub(crate) fn u8(&mut self) -> u8 {
+    pub fn u8(&mut self) -> u8 {
         self.take::<1>()[0]
     }
-    pub(crate) fn u16(&mut self) -> u16 {
+    pub fn u16(&mut self) -> u16 {
         u16::from_le_bytes(self.take())
     }
-    pub(crate) fn u32(&mut self) -> u32 {
+    pub fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.take())
     }
-    pub(crate) fn u64(&mut self) -> u64 {
+    pub fn u64(&mut self) -> u64 {
         u64::from_le_bytes(self.take())
     }
-    pub(crate) fn i64(&mut self) -> i64 {
+    pub fn i64(&mut self) -> i64 {
         i64::from_le_bytes(self.take())
     }
 }
 
-impl ClientMsg {
+impl Wire for Request {
+    fn code(&self) -> u8 {
+        match self {
+            Request::NewOrder { .. } => T_NEW,
+            Request::Cancel { .. } => T_CANCEL,
+            Request::Replace { .. } => T_REPLACE,
+            Request::Kill { .. } => T_KILL,
+            Request::Resume { .. } => T_RESUME,
+        }
+    }
+
+    fn put(&self, w: Writer) -> Writer {
+        match *self {
+            Request::NewOrder {
+                cl_ord_id,
+                side,
+                price,
+                quantity,
+            } => w.u64(cl_ord_id).u8(side).i64(price).u64(quantity),
+            Request::Cancel { cl_ord_id } => w.u64(cl_ord_id),
+            Request::Replace {
+                cl_ord_id,
+                new_cl_ord_id,
+                price,
+                quantity,
+            } => w.u64(cl_ord_id).u64(new_cl_ord_id).i64(price).u64(quantity),
+            Request::Kill { target } | Request::Resume { target } => w.u32(target),
+        }
+    }
+
+    fn size(code: u8) -> Option<usize> {
+        Some(match code {
+            T_NEW => 25,
+            T_CANCEL => 8,
+            T_REPLACE => 32,
+            T_KILL | T_RESUME => 4,
+            _ => return None,
+        })
+    }
+
+    fn read(code: u8, r: &mut Reader) -> Result<Self, DecodeError> {
+        Ok(match code {
+            T_NEW => Request::NewOrder {
+                cl_ord_id: r.u64(),
+                side: r.u8(),
+                price: r.i64(),
+                quantity: r.u64(),
+            },
+            T_CANCEL => Request::Cancel { cl_ord_id: r.u64() },
+            T_REPLACE => Request::Replace {
+                cl_ord_id: r.u64(),
+                new_cl_ord_id: r.u64(),
+                price: r.i64(),
+                quantity: r.u64(),
+            },
+            T_KILL => Request::Kill { target: r.u32() },
+            T_RESUME => Request::Resume { target: r.u32() },
+            t => return Err(DecodeError::UnknownType(t)),
+        })
+    }
+}
+
+impl Wire for Report {
+    fn code(&self) -> u8 {
+        match self {
+            Report::Ack { .. } => T_ACK,
+            Report::Reject { .. } => T_REJECT,
+            Report::Fill { .. } => T_FILL,
+            Report::CancelAck { .. } => T_CANCEL_ACK,
+            Report::KillState { .. } => T_KILL_STATE,
+        }
+    }
+
+    fn put(&self, w: Writer) -> Writer {
+        match *self {
+            Report::Ack {
+                cl_ord_id,
+                order_id,
+            } => w.u64(cl_ord_id).u64(order_id),
+            Report::Reject { cl_ord_id, reason } => w.u64(cl_ord_id).u16(reason as u16),
+            Report::Fill {
+                cl_ord_id,
+                order_id,
+                side,
+                price,
+                quantity,
+                leaves,
+                liquidity,
+                match_id,
+            } => w
+                .u64(cl_ord_id)
+                .u64(order_id)
+                .u8(side)
+                .i64(price)
+                .u64(quantity)
+                .u64(leaves)
+                .u8(liquidity)
+                .u64(match_id),
+            Report::CancelAck {
+                cl_ord_id,
+                cancelled,
+            } => w.u64(cl_ord_id).u64(cancelled),
+            Report::KillState {
+                target,
+                killed,
+                orders,
+                quantity,
+            } => w.u32(target).u8(killed).u64(orders).u64(quantity),
+        }
+    }
+
+    fn size(code: u8) -> Option<usize> {
+        Some(match code {
+            T_ACK | T_CANCEL_ACK => 16,
+            T_REJECT => 10,
+            T_FILL => 50,
+            T_KILL_STATE => 21,
+            _ => return None,
+        })
+    }
+
+    fn read(code: u8, r: &mut Reader) -> Result<Self, DecodeError> {
+        Ok(match code {
+            T_ACK => Report::Ack {
+                cl_ord_id: r.u64(),
+                order_id: r.u64(),
+            },
+            T_REJECT => {
+                let cl_ord_id = r.u64();
+                let code = r.u16();
+                let reason = RejectReason::from_code(code).ok_or(DecodeError::BadReason(code))?;
+                Report::Reject { cl_ord_id, reason }
+            }
+            T_FILL => Report::Fill {
+                cl_ord_id: r.u64(),
+                order_id: r.u64(),
+                side: r.u8(),
+                price: r.i64(),
+                quantity: r.u64(),
+                leaves: r.u64(),
+                liquidity: r.u8(),
+                match_id: r.u64(),
+            },
+            T_CANCEL_ACK => Report::CancelAck {
+                cl_ord_id: r.u64(),
+                cancelled: r.u64(),
+            },
+            T_KILL_STATE => Report::KillState {
+                target: r.u32(),
+                killed: r.u8(),
+                orders: r.u64(),
+                quantity: r.u64(),
+            },
+            t => return Err(DecodeError::UnknownType(t)),
+        })
+    }
+}
+
+/// A reader over the body if it has the size its type asks for.
+fn sized(msg_type: u8, body: &[u8], want: usize) -> Result<Reader<'_>, DecodeError> {
+    if body.len() != want {
+        return Err(DecodeError::BadBody {
+            msg_type,
+            len: body.len(),
+        });
+    }
+    Ok(Reader(body))
+}
+
+impl<Q: Wire> ClientMessage<Q> {
     pub fn encode(&self) -> Vec<u8> {
         match *self {
-            ClientMsg::Logon {
+            ClientMessage::Logon {
                 client_id,
                 next_seq,
                 last_received,
@@ -326,35 +505,11 @@ impl ClientMsg {
                 .u64(next_seq)
                 .u64(last_received)
                 .u32(heartbeat_ms),
-            ClientMsg::App { seq, request } => match request {
-                Request::NewOrder {
-                    cl_ord_id,
-                    side,
-                    price,
-                    quantity,
-                } => Writer::new(T_NEW)
-                    .u64(seq)
-                    .u64(cl_ord_id)
-                    .u8(side)
-                    .i64(price)
-                    .u64(quantity),
-                Request::Cancel { cl_ord_id } => Writer::new(T_CANCEL).u64(seq).u64(cl_ord_id),
-                Request::Replace {
-                    cl_ord_id,
-                    new_cl_ord_id,
-                    price,
-                    quantity,
-                } => Writer::new(T_REPLACE)
-                    .u64(seq)
-                    .u64(cl_ord_id)
-                    .u64(new_cl_ord_id)
-                    .i64(price)
-                    .u64(quantity),
-                Request::Kill { target } => Writer::new(T_KILL).u64(seq).u32(target),
-                Request::Resume { target } => Writer::new(T_RESUME).u64(seq).u32(target),
-            },
-            ClientMsg::Heartbeat => Writer::new(T_HEARTBEAT),
-            ClientMsg::Logout => Writer::new(T_LOGOUT),
+            ClientMessage::App { seq, request } => {
+                request.put(Writer::new(request.code()).u64(seq))
+            }
+            ClientMessage::Heartbeat => Writer::new(T_HEARTBEAT),
+            ClientMessage::Logout => Writer::new(T_LOGOUT),
         }
         .finish()
     }
@@ -363,121 +518,40 @@ impl ClientMsg {
     /// length prefix).
     pub fn decode(content: &[u8]) -> Result<Self, DecodeError> {
         let (msg_type, body) = header(content)?;
-        let want = match msg_type {
-            T_LOGON => 24,
-            T_NEW => 33,
-            T_CANCEL => 16,
-            T_REPLACE => 40,
-            T_KILL | T_RESUME => 12,
-            T_HEARTBEAT | T_LOGOUT => 0,
-            t => return Err(DecodeError::UnknownType(t)),
-        };
-        if body.len() != want {
-            return Err(DecodeError::BadBody {
-                msg_type,
-                len: body.len(),
-            });
-        }
-        let mut r = Reader(body);
         Ok(match msg_type {
-            T_LOGON => ClientMsg::Logon {
-                client_id: r.u32(),
-                next_seq: r.u64(),
-                last_received: r.u64(),
-                heartbeat_ms: r.u32(),
-            },
-            T_NEW => ClientMsg::App {
-                seq: r.u64(),
-                request: Request::NewOrder {
-                    cl_ord_id: r.u64(),
-                    side: r.u8(),
-                    price: r.i64(),
-                    quantity: r.u64(),
-                },
-            },
-            T_CANCEL => ClientMsg::App {
-                seq: r.u64(),
-                request: Request::Cancel { cl_ord_id: r.u64() },
-            },
-            T_REPLACE => ClientMsg::App {
-                seq: r.u64(),
-                request: Request::Replace {
-                    cl_ord_id: r.u64(),
-                    new_cl_ord_id: r.u64(),
-                    price: r.i64(),
-                    quantity: r.u64(),
-                },
-            },
-            T_KILL => ClientMsg::App {
-                seq: r.u64(),
-                request: Request::Kill { target: r.u32() },
-            },
-            T_RESUME => ClientMsg::App {
-                seq: r.u64(),
-                request: Request::Resume { target: r.u32() },
-            },
-            T_HEARTBEAT => ClientMsg::Heartbeat,
-            _ => ClientMsg::Logout,
+            T_LOGON => {
+                let mut r = sized(msg_type, body, 24)?;
+                ClientMessage::Logon {
+                    client_id: r.u32(),
+                    next_seq: r.u64(),
+                    last_received: r.u64(),
+                    heartbeat_ms: r.u32(),
+                }
+            }
+            T_HEARTBEAT => sized(msg_type, body, 0).map(|_| ClientMessage::Heartbeat)?,
+            T_LOGOUT => sized(msg_type, body, 0).map(|_| ClientMessage::Logout)?,
+            t => {
+                let size = Q::size(t).ok_or(DecodeError::UnknownType(t))?;
+                let mut r = sized(t, body, 8 + size)?;
+                ClientMessage::App {
+                    seq: r.u64(),
+                    request: Q::read(t, &mut r)?,
+                }
+            }
         })
     }
 }
 
-impl ServerMsg {
+impl<R: Wire> ServerMessage<R> {
     pub fn encode(&self) -> Vec<u8> {
         match *self {
-            ServerMsg::LogonAck {
+            ServerMessage::LogonAck {
                 next_expected,
                 next_seq,
             } => Writer::new(T_LOGON_ACK).u64(next_expected).u64(next_seq),
-            ServerMsg::App { seq, report } => match report {
-                Report::Ack {
-                    cl_ord_id,
-                    order_id,
-                } => Writer::new(T_ACK).u64(seq).u64(cl_ord_id).u64(order_id),
-                Report::Reject { cl_ord_id, reason } => Writer::new(T_REJECT)
-                    .u64(seq)
-                    .u64(cl_ord_id)
-                    .u16(reason as u16),
-                Report::Fill {
-                    cl_ord_id,
-                    order_id,
-                    side,
-                    price,
-                    quantity,
-                    leaves,
-                    liquidity,
-                    match_id,
-                } => Writer::new(T_FILL)
-                    .u64(seq)
-                    .u64(cl_ord_id)
-                    .u64(order_id)
-                    .u8(side)
-                    .i64(price)
-                    .u64(quantity)
-                    .u64(leaves)
-                    .u8(liquidity)
-                    .u64(match_id),
-                Report::CancelAck {
-                    cl_ord_id,
-                    cancelled,
-                } => Writer::new(T_CANCEL_ACK)
-                    .u64(seq)
-                    .u64(cl_ord_id)
-                    .u64(cancelled),
-                Report::KillState {
-                    target,
-                    killed,
-                    orders,
-                    quantity,
-                } => Writer::new(T_KILL_STATE)
-                    .u64(seq)
-                    .u32(target)
-                    .u8(killed)
-                    .u64(orders)
-                    .u64(quantity),
-            },
-            ServerMsg::Heartbeat => Writer::new(T_S_HEARTBEAT),
-            ServerMsg::Logout {
+            ServerMessage::App { seq, report } => report.put(Writer::new(report.code()).u64(seq)),
+            ServerMessage::Heartbeat => Writer::new(T_S_HEARTBEAT),
+            ServerMessage::Logout {
                 reason,
                 leader_port,
             } => Writer::new(T_S_LOGOUT).u16(reason as u16).u16(leader_port),
@@ -487,81 +561,29 @@ impl ServerMsg {
 
     pub fn decode(content: &[u8]) -> Result<Self, DecodeError> {
         let (msg_type, body) = header(content)?;
-        let want = match msg_type {
-            T_LOGON_ACK => 16,
-            T_ACK => 24,
-            T_REJECT => 18,
-            T_FILL => 58,
-            T_CANCEL_ACK => 24,
-            T_KILL_STATE => 29,
-            T_S_HEARTBEAT => 0,
-            T_S_LOGOUT => 4,
-            t => return Err(DecodeError::UnknownType(t)),
-        };
-        if body.len() != want {
-            return Err(DecodeError::BadBody {
-                msg_type,
-                len: body.len(),
-            });
-        }
-        let mut r = Reader(body);
         Ok(match msg_type {
-            T_LOGON_ACK => ServerMsg::LogonAck {
-                next_expected: r.u64(),
-                next_seq: r.u64(),
-            },
-            T_ACK => ServerMsg::App {
-                seq: r.u64(),
-                report: Report::Ack {
-                    cl_ord_id: r.u64(),
-                    order_id: r.u64(),
-                },
-            },
-            T_REJECT => {
-                let seq = r.u64();
-                let cl_ord_id = r.u64();
-                let code = r.u16();
-                let reason = RejectReason::from_code(code).ok_or(DecodeError::BadReason(code))?;
-                ServerMsg::App {
-                    seq,
-                    report: Report::Reject { cl_ord_id, reason },
+            T_LOGON_ACK => {
+                let mut r = sized(msg_type, body, 16)?;
+                ServerMessage::LogonAck {
+                    next_expected: r.u64(),
+                    next_seq: r.u64(),
                 }
             }
-            T_FILL => ServerMsg::App {
-                seq: r.u64(),
-                report: Report::Fill {
-                    cl_ord_id: r.u64(),
-                    order_id: r.u64(),
-                    side: r.u8(),
-                    price: r.i64(),
-                    quantity: r.u64(),
-                    leaves: r.u64(),
-                    liquidity: r.u8(),
-                    match_id: r.u64(),
-                },
-            },
-            T_CANCEL_ACK => ServerMsg::App {
-                seq: r.u64(),
-                report: Report::CancelAck {
-                    cl_ord_id: r.u64(),
-                    cancelled: r.u64(),
-                },
-            },
-            T_KILL_STATE => ServerMsg::App {
-                seq: r.u64(),
-                report: Report::KillState {
-                    target: r.u32(),
-                    killed: r.u8(),
-                    orders: r.u64(),
-                    quantity: r.u64(),
-                },
-            },
-            T_S_HEARTBEAT => ServerMsg::Heartbeat,
-            _ => {
+            T_S_HEARTBEAT => sized(msg_type, body, 0).map(|_| ServerMessage::Heartbeat)?,
+            T_S_LOGOUT => {
+                let mut r = sized(msg_type, body, 4)?;
                 let code = r.u16();
-                ServerMsg::Logout {
+                ServerMessage::Logout {
                     reason: LogoutReason::from_code(code).ok_or(DecodeError::BadReason(code))?,
                     leader_port: r.u16(),
+                }
+            }
+            t => {
+                let size = R::size(t).ok_or(DecodeError::UnknownType(t))?;
+                let mut r = sized(t, body, 8 + size)?;
+                ServerMessage::App {
+                    seq: r.u64(),
+                    report: R::read(t, &mut r)?,
                 }
             }
         })

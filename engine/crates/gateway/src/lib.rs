@@ -22,6 +22,7 @@ pub mod gateway;
 pub mod instruments;
 pub mod intake;
 pub mod linearizability;
+pub mod machine;
 pub mod outbox;
 pub mod protocol;
 pub mod replica_net;

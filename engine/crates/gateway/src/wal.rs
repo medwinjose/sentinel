@@ -6,7 +6,7 @@
 //! records. A record is a 20-byte header — payload length (u32), sequence
 //! number (u64), CRC-32 of those 12 bytes (u32), CRC-32 of the payload (u32) —
 //! then the payload: the term in which the record was created (u64), the
-//! client id (u32) and the request frame's content as [`ClientMsg::encode`]
+//! client id (u32) and the request frame's content as [`ClientMessage::encode`]
 //! writes it (version, type, body, with the client's own sequence number). A
 //! payload with client id 0 and no request is a no-op (a leader's first
 //! record in its term). All integers are little-endian. Sequence numbers
@@ -22,7 +22,8 @@
 use std::fmt;
 use std::io;
 
-use crate::protocol::{content, ClientMsg, Request, MAX_FRAME};
+use crate::machine::Wire;
+use crate::protocol::{content, ClientMessage, Request, MAX_FRAME};
 use crate::storage::Storage;
 
 const SEG_MAGIC: [u8; 8] = *b"SNTLWAL2";
@@ -78,9 +79,12 @@ pub enum SyncPolicy {
     Never,
 }
 
+/// A record of the exchange's log.
+pub type Record = LogRecord<Request>;
+
 /// One logged request, or a no-op.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Record {
+pub struct LogRecord<Q> {
     pub seq: u64,
     /// The term of the leader that created the record (0 outside a
     /// replicated cluster).
@@ -89,10 +93,10 @@ pub struct Record {
     /// The client's own sequence number of the request.
     pub client_seq: u64,
     /// None: a no-op, which changes no state (client and number are 0).
-    pub request: Option<Request>,
+    pub request: Option<Q>,
 }
 
-impl Record {
+impl<Q> LogRecord<Q> {
     pub fn noop(seq: u64, term: u64) -> Self {
         Self {
             seq,
@@ -165,9 +169,9 @@ fn segment_header(first_seq: u64) -> [u8; SEG_HEADER] {
 }
 
 /// Encodes one record.
-pub fn encode_record(rec: &Record) -> Vec<u8> {
+pub fn encode_record<Q: Wire>(rec: &LogRecord<Q>) -> Vec<u8> {
     let frame = match rec.request {
-        Some(request) => ClientMsg::App {
+        Some(request) => ClientMessage::App {
             seq: rec.client_seq,
             request,
         }
@@ -191,7 +195,7 @@ pub fn encode_record(rec: &Record) -> Vec<u8> {
 }
 
 /// The record a checked payload holds.
-fn decode_payload(seq: u64, payload: &[u8]) -> Result<Record, &'static str> {
+fn decode_payload<Q: Wire>(seq: u64, payload: &[u8]) -> Result<LogRecord<Q>, &'static str> {
     if seq > MAX_SEQ {
         return Err("record number out of range");
     }
@@ -200,16 +204,16 @@ fn decode_payload(seq: u64, payload: &[u8]) -> Result<Record, &'static str> {
     let body = &payload[PAYLOAD_HEAD..];
     if body.is_empty() {
         return if client == 0 {
-            Ok(Record::noop(seq, term))
+            Ok(LogRecord::noop(seq, term))
         } else {
             Err("payload is not a request")
         };
     }
-    match ClientMsg::decode(body) {
-        Ok(ClientMsg::App {
+    match ClientMessage::decode(body) {
+        Ok(ClientMessage::App {
             seq: client_seq,
             request,
-        }) => Ok(Record {
+        }) => Ok(LogRecord {
             seq,
             term,
             client,
@@ -251,13 +255,13 @@ struct SegmentRead {
 
 /// Reads one segment's records, calling `f` for each. `expected` is the
 /// next sequence number. `last` says whether a torn tail is allowed.
-fn read_segment(
+fn read_segment<Q: Wire>(
     name: &str,
     first_seq: u64,
     bytes: &[u8],
     last: bool,
     expected: &mut u64,
-    f: &mut dyn FnMut(Record) -> Result<(), WalError>,
+    f: &mut dyn FnMut(LogRecord<Q>) -> Result<(), WalError>,
 ) -> Result<SegmentRead, WalError> {
     let torn_at = |at: usize| -> Result<SegmentRead, WalError> {
         if last {
@@ -332,6 +336,11 @@ fn read_segment(
 /// encoded length. Used for records that travel outside a segment (to
 /// replicas), where a short or damaged record is an error, not a torn tail.
 pub fn decode_record(bytes: &[u8]) -> Result<(Record, usize), &'static str> {
+    decode_log_record(bytes)
+}
+
+/// As [`decode_record`], for the log of any machine.
+pub fn decode_log_record<Q: Wire>(bytes: &[u8]) -> Result<(LogRecord<Q>, usize), &'static str> {
     if bytes.len() < REC_HEADER {
         return Err("record shorter than its header");
     }
@@ -370,7 +379,7 @@ pub fn scan<S: Storage + ?Sized>(
     storage: &S,
     f: &mut dyn FnMut(Record) -> Result<(), WalError>,
 ) -> Result<LogScan, WalError> {
-    scan_from(storage, true, f)
+    scan_log(storage, true, f)
 }
 
 /// As [`scan`], for a log whose first segment may start after record 1
@@ -379,13 +388,14 @@ pub fn scan_any<S: Storage + ?Sized>(
     storage: &S,
     f: &mut dyn FnMut(Record) -> Result<(), WalError>,
 ) -> Result<LogScan, WalError> {
-    scan_from(storage, false, f)
+    scan_log(storage, false, f)
 }
 
-fn scan_from<S: Storage + ?Sized>(
+/// As [`scan`] (`from_one`) or [`scan_any`], for the log of any machine.
+pub fn scan_log<S: Storage + ?Sized, Q: Wire>(
     storage: &S,
     from_one: bool,
-    f: &mut dyn FnMut(Record) -> Result<(), WalError>,
+    f: &mut dyn FnMut(LogRecord<Q>) -> Result<(), WalError>,
 ) -> Result<LogScan, WalError> {
     let mut names: Vec<(u64, String)> = storage
         .list()?
@@ -588,8 +598,8 @@ impl<S: Storage> Wal<S> {
     /// Adds a request to the current batch, in term 0; nothing reaches the
     /// storage until [`commit`](Self::commit). Returns the record's sequence
     /// number.
-    pub fn append(&mut self, client: u32, client_seq: u64, request: Request) -> io::Result<u64> {
-        self.append_record(&Record {
+    pub fn append<Q: Wire>(&mut self, client: u32, client_seq: u64, request: Q) -> io::Result<u64> {
+        self.append_record(&LogRecord {
             seq: self.next_seq,
             term: 0,
             client,
@@ -600,7 +610,7 @@ impl<S: Storage> Wal<S> {
 
     /// Adds a record to the current batch. Its sequence number must be the
     /// log's next one. Returns it.
-    pub fn append_record(&mut self, rec: &Record) -> io::Result<u64> {
+    pub fn append_record<Q: Wire>(&mut self, rec: &LogRecord<Q>) -> io::Result<u64> {
         let seq = self.next_seq;
         if rec.seq != seq || seq > MAX_SEQ {
             return Err(io::Error::new(

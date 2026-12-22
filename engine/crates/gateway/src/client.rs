@@ -10,9 +10,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::feed::{FeedClient, FeedConfig, FeedMsg, FeedRequest};
-use crate::protocol::{ClientMsg, FrameBuffer, Request, ServerMsg};
+use crate::machine::Wire;
+use crate::protocol::{ClientMessage, FrameBuffer, Report, Request, ServerMessage};
 
-pub struct Client {
+/// A client of the exchange.
+pub type Client = SessionClient<Request, Report>;
+
+pub struct SessionClient<Q, R> {
     addr: SocketAddr,
     client_id: u32,
     heartbeat_ms: u32,
@@ -22,8 +26,8 @@ pub struct Client {
     last_received: u64,
     /// Requests sent and not yet confirmed as applied (by a logon
     /// acknowledgement), by number.
-    sent: BTreeMap<u64, Request>,
-    inbox: VecDeque<ServerMsg>,
+    sent: BTreeMap<u64, Q>,
+    inbox: VecDeque<ServerMessage<R>>,
     last_tx: Instant,
 }
 
@@ -88,7 +92,7 @@ fn write_all(stream: &mut TcpStream, mut bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-impl Client {
+impl<Q: Wire, R: Wire> SessionClient<Q, R> {
     /// Connects and logs on as `client_id`.
     pub fn connect(addr: SocketAddr, client_id: u32, heartbeat_ms: u32) -> io::Result<Self> {
         let stream = open(addr)?;
@@ -112,14 +116,14 @@ impl Client {
         self.last_received
     }
 
-    fn write(&mut self, msg: &ClientMsg) -> io::Result<()> {
+    fn write(&mut self, msg: &ClientMessage<Q>) -> io::Result<()> {
         write_all(&mut self.stream, &msg.encode())?;
         self.last_tx = Instant::now();
         Ok(())
     }
 
     fn logon(&mut self) -> io::Result<()> {
-        self.write(&ClientMsg::Logon {
+        self.write(&ClientMessage::Logon {
             client_id: self.client_id,
             next_seq: self.next_seq,
             last_received: self.last_received,
@@ -128,17 +132,16 @@ impl Client {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match self.read_one(deadline)? {
-                Some(ServerMsg::LogonAck { next_expected, .. }) => {
+                Some(ServerMessage::LogonAck { next_expected, .. }) => {
                     // Everything below next_expected was applied.
                     self.sent = self.sent.split_off(&next_expected);
-                    let resend: Vec<(u64, Request)> =
-                        self.sent.iter().map(|(&s, &r)| (s, r)).collect();
+                    let resend: Vec<(u64, Q)> = self.sent.iter().map(|(&s, &r)| (s, r)).collect();
                     for (seq, request) in resend {
-                        self.write(&ClientMsg::App { seq, request })?;
+                        self.write(&ClientMessage::App { seq, request })?;
                     }
                     return Ok(());
                 }
-                Some(ServerMsg::Logout { reason, .. }) => {
+                Some(ServerMessage::Logout { reason, .. }) => {
                     return Err(protocol_error(format!("logon refused: {reason:?}")))
                 }
                 Some(other) => self.inbox.push_back(other),
@@ -153,17 +156,17 @@ impl Client {
     }
 
     /// Sends a request; returns its number.
-    pub fn send(&mut self, request: Request) -> io::Result<u64> {
+    pub fn send(&mut self, request: Q) -> io::Result<u64> {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.sent.insert(seq, request);
-        self.write(&ClientMsg::App { seq, request })?;
+        self.write(&ClientMessage::App { seq, request })?;
         Ok(seq)
     }
 
     /// Sends a request with a chosen number, without recording it (tests of
     /// the server's sequence checks).
-    pub fn send_raw(&mut self, msg: &ClientMsg) -> io::Result<()> {
+    pub fn send_raw(&mut self, msg: &ClientMessage<Q>) -> io::Result<()> {
         self.write(msg)
     }
 
@@ -171,7 +174,7 @@ impl Client {
     /// what has already arrived). Reports
     /// already received are dropped; heartbeats are answered and not
     /// returned.
-    pub fn recv(&mut self, timeout: Duration) -> io::Result<Option<ServerMsg>> {
+    pub fn recv(&mut self, timeout: Duration) -> io::Result<Option<ServerMessage<R>>> {
         let deadline = Instant::now() + timeout;
         loop {
             let msg = match self.inbox.pop_front() {
@@ -180,9 +183,9 @@ impl Client {
             };
             match msg {
                 None => return Ok(None),
-                Some(ServerMsg::Heartbeat) => {}
-                Some(ServerMsg::App { seq, .. }) if seq <= self.last_received => {}
-                Some(m @ ServerMsg::App { seq, .. }) => {
+                Some(ServerMessage::Heartbeat) => {}
+                Some(ServerMessage::App { seq, .. }) if seq <= self.last_received => {}
+                Some(m @ ServerMessage::App { seq, .. }) => {
                     self.last_received = seq;
                     return Ok(Some(m));
                 }
@@ -193,7 +196,7 @@ impl Client {
 
     /// Reads until one message is complete or the deadline passes; sends a
     /// heartbeat when the client has been quiet for half the interval.
-    fn read_one(&mut self, deadline: Instant) -> io::Result<Option<ServerMsg>> {
+    fn read_one(&mut self, deadline: Instant) -> io::Result<Option<ServerMessage<R>>> {
         let mut buf = [0u8; 4096];
         loop {
             if let Some(content) = self
@@ -201,7 +204,7 @@ impl Client {
                 .next_frame()
                 .map_err(|e| protocol_error(e.to_string()))?
             {
-                return ServerMsg::decode(&content)
+                return ServerMessage::decode(&content)
                     .map(Some)
                     .map_err(|e| protocol_error(e.to_string()));
             }
@@ -209,7 +212,7 @@ impl Client {
             if now.duration_since(self.last_tx)
                 >= Duration::from_millis(u64::from(self.heartbeat_ms) / 2)
             {
-                self.write(&ClientMsg::Heartbeat)?;
+                self.write(&ClientMessage::Heartbeat)?;
             }
             let wait = deadline.saturating_duration_since(now).min(
                 Duration::from_millis(u64::from(self.heartbeat_ms) / 4)
@@ -250,10 +253,10 @@ impl Client {
 
     /// Logs out and waits for the server's logout.
     pub fn logout(mut self) -> io::Result<()> {
-        self.write(&ClientMsg::Logout)?;
+        self.write(&ClientMessage::Logout)?;
         let deadline = Instant::now() + Duration::from_secs(5);
         while let Some(m) = self.read_one(deadline)? {
-            if matches!(m, ServerMsg::Logout { .. }) {
+            if matches!(m, ServerMessage::Logout { .. }) {
                 return Ok(());
             }
         }

@@ -1,7 +1,8 @@
 //! Sessions of the order-entry protocol, without I/O. The caller (the TCP
 //! server, or a simulated network in tests) reports connections, received
 //! bytes and the clock; the gateway returns the bytes to send and the
-//! connections to close. It owns the matching core, so every request of
+//! connections to close. It owns the matching core (or another
+//! [`Machine`]), so every request of
 //! every client is applied in the order the caller delivers it.
 //!
 //! Sessions belong to client ids and outlive connections: the server's
@@ -13,7 +14,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::exchange::Exchange;
-use crate::protocol::{content, ClientMsg, FrameBuffer, LogoutReason, Report, Request, ServerMsg};
+use crate::machine::Machine;
+use crate::protocol::{
+    content, ClientMessage, FrameBuffer, LogoutReason, Report, Request, ServerMessage,
+};
 use crate::risk::RiskConfig;
 use crate::snapshot::{Dec, DecResult, Enc, MAX_COUNTER};
 
@@ -47,11 +51,11 @@ impl Default for GatewayConfig {
     }
 }
 
-struct Session {
+struct Session<R> {
     /// The client's next request number.
     next_expected: u64,
     /// Every report sent to this client; report n has number n + 1.
-    journal: Vec<Report>,
+    journal: Vec<R>,
     conn: Option<ConnId>,
 }
 
@@ -101,7 +105,7 @@ pub const REJECT_REASONS: [&str; 13] = [
 ];
 
 impl GatewayStats {
-    fn count_request(&mut self, r: &Request) {
+    pub(crate) fn count_request(&mut self, r: &Request) {
         self.requests += 1;
         let i = match r {
             Request::NewOrder { .. } => 0,
@@ -113,7 +117,7 @@ impl GatewayStats {
         self.by_request[i] += 1;
     }
 
-    fn count_report(&mut self, r: &Report) {
+    pub(crate) fn count_report(&mut self, r: &Report) {
         let i = match r {
             Report::Ack { .. } => 0,
             Report::Reject { reason, .. } => {
@@ -134,23 +138,50 @@ impl GatewayStats {
     }
 }
 
-pub struct Gateway {
+/// The sessions in front of the exchange.
+pub type Gateway = Sessions<Exchange>;
+
+pub struct Sessions<M: Machine> {
     cfg: GatewayConfig,
-    exchange: Exchange,
-    sessions: HashMap<u32, Session>,
+    machine: M,
+    sessions: HashMap<u32, Session<M::Report>>,
     conns: BTreeMap<ConnId, Conn>,
     stats: GatewayStats,
     /// Requests applied since the last `take_applied` (client, the client's
     /// sequence number, request), when recording for the log is on.
-    applied: Option<Vec<(u32, u64, Request)>>,
+    applied: Option<Vec<(u32, u64, M::Request)>>,
 }
 
 impl Gateway {
     pub fn new(cfg: GatewayConfig, mut exchange: Exchange) -> Self {
         exchange.set_risk(cfg.risk);
+        Self::with(cfg, exchange)
+    }
+
+    pub fn exchange(&self) -> &Exchange {
+        &self.machine
+    }
+
+    /// For taking the market data after requests are applied.
+    pub fn exchange_mut(&mut self) -> &mut Exchange {
+        &mut self.machine
+    }
+
+    pub fn into_exchange(self) -> Exchange {
+        self.machine
+    }
+}
+
+impl<M: Machine> Sessions<M> {
+    /// A new machine with no sessions.
+    pub fn start(cfg: GatewayConfig) -> Self {
+        Self::with(cfg, M::start(&cfg))
+    }
+
+    fn with(cfg: GatewayConfig, machine: M) -> Self {
         Self {
             cfg,
-            exchange,
+            machine,
             sessions: HashMap::new(),
             conns: BTreeMap::new(),
             stats: GatewayStats::default(),
@@ -166,7 +197,7 @@ impl Gateway {
     }
 
     /// The requests applied since the last call, in order.
-    pub fn take_applied(&mut self) -> Vec<(u32, u64, Request)> {
+    pub fn take_applied(&mut self) -> Vec<(u32, u64, M::Request)> {
         self.applied
             .as_mut()
             .map(std::mem::take)
@@ -181,7 +212,7 @@ impl Gateway {
         &mut self,
         client: u32,
         client_seq: u64,
-        request: Request,
+        request: M::Request,
     ) -> Result<(), &'static str> {
         let s = self.sessions.entry(client).or_insert(Session {
             next_expected: 1,
@@ -196,18 +227,24 @@ impl Gateway {
         Ok(())
     }
 
-    fn apply_request(&mut self, client: u32, request: Request, now_ms: u64, out: &mut Vec<Output>) {
+    fn apply_request(
+        &mut self,
+        client: u32,
+        request: M::Request,
+        now_ms: u64,
+        out: &mut Vec<Output>,
+    ) {
         let Some(s) = self.sessions.get_mut(&client) else {
             return;
         };
         let client_seq = s.next_expected;
         s.next_expected += 1;
-        self.stats.count_request(&request);
+        M::count_request(&mut self.stats, &request);
         if let Some(applied) = self.applied.as_mut() {
             applied.push((client, client_seq, request));
         }
-        for (to, report) in self.exchange.apply(client, request) {
-            self.stats.count_report(&report);
+        for (to, report) in self.machine.apply(client, request) {
+            M::count_report(&mut self.stats, &report);
             self.report(to, report, now_ms, out);
         }
     }
@@ -218,7 +255,7 @@ impl Gateway {
     /// and counters are not part of it.
     pub fn encode_state(&self) -> Vec<u8> {
         let mut e = Enc::default();
-        self.exchange.encode_state(&mut e);
+        self.machine.encode(&mut e);
         // A session with no request and no report is what a logon alone
         // leaves; it is equivalent to no session and is left out.
         let mut clients: Vec<&u32> = self
@@ -237,7 +274,7 @@ impl Gateway {
             e.u64(s.next_expected);
             e.u64(s.journal.len() as u64);
             for (i, &report) in s.journal.iter().enumerate() {
-                let frame = ServerMsg::App {
+                let frame = ServerMessage::App {
                     seq: i as u64 + 1,
                     report,
                 }
@@ -252,10 +289,10 @@ impl Gateway {
 
     /// A gateway with no connections in the state [`encode_state`]
     /// (Self::encode_state) wrote.
-    pub fn decode_state(cfg: GatewayConfig, bytes: &[u8]) -> DecResult<Gateway> {
+    pub fn decode_state(cfg: GatewayConfig, bytes: &[u8]) -> DecResult<Self> {
         let mut d = Dec(bytes);
-        let exchange = Exchange::decode_state(&mut d, cfg.risk)?;
-        let mut gw = Gateway::new(cfg, exchange);
+        let machine = M::decode(&mut d, &cfg)?;
+        let mut gw = Self::with(cfg, machine);
         let n = d.count(20)?;
         let mut prev = None;
         for _ in 0..n {
@@ -272,8 +309,8 @@ impl Gateway {
             let mut journal = Vec::with_capacity(len);
             for i in 0..len {
                 let size = usize::from(d.u8()?);
-                let report = match ServerMsg::decode(d.take(size)?) {
-                    Ok(ServerMsg::App { seq, report }) if seq == i as u64 + 1 => report,
+                let report = match ServerMessage::decode(d.take(size)?) {
+                    Ok(ServerMessage::App { seq, report }) if seq == i as u64 + 1 => report,
                     _ => return Err("bad report in a journal"),
                 };
                 journal.push(report);
@@ -295,17 +332,12 @@ impl Gateway {
         Ok(gw)
     }
 
-    pub fn exchange(&self) -> &Exchange {
-        &self.exchange
+    pub fn machine(&self) -> &M {
+        &self.machine
     }
 
-    /// For taking the market data after requests are applied.
-    pub fn exchange_mut(&mut self) -> &mut Exchange {
-        &mut self.exchange
-    }
-
-    pub fn into_exchange(self) -> Exchange {
-        self.exchange
+    pub fn machine_mut(&mut self) -> &mut M {
+        &mut self.machine
     }
 
     pub fn stats(&self) -> GatewayStats {
@@ -319,7 +351,7 @@ impl Gateway {
 
     /// A client's reports, in the order they were numbered (report 1
     /// first); empty for a client with no session.
-    pub fn journal(&self, client: u32) -> &[Report] {
+    pub fn journal(&self, client: u32) -> &[M::Report] {
         self.sessions
             .get(&client)
             .map_or(&[], |s| s.journal.as_slice())
@@ -373,7 +405,7 @@ impl Gateway {
         // A logout removes the connection, which ends the loop.
         while let Some(c) = self.conns.get_mut(&conn) {
             let msg = match c.frames.next_frame() {
-                Ok(Some(content)) => ClientMsg::decode(&content),
+                Ok(Some(content)) => ClientMessage::decode(&content),
                 Ok(None) => break,
                 Err(e) => Err(e),
             };
@@ -405,13 +437,19 @@ impl Gateway {
             if now_ms.saturating_sub(c.last_rx_ms) > 2 * c.heartbeat_ms {
                 self.logout(conn, LogoutReason::Timeout, now_ms, &mut out);
             } else if now_ms.saturating_sub(c.last_tx_ms) >= c.heartbeat_ms {
-                self.send(conn, &ServerMsg::Heartbeat, now_ms, &mut out);
+                self.send(conn, &ServerMessage::Heartbeat, now_ms, &mut out);
             }
         }
         out
     }
 
-    fn send(&mut self, conn: ConnId, msg: &ServerMsg, now_ms: u64, out: &mut Vec<Output>) {
+    fn send(
+        &mut self,
+        conn: ConnId,
+        msg: &ServerMessage<M::Report>,
+        now_ms: u64,
+        out: &mut Vec<Output>,
+    ) {
         if let Some(c) = self.conns.get_mut(&conn) {
             c.last_tx_ms = now_ms;
             out.push(Output::Send(conn, msg.encode()));
@@ -420,7 +458,7 @@ impl Gateway {
 
     /// Sends a logout with its reason and closes the connection.
     fn logout(&mut self, conn: ConnId, reason: LogoutReason, now_ms: u64, out: &mut Vec<Output>) {
-        let msg = ServerMsg::Logout {
+        let msg = ServerMessage::Logout {
             reason,
             leader_port: 0,
         };
@@ -429,12 +467,18 @@ impl Gateway {
         self.on_disconnect(conn);
     }
 
-    fn on_msg(&mut self, conn: ConnId, msg: ClientMsg, now_ms: u64, out: &mut Vec<Output>) {
+    fn on_msg(
+        &mut self,
+        conn: ConnId,
+        msg: ClientMessage<M::Request>,
+        now_ms: u64,
+        out: &mut Vec<Output>,
+    ) {
         let client = self.conns.get(&conn).and_then(|c| c.client);
         match (client, msg) {
             (
                 None,
-                ClientMsg::Logon {
+                ClientMessage::Logon {
                     client_id,
                     next_seq,
                     last_received,
@@ -450,14 +494,14 @@ impl Gateway {
                 out,
             ),
             (None, _) => self.logout(conn, LogoutReason::LogonRequired, now_ms, out),
-            (Some(_), ClientMsg::Logon { .. }) => {
+            (Some(_), ClientMessage::Logon { .. }) => {
                 self.logout(conn, LogoutReason::BadLogon, now_ms, out)
             }
-            (Some(_), ClientMsg::Heartbeat) => {}
-            (Some(_), ClientMsg::Logout) => {
+            (Some(_), ClientMessage::Heartbeat) => {}
+            (Some(_), ClientMessage::Logout) => {
                 self.logout(conn, LogoutReason::ClientRequest, now_ms, out)
             }
-            (Some(id), ClientMsg::App { seq, request }) => {
+            (Some(id), ClientMessage::App { seq, request }) => {
                 let Some(s) = self.sessions.get_mut(&id) else {
                     return;
                 };
@@ -502,16 +546,16 @@ impl Gateway {
             return self.logout(conn, LogoutReason::BadLogon, now_ms, out);
         }
         s.conn = Some(conn);
-        let ack = ServerMsg::LogonAck {
+        let ack = ServerMessage::LogonAck {
             next_expected: s.next_expected,
             next_seq: s.journal.len() as u64 + 1,
         };
-        let replay: Vec<ServerMsg> = s
+        let replay: Vec<ServerMessage<M::Report>> = s
             .journal
             .iter()
             .enumerate()
             .skip(last_received as usize)
-            .map(|(i, &report)| ServerMsg::App {
+            .map(|(i, &report)| ServerMessage::App {
                 seq: i as u64 + 1,
                 report,
             })
@@ -529,14 +573,14 @@ impl Gateway {
 
     /// Numbers a report in its client's session, keeps it, and sends it if
     /// the client is connected.
-    fn report(&mut self, client: u32, report: Report, now_ms: u64, out: &mut Vec<Output>) {
+    fn report(&mut self, client: u32, report: M::Report, now_ms: u64, out: &mut Vec<Output>) {
         let s = self.sessions.entry(client).or_insert(Session {
             next_expected: 1,
             journal: Vec::new(),
             conn: None,
         });
         s.journal.push(report);
-        let msg = ServerMsg::App {
+        let msg = ServerMessage::App {
             seq: s.journal.len() as u64,
             report,
         };

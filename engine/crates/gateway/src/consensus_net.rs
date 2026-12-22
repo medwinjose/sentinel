@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender, SyncSender};
@@ -24,10 +24,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::consensus::{Action, Msg, Node, NodeConfig, Role, SnapshotJob};
+use crate::consensus::{NodeConfig, PeerMsg, Replicated, Role, SnapshotJob, Step};
+use crate::exchange::Exchange;
 use crate::gateway::{ConnId, GatewayConfig, Output};
 use crate::instruments::{NodeMetrics, Tracer, Waiting};
 use crate::intake::{read_client, Slot};
+use crate::machine::{Machine, Wire};
 use crate::outbox::Outbox;
 use crate::replication::{frame_len, FRAME_HEADER, MAX_BODY};
 use crate::storage::DirStorage;
@@ -58,8 +60,8 @@ pub struct Status {
     pub longest_step_ms: u64,
 }
 
-enum Event {
-    Peer(u32, Msg),
+enum Event<Q> {
+    Peer(u32, PeerMsg<Q>),
     Connected(ConnId, Outbox),
     Data(ConnId, Vec<u8>, Slot),
     Closed(ConnId),
@@ -70,21 +72,29 @@ enum Event {
 }
 
 /// An event and when it reached this process.
-struct Arrived {
+struct Arrived<Q> {
     at: Instant,
-    event: Event,
+    event: Event<Q>,
 }
 
 /// The core's inbound queue as the threads that fill it see it.
-#[derive(Clone)]
-struct Inbox {
-    tx: Sender<Arrived>,
+struct Inbox<Q> {
+    tx: Sender<Arrived<Q>>,
     /// Events waiting, when measured.
     depth: Option<Arc<Gauge>>,
 }
 
-impl Inbox {
-    fn send(&self, event: Event) -> Result<(), SendError<Arrived>> {
+impl<Q> Clone for Inbox<Q> {
+    fn clone(&self) -> Self {
+        Self {
+            tx: self.tx.clone(),
+            depth: self.depth.clone(),
+        }
+    }
+}
+
+impl<Q> Inbox<Q> {
+    fn send(&self, event: Event<Q>) -> Result<(), SendError<Arrived<Q>>> {
         if let Some(d) = &self.depth {
             d.add(1);
         }
@@ -233,9 +243,7 @@ fn loopback() -> SocketAddr {
 }
 
 fn listen() -> io::Result<TcpListener> {
-    let l = TcpListener::bind(loopback())?;
-    l.set_nonblocking(true)?;
-    Ok(l)
+    TcpListener::bind(loopback())
 }
 
 /// Starts a cluster of `dirs.len()` nodes (ids 1, 2, …) on loopback ports,
@@ -283,35 +291,61 @@ pub fn start_observed(
         cfg.nodes = ids.clone();
         cfg.order_ports = ports.clone();
         cfg.seed = base.seed ^ u64::from(id);
-        nodes.push(spawn(
-            cfg,
-            gateway,
-            dir.clone(),
-            pl,
-            ol,
-            peers.clone(),
-            observe,
-            clock,
-        )?);
+        let ports = Ports {
+            peers: pl,
+            clients: ol,
+            metrics: loopback(),
+        };
+        let node = start_node::<Exchange>(cfg, gateway, dir, ports, peers.clone(), observe, clock)?;
+        nodes.push(node);
     }
     Ok(nodes)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn(
+/// Where one node listens. The listeners must be bound to loopback
+/// addresses.
+pub struct Ports {
+    pub peers: TcpListener,
+    pub clients: TcpListener,
+    /// The metrics endpoint, if the node has one; port 0 for a free port.
+    pub metrics: SocketAddr,
+}
+
+impl Ports {
+    /// Binds both listeners to 127.0.0.1.
+    pub fn bind(peers: u16, clients: u16, metrics: u16) -> io::Result<Self> {
+        Ok(Self {
+            peers: TcpListener::bind((Ipv4Addr::LOCALHOST, peers))?,
+            clients: TcpListener::bind((Ipv4Addr::LOCALHOST, clients))?,
+            metrics: SocketAddr::from((Ipv4Addr::LOCALHOST, metrics)),
+        })
+    }
+}
+
+/// Starts one node of a cluster whose members and ports are known: `cfg`
+/// names them, `peers` gives each node's peer address. The nodes may run in
+/// processes of their own.
+pub fn start_node<M: Machine>(
     cfg: NodeConfig,
     gateway: GatewayConfig,
-    dir: PathBuf,
-    peer_listener: TcpListener,
-    order_listener: TcpListener,
+    dir: &Path,
+    ports: Ports,
     peers: BTreeMap<u32, SocketAddr>,
     observe: Observe,
     clock: Instant,
 ) -> io::Result<NetNode> {
     let id = cfg.id;
-    let storage = DirStorage::open(&dir)?;
+    let (peer_listener, order_listener) = (ports.peers, ports.clients);
+    for l in [&peer_listener, &order_listener] {
+        if !l.local_addr()?.ip().is_loopback() {
+            let what = "a node listens on loopback addresses only";
+            return Err(io::Error::new(ErrorKind::InvalidInput, what));
+        }
+        l.set_nonblocking(true)?;
+    }
+    let storage = DirStorage::open(dir)?;
     let deferred = cfg.deferred_sync;
-    let node = Node::recover(cfg, gateway, storage, 0)
+    let node = Replicated::<_, M>::recover(cfg, gateway, storage, 0)
         .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
     let stop = Arc::new(AtomicBool::new(false));
     let status = Arc::new(Mutex::new(Status::default()));
@@ -337,7 +371,7 @@ fn spawn(
             waiting: Waiting::default(),
             tracer,
         };
-        (Some(i), Some(serve(loopback(), Arc::new(page))?))
+        (Some(i), Some(serve(ports.metrics, Arc::new(page))?))
     } else {
         (None, None)
     };
@@ -381,7 +415,7 @@ fn spawn(
     }
     let disk = if deferred {
         let (snapshots, snapshots_rx) = mpsc::channel::<SnapshotJob>();
-        let mut files = DirStorage::open(&dir)?;
+        let mut files = DirStorage::open(dir)?;
         let snapshot_tx = tx.clone();
         threads.push(
             thread::Builder::new()
@@ -396,6 +430,7 @@ fn spawn(
                 })?,
         );
         let (syncs, jobs_rx) = mpsc::channel::<SyncJob>();
+        let dir = dir.to_path_buf();
         let tx = tx.clone();
         threads.push(
             thread::Builder::new()
@@ -431,7 +466,7 @@ fn spawn(
 /// covers what was written to the file through any handle). The file is
 /// opened for each job: a log file can be removed and created again under
 /// the same name.
-fn sync_loop(dir: &Path, jobs: &Receiver<SyncJob>, tx: &Inbox) {
+fn sync_loop<Q: Wire>(dir: &Path, jobs: &Receiver<SyncJob>, tx: &Inbox<Q>) {
     while let Ok(job) = jobs.recv() {
         let start = Instant::now();
         let done = OpenOptions::new()
@@ -445,9 +480,9 @@ fn sync_loop(dir: &Path, jobs: &Receiver<SyncJob>, tx: &Inbox) {
     }
 }
 
-fn core(
-    mut node: Node<DirStorage>,
-    rx: &Receiver<Arrived>,
+fn core<M: Machine>(
+    mut node: Replicated<DirStorage, M>,
+    rx: &Receiver<Arrived<M::Request>>,
     outboxes: BTreeMap<u32, SyncSender<Vec<u8>>>,
     disk: Option<Disk>,
     stop: &AtomicBool,
@@ -525,18 +560,18 @@ fn core(
         let mut answered = 0;
         for a in actions {
             match a {
-                Action::Sync(job) => {
+                Step::Sync(job) => {
                     // Without the threads the node never asks for one.
                     if let Some(d) = &disk {
                         let _ = d.syncs.send(job);
                     }
                 }
-                Action::Snapshot(job) => {
+                Step::Snapshot(job) => {
                     if let Some(d) = &disk {
                         let _ = d.snapshots.send(job);
                     }
                 }
-                Action::Send(to, msg) => {
+                Step::Send(to, msg) => {
                     if let Some(q) = outboxes.get(&to) {
                         // A full queue drops the message, as a lossy link would.
                         let sent = q.try_send(msg.encode(node.id())).is_ok();
@@ -551,7 +586,7 @@ fn core(
                         }
                     }
                 }
-                Action::Client { output, index } => match output {
+                Step::Client { output, index } => match output {
                     Output::Send(conn, bytes) => {
                         answered = answered.max(index);
                         let gone = clients.get(&conn).is_some_and(|s| !s.push(bytes));
@@ -661,7 +696,12 @@ fn accept_loop(
     }
 }
 
-fn accept_peers(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool, streams: &Arc<Streams>) {
+fn accept_peers<Q: Wire>(
+    listener: &TcpListener,
+    tx: &Inbox<Q>,
+    stop: &AtomicBool,
+    streams: &Arc<Streams>,
+) {
     accept_loop(listener, stop, streams, |stream, open| {
         let tx = tx.clone();
         let _ = thread::Builder::new()
@@ -675,7 +715,7 @@ fn accept_peers(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool, streams: 
 
 /// Reads frames from another node; a frame that does not check out closes
 /// the connection (the sender reconnects).
-fn peer_reader(mut stream: TcpStream, tx: &Inbox) {
+fn peer_reader<Q: Wire>(mut stream: TcpStream, tx: &Inbox<Q>) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 64 * 1024];
     loop {
@@ -691,7 +731,7 @@ fn peer_reader(mut stream: TcpStream, tx: &Inbox) {
                 break;
             }
             let f: Vec<u8> = buf.drain(..len).collect();
-            match Msg::decode(&f) {
+            match PeerMsg::decode(&f) {
                 Ok((from, msg)) => {
                     if tx.send(Event::Peer(from, msg)).is_err() {
                         return;
@@ -703,7 +743,12 @@ fn peer_reader(mut stream: TcpStream, tx: &Inbox) {
     }
 }
 
-fn accept_clients(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool, streams: &Arc<Streams>) {
+fn accept_clients<Q: Wire>(
+    listener: &TcpListener,
+    tx: &Inbox<Q>,
+    stop: &AtomicBool,
+    streams: &Arc<Streams>,
+) {
     let mut next: ConnId = 0;
     accept_loop(listener, stop, streams, |stream, open| {
         next += 1;
@@ -730,7 +775,7 @@ fn accept_clients(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool, streams
     });
 }
 
-fn client_reader(conn: ConnId, stream: TcpStream, outbox: &Outbox, tx: &Inbox) {
+fn client_reader<Q: Wire>(conn: ConnId, stream: TcpStream, outbox: &Outbox, tx: &Inbox<Q>) {
     let forward = |bytes, slot| tx.send(Event::Data(conn, bytes, slot)).is_ok();
     if read_client(stream, outbox, forward) {
         let _ = tx.send(Event::Closed(conn));

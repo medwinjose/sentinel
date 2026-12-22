@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side, MAX_ORDER_QUANTITY};
 
+use crate::gateway::{GatewayConfig, GatewayStats};
+use crate::machine::Machine;
 use crate::protocol::{RejectReason, Report, Request, SIDE_ASK, SIDE_BID};
 use crate::risk::{Candidate, Risk, RiskConfig};
 use crate::snapshot::{Dec, DecResult, Enc, MAX_COUNTER};
@@ -611,5 +613,40 @@ impl Exchange {
                 },
             );
         }
+    }
+}
+
+impl Machine for Exchange {
+    type Request = Request;
+    type Report = Report;
+
+    fn start(cfg: &GatewayConfig) -> Self {
+        let mut x = Exchange::new();
+        x.set_risk(cfg.risk);
+        x
+    }
+
+    fn apply(&mut self, client: u32, request: Request) -> Vec<(u32, Report)> {
+        Exchange::apply(self, client, request)
+    }
+
+    fn encode(&self, e: &mut Enc) {
+        self.encode_state(e);
+    }
+
+    fn decode(d: &mut Dec, cfg: &GatewayConfig) -> DecResult<Self> {
+        Exchange::decode_state(d, cfg.risk)
+    }
+
+    fn discard_side_outputs(&mut self) {
+        let _ = self.take_market_data();
+    }
+
+    fn count_request(stats: &mut GatewayStats, request: &Request) {
+        stats.count_request(request);
+    }
+
+    fn count_report(stats: &mut GatewayStats, report: &Report) {
+        stats.count_report(report);
     }
 }
