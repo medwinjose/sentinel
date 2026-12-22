@@ -8,24 +8,36 @@
 //! order-entry clients (the gateway protocol). `kill` stops a node at once,
 //! as a crash of its process would: nothing more is written and its
 //! connections close. Used by the measurement tool `consensus_bench`.
+//!
+//! With `NodeConfig::deferred_sync` the core hands each sync of the log and
+//! each snapshot file to a thread for it and goes on with the protocol; the
+//! outcome comes back through the core's channel.
 
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::consensus::{Action, Msg, Node, NodeConfig, Role};
+use crate::consensus::{Action, Msg, Node, NodeConfig, Role, SnapshotJob};
 use crate::gateway::{ConnId, GatewayConfig, Output};
+use crate::instruments::{NodeMetrics, Tracer, Waiting};
 use crate::replication::{frame_len, FRAME_HEADER, MAX_BODY};
 use crate::storage::DirStorage;
+use crate::telemetry::{serve, Endpoint, Gauge, Page, Registry, Trace, TraceRing};
+use crate::wal::SyncJob;
 
 /// How long the core waits for an event before it runs the timers.
 const TICK: Duration = Duration::from_millis(2);
+/// After a step of the core longer than this, the events that were waiting
+/// are handled before the timers run again: a leader's heartbeats may be
+/// among them, and the node was silent, not the leader.
+const LONG_STEP: Duration = Duration::from_millis(25);
 /// Messages waiting for one peer's writer, at most; more are dropped.
 const PEER_QUEUE: usize = 4096;
 
@@ -49,6 +61,58 @@ enum Event {
     Connected(ConnId, TcpStream),
     Data(ConnId, Vec<u8>),
     Closed(ConnId),
+    /// The job, its outcome and how long the sync took.
+    Synced(SyncJob, Result<(), String>, Duration),
+    /// A snapshot's file, likewise.
+    Snapshot(SnapshotJob, Result<(), String>),
+}
+
+/// An event and when it reached this process.
+struct Arrived {
+    at: Instant,
+    event: Event,
+}
+
+/// The core's inbound queue as the threads that fill it see it.
+#[derive(Clone)]
+struct Inbox {
+    tx: Sender<Arrived>,
+    /// Events waiting, when measured.
+    depth: Option<Arc<Gauge>>,
+}
+
+impl Inbox {
+    fn send(&self, event: Event) -> Result<(), SendError<Arrived>> {
+        if let Some(d) = &self.depth {
+            d.add(1);
+        }
+        self.tx.send(Arrived {
+            at: Instant::now(),
+            event,
+        })
+    }
+}
+
+/// What a cluster's nodes show of themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Observe {
+    /// A metrics endpoint per node, on a free loopback port.
+    pub metrics: bool,
+    /// Trace every so many records; 0: none. Needs `metrics`.
+    pub trace_every: u64,
+}
+
+/// The threads that do a node's disk work.
+struct Disk {
+    syncs: Sender<SyncJob>,
+    snapshots: Sender<SnapshotJob>,
+}
+
+/// What a node's core measures, when it does.
+struct Instruments {
+    metrics: NodeMetrics,
+    waiting: Waiting,
+    tracer: Option<Tracer>,
 }
 
 /// One running node.
@@ -60,6 +124,8 @@ pub struct NetNode {
     status: Arc<Mutex<Status>>,
     streams: Arc<Mutex<Vec<TcpStream>>>,
     threads: Vec<JoinHandle<()>>,
+    endpoint: Option<Endpoint>,
+    traces: Option<Arc<TraceRing>>,
 }
 
 /// A node's order address and status, readable from other threads.
@@ -85,6 +151,16 @@ impl NetNode {
             order_addr: self.order_addr,
             status: self.status.clone(),
         }
+    }
+
+    /// The metrics endpoint's address, if there is one.
+    pub fn metrics_addr(&self) -> Option<SocketAddr> {
+        self.endpoint.as_ref().map(Endpoint::local_addr)
+    }
+
+    /// The last complete traces, if the node traces.
+    pub fn traces(&self) -> Vec<Trace> {
+        self.traces.as_ref().map(|t| t.traces()).unwrap_or_default()
     }
 
     /// Stops the node at once and closes its connections.
@@ -129,6 +205,18 @@ pub fn start_cluster(
     gateway: GatewayConfig,
     dirs: &[PathBuf],
 ) -> io::Result<Vec<NetNode>> {
+    start_observed(base, gateway, dirs, Observe::default())
+}
+
+/// As [`start_cluster`], with nodes that measure themselves.
+pub fn start_observed(
+    base: &NodeConfig,
+    gateway: GatewayConfig,
+    dirs: &[PathBuf],
+    observe: Observe,
+) -> io::Result<Vec<NetNode>> {
+    // The nodes' traces share one clock.
+    let clock = Instant::now();
     let n = dirs.len() as u32;
     let ids: Vec<u32> = (1..=n).collect();
     let mut peer_l = Vec::new();
@@ -154,11 +242,21 @@ pub fn start_cluster(
         cfg.nodes = ids.clone();
         cfg.order_ports = ports.clone();
         cfg.seed = base.seed ^ u64::from(id);
-        nodes.push(spawn(cfg, gateway, dir.clone(), pl, ol, peers.clone())?);
+        nodes.push(spawn(
+            cfg,
+            gateway,
+            dir.clone(),
+            pl,
+            ol,
+            peers.clone(),
+            observe,
+            clock,
+        )?);
     }
     Ok(nodes)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn(
     cfg: NodeConfig,
     gateway: GatewayConfig,
@@ -166,15 +264,46 @@ fn spawn(
     peer_listener: TcpListener,
     order_listener: TcpListener,
     peers: BTreeMap<u32, SocketAddr>,
+    observe: Observe,
+    clock: Instant,
 ) -> io::Result<NetNode> {
     let id = cfg.id;
     let storage = DirStorage::open(&dir)?;
+    let deferred = cfg.deferred_sync;
     let node = Node::recover(cfg, gateway, storage, 0)
         .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
     let stop = Arc::new(AtomicBool::new(false));
     let status = Arc::new(Mutex::new(Status::default()));
     let streams = Arc::new(Mutex::new(Vec::new()));
     let (tx, rx) = mpsc::channel();
+    let mut traces = None;
+    let (instruments, endpoint) = if observe.metrics {
+        let mut registry = Registry::default();
+        let others: Vec<u32> = peers.keys().copied().filter(|p| *p != id).collect();
+        let metrics = NodeMetrics::new(&mut registry, &others);
+        if observe.trace_every > 0 {
+            traces = Some(Arc::new(TraceRing::default()));
+        }
+        let tracer = traces
+            .clone()
+            .map(|ring| Tracer::new(observe.trace_every, clock, ring));
+        let page = Page {
+            registry,
+            traces: traces.clone(),
+        };
+        let i = Instruments {
+            metrics,
+            waiting: Waiting::default(),
+            tracer,
+        };
+        (Some(i), Some(serve(loopback(), Arc::new(page))?))
+    } else {
+        (None, None)
+    };
+    let tx = Inbox {
+        tx,
+        depth: instruments.as_ref().map(|i| i.metrics.inbound.clone()),
+    };
     let peer_addr = peer_listener.local_addr()?;
     let order_addr = order_listener.local_addr()?;
     let mut threads = Vec::new();
@@ -209,12 +338,39 @@ fn spawn(
                 .spawn(move || accept_clients(&order_listener, &tx, &stop, &streams))?,
         );
     }
+    let disk = if deferred {
+        let (snapshots, snapshots_rx) = mpsc::channel::<SnapshotJob>();
+        let mut files = DirStorage::open(&dir)?;
+        let snapshot_tx = tx.clone();
+        threads.push(
+            thread::Builder::new()
+                .name(format!("node{id}-snapshot"))
+                .spawn(move || {
+                    while let Ok(job) = snapshots_rx.recv() {
+                        let done = job.write(&mut files).map_err(|e| e.to_string());
+                        if snapshot_tx.send(Event::Snapshot(job, done)).is_err() {
+                            return;
+                        }
+                    }
+                })?,
+        );
+        let (syncs, jobs_rx) = mpsc::channel::<SyncJob>();
+        let tx = tx.clone();
+        threads.push(
+            thread::Builder::new()
+                .name(format!("node{id}-sync"))
+                .spawn(move || sync_loop(&dir, &jobs_rx, &tx))?,
+        );
+        Some(Disk { syncs, snapshots })
+    } else {
+        None
+    };
     {
         let (stop, status) = (stop.clone(), status.clone());
         threads.push(
             thread::Builder::new()
                 .name(format!("node{id}-core"))
-                .spawn(move || core(node, &rx, outboxes, &stop, &status))?,
+                .spawn(move || core(node, &rx, outboxes, disk, &stop, &status, instruments))?,
         );
     }
     Ok(NetNode {
@@ -225,26 +381,72 @@ fn spawn(
         status,
         streams,
         threads,
+        endpoint,
+        traces,
     })
+}
+
+/// Carries out the core's sync jobs, through a handle of its own (a sync
+/// covers what was written to the file through any handle). The file is
+/// opened for each job: a log file can be removed and created again under
+/// the same name.
+fn sync_loop(dir: &Path, jobs: &Receiver<SyncJob>, tx: &Inbox) {
+    while let Ok(job) = jobs.recv() {
+        let start = Instant::now();
+        let done = OpenOptions::new()
+            .append(true)
+            .open(dir.join(&job.file))
+            .and_then(|f| f.sync_data())
+            .map_err(|e| e.to_string());
+        if tx.send(Event::Synced(job, done, start.elapsed())).is_err() {
+            return;
+        }
+    }
 }
 
 fn core(
     mut node: Node<DirStorage>,
-    rx: &Receiver<Event>,
+    rx: &Receiver<Arrived>,
     outboxes: BTreeMap<u32, SyncSender<Vec<u8>>>,
+    disk: Option<Disk>,
     stop: &AtomicBool,
     status: &Mutex<Status>,
+    mut instruments: Option<Instruments>,
 ) {
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
     let mut clients: BTreeMap<ConnId, TcpStream> = BTreeMap::new();
     let mut last_tick = 0;
     let mut longest_step_ms = 0;
+    // The end of the last long step: events that arrived before it go
+    // before the timers.
+    let mut stalled_until: Option<Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         let event = rx.recv_timeout(TICK);
         let step = Instant::now();
-        let actions = match event {
+        // When a client's bytes arrived, and the log's end before them.
+        let mut received = None;
+        let last_before = node.last_index();
+        if let (Some(i), Ok(a)) = (&instruments, &event) {
+            i.metrics.inbound.add(-1);
+            i.metrics.queue.observe(step.duration_since(a.at));
+            match &a.event {
+                Event::Data(..) => received = Some(a.at),
+                Event::Synced(_, _, took) => i.metrics.sync.observe(*took),
+                _ => {}
+            }
+        }
+        let backlog = match (&event, stalled_until) {
+            (Ok(a), Some(end)) => a.at < end,
+            _ => false,
+        };
+        if !backlog {
+            stalled_until = None;
+        }
+        let actions = match event.map(|a| a.event) {
             Ok(Event::Peer(from, msg)) => node.on_message(from, msg, now()),
+            Ok(Event::Synced(job, done, _)) => node.on_synced(&job, done, now()),
+            Ok(Event::Snapshot(job, done)) => node.on_snapshot_written(&job, done, now()),
             Ok(Event::Connected(conn, stream)) => {
                 clients.insert(conn, stream);
                 node.on_connect(conn, now());
@@ -261,22 +463,50 @@ fn core(
         };
         let mut actions = actions;
         let t = now();
-        if t >= last_tick + TICK.as_millis() as u64 {
+        if !backlog && t >= last_tick + TICK.as_millis() as u64 {
             last_tick = t;
             actions.extend(node.on_tick(t));
         }
+        if let Some(i) = instruments.as_mut() {
+            let at = Instant::now();
+            i.waiting.step(&node, last_before, received, at, &i.metrics);
+            if let Some(t) = i.tracer.as_mut() {
+                t.step(&node, received, at);
+            }
+        }
+        // The highest index whose reports this step writes.
+        let mut answered = 0;
         for a in actions {
             match a {
-                // Asked for only with `NodeConfig::deferred_sync`.
-                Action::Sync(_) | Action::Snapshot(_) => {}
+                Action::Sync(job) => {
+                    // Without the threads the node never asks for one.
+                    if let Some(d) = &disk {
+                        let _ = d.syncs.send(job);
+                    }
+                }
+                Action::Snapshot(job) => {
+                    if let Some(d) = &disk {
+                        let _ = d.snapshots.send(job);
+                    }
+                }
                 Action::Send(to, msg) => {
                     if let Some(q) = outboxes.get(&to) {
                         // A full queue drops the message, as a lossy link would.
-                        let _ = q.try_send(msg.encode(node.id()));
+                        let sent = q.try_send(msg.encode(node.id())).is_ok();
+                        if let Some(i) = &instruments {
+                            let m = &i.metrics;
+                            let c = if sent {
+                                &m.messages_sent
+                            } else {
+                                &m.messages_dropped
+                            };
+                            c.add(1);
+                        }
                     }
                 }
-                Action::Client { output, .. } => match output {
+                Action::Client { output, index } => match output {
                     Output::Send(conn, bytes) => {
+                        answered = answered.max(index);
                         let gone = clients
                             .get_mut(&conn)
                             .is_some_and(|s| s.write_all(&bytes).is_err());
@@ -296,7 +526,20 @@ fn core(
                 },
             }
         }
-        longest_step_ms = longest_step_ms.max(step.elapsed().as_millis() as u64);
+        if let Some(i) = instruments.as_mut() {
+            let at = Instant::now();
+            i.waiting.written(at, &i.metrics);
+            if let Some(t) = i.tracer.as_mut().filter(|_| answered > 0) {
+                t.replied(answered, at);
+            }
+            i.metrics.show(&node);
+            i.metrics.step.observe(at.duration_since(step));
+        }
+        let took = step.elapsed();
+        longest_step_ms = longest_step_ms.max(took.as_millis() as u64);
+        if disk.is_some() && took >= LONG_STEP {
+            stalled_until = Some(Instant::now());
+        }
         if let Ok(mut s) = status.lock() {
             let commit = node.commit_index();
             *s = Status {
@@ -382,7 +625,7 @@ fn accept_loop(
 
 fn accept_peers(
     listener: &TcpListener,
-    tx: &Sender<Event>,
+    tx: &Inbox,
     stop: &AtomicBool,
     streams: &Mutex<Vec<TcpStream>>,
 ) {
@@ -396,7 +639,7 @@ fn accept_peers(
 
 /// Reads frames from another node; a frame that does not check out closes
 /// the connection (the sender reconnects).
-fn peer_reader(mut stream: TcpStream, tx: &Sender<Event>) {
+fn peer_reader(mut stream: TcpStream, tx: &Inbox) {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 64 * 1024];
     loop {
@@ -426,7 +669,7 @@ fn peer_reader(mut stream: TcpStream, tx: &Sender<Event>) {
 
 fn accept_clients(
     listener: &TcpListener,
-    tx: &Sender<Event>,
+    tx: &Inbox,
     stop: &AtomicBool,
     streams: &Mutex<Vec<TcpStream>>,
 ) {
@@ -450,7 +693,7 @@ fn accept_clients(
     });
 }
 
-fn client_reader(conn: ConnId, mut stream: TcpStream, tx: &Sender<Event>) {
+fn client_reader(conn: ConnId, mut stream: TcpStream, tx: &Inbox) {
     let mut buf = [0u8; 4096];
     loop {
         match stream.read(&mut buf) {

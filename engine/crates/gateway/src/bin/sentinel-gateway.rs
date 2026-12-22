@@ -2,6 +2,7 @@
 //! stopped.
 //!
 //! sentinel-gateway [--bind 127.0.0.1:7001] [--feed 127.0.0.1:7002]
+//!                  [--metrics 127.0.0.1:7003]
 //!                  [--wal DIR [--fsync always|never|every:N] [--snapshot-every N]]
 //!                  [--max-order-qty N] [--max-order-notional N] [--max-position N]
 //!                  [--max-open-notional N] [--collar-bps N] [--reference PRICE]
@@ -9,6 +10,9 @@
 //!
 //! The risk options switch on the checks of `docs/risk.md`; without them every
 //! check is off. A restart must use the same options.
+//!
+//! With `--metrics`, counters and latency histograms are served in the
+//! Prometheus text format at `/metrics` (docs/observability.md).
 //!
 //! With `--wal`, the state is recovered from DIR at start and every applied
 //! request is logged there before its reports are sent.
@@ -24,6 +28,7 @@ use sentinel_gateway::wal::SyncPolicy;
 
 const USAGE: &str = concat!(
     "usage: sentinel-gateway [--bind 127.0.0.1:7001] [--feed 127.0.0.1:7002] ",
+    "[--metrics 127.0.0.1:7003] ",
     "[--wal DIR [--fsync always|never|every:N] [--snapshot-every N]] ",
     "[--max-order-qty N] [--max-order-notional N] [--max-position N] ",
     "[--max-open-notional N] [--collar-bps N] [--reference PRICE] ",
@@ -76,6 +81,10 @@ fn main() -> ExitCode {
                     eprintln!("bad --feed {v}: {e}");
                     return ExitCode::from(2);
                 }
+            },
+            ("--metrics", Some(v)) => match v.parse::<SocketAddr>() {
+                Ok(a) => cfg.metrics_bind = Some(a),
+                Err(e) => return bad("--metrics", v, &e),
             },
             ("--wal", Some(v)) => wal_dir = Some(v.into()),
             ("--fsync", Some(v)) => match parse_policy(v) {
@@ -152,6 +161,9 @@ fn main() -> ExitCode {
             println!("listening on {}", server.local_addr());
             if let Some(f) = server.feed_addr() {
                 println!("market-data feed on {f}");
+            }
+            if let Some(m) = server.metrics_addr() {
+                println!("metrics on http://{m}/metrics");
             }
             loop {
                 thread::sleep(Duration::from_secs(3600));

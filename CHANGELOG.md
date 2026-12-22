@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A metrics endpoint for the gateway (`--metrics`) and for the nodes of the replicated sequencer:
+  counts and latency histograms in the Prometheus text format, on a loopback address only, off
+  by default; traces of a record's stages on every node (`telemetry`, `instruments`,
+  `consensus_net::start_observed`, `docs/observability.md`).
+- `consensus_bench latency` measures the time from the moment a request was due to its answer at
+  a fixed request rate; `feed_recovery` measures how feed subscribers recover under load.
+- `NodeConfig::deferred_sync`: a node hands the syncs of its log and its snapshot files to the
+  caller (`Action::Sync`, `Action::Snapshot`), with a slow simulated disk in the cluster
+  simulation (`consensus_campaign --deferred-sync`).
 - A prediction benchmark on the public FI-2010 dataset (Ntakaris et al., CC BY 4.0):
   `empirical/fi2010.py` converts the published files and recovers each sample's day and stock
   from them; `empirical/fi2010_benchmark.py` runs ridge regression (the dataset paper's),
@@ -347,6 +356,9 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- `Client::recv` with a timeout of zero returned without reading the socket.
+- A leader of the replicated sequencer that a partition had cut off refused a client's logon as
+  invalid from its outdated state. Such a refusal now waits until a majority confirms the leader.
 - The simulator's markouts resolved a fill before an event that happened exactly at the
   fill's horizon, against their stated rule, because the due time was a sum of floating-point
   seconds (5.999999 + 5.0 < 10.999999). Times are now whole microseconds; one seed of the
@@ -429,6 +441,11 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- On TCP, the nodes of the replicated sequencer sync their logs and write their snapshots on
+  threads of their own (`consensus_bench --sync-thread off` gives the old behaviour).
+- Answers to a market-data subscriber's requests are no longer dropped when its queue is full:
+  they wait in a queue of their own that is written first; a subscriber that leaves 64 unread is
+  disconnected.
 - The README leads with what the project is, its results and the models that failed. The full
   description of the checks is in `docs/testing.md` and the full list of limitations in
   `docs/limitations.md`, both moved from the README; the simulation's diagram is in

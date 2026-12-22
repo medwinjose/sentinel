@@ -169,6 +169,65 @@ fn subscribers_rebuild_the_book_over_tcp_through_small_queues() {
 }
 
 #[test]
+fn a_subscriber_recovers_while_the_orders_keep_coming() {
+    let srv = start(ServerConfig {
+        bind: SocketAddr::from(([127, 0, 0, 1], 0)),
+        feed_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+        feed_queue: 2,
+        ..ServerConfig::default()
+    })
+    .expect("start");
+    let (addr, feed) = (srv.local_addr(), srv.feed_addr().expect("feed"));
+    let done = Arc::new(AtomicBool::new(false));
+    let trader = {
+        let done = Arc::clone(&done);
+        thread::spawn(move || {
+            let mut c = Client::connect(addr, 1, 1000).expect("connect");
+            let mut id = 0;
+            while !done.load(Ordering::SeqCst) {
+                for r in requests(1, 200) {
+                    // New ids for every round.
+                    let r = match r {
+                        Request::NewOrder {
+                            side,
+                            price,
+                            quantity,
+                            ..
+                        } => {
+                            id += 1;
+                            Request::NewOrder {
+                                cl_ord_id: id,
+                                side,
+                                price,
+                                quantity,
+                            }
+                        }
+                        _ => Request::Cancel {
+                            cl_ord_id: id.saturating_sub(20),
+                        },
+                    };
+                    c.send(r).expect("send");
+                    while c.recv(Duration::ZERO).expect("recv").is_some() {}
+                }
+            }
+        })
+    };
+    let mut s = FeedSubscriber::connect(feed, FeedConfig::default()).expect("subscribe");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // Every recovery counted here ends while the orders keep coming.
+    while s.client().stats().recoveries_ms.len() < 20 {
+        s.poll(Duration::from_millis(1)).expect("poll");
+        thread::sleep(Duration::from_millis(1));
+        let n = s.client().stats().recoveries_ms.len();
+        assert!(Instant::now() < deadline, "{n} recoveries under load");
+    }
+    assert!(!trader.is_finished());
+    done.store(true, Ordering::SeqCst);
+    trader.join().expect("trader");
+    srv.shutdown().expect("shutdown");
+}
+
+#[test]
 fn a_subscriber_that_never_reads_does_not_hold_up_the_core() {
     let srv = start(ServerConfig {
         bind: SocketAddr::from(([127, 0, 0, 1], 0)),

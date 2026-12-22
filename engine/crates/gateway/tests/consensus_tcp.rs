@@ -22,8 +22,9 @@ struct Dirs(PathBuf, Vec<PathBuf>);
 impl Dirs {
     fn new(n: u32) -> Self {
         let base = std::env::temp_dir().join(format!(
-            "sentinel-consensus-tcp-{}-{}",
+            "sentinel-consensus-tcp-{}-{:?}-{}",
             std::process::id(),
+            std::thread::current().id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos())
@@ -75,9 +76,19 @@ fn answered(c: &mut Client, id: u64) {
 
 #[test]
 fn a_cluster_on_loopback_tcp_fails_over_to_a_new_leader() {
+    fails_over(false);
+}
+
+#[test]
+fn a_cluster_with_sync_threads_fails_over_to_a_new_leader() {
+    fails_over(true);
+}
+
+fn fails_over(deferred_sync: bool) {
     let dirs = Dirs::new(3);
     let mut base = NodeConfig::new(1, vec![1]);
     base.seed = 5;
+    base.deferred_sync = deferred_sync;
     let mut nodes: Vec<Option<NetNode>> = start_cluster(&base, GatewayConfig::default(), &dirs.1)
         .unwrap()
         .into_iter()

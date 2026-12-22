@@ -71,6 +71,67 @@ pub struct GatewayStats {
     pub duplicates: u64,
     pub replayed: u64,
     pub malformed: u64,
+    /// Requests applied, in the order of [`REQUEST_KINDS`].
+    pub by_request: [u64; REQUEST_KINDS.len()],
+    /// Reports produced, in the order of [`REPORT_KINDS`], also those of
+    /// clients that are not connected.
+    pub by_report: [u64; REPORT_KINDS.len()],
+    /// Rejects, in the order of [`REJECT_REASONS`].
+    pub by_reason: [u64; REJECT_REASONS.len()],
+    pub trades: u64,
+}
+
+pub const REQUEST_KINDS: [&str; 5] = ["new_order", "cancel", "replace", "kill", "resume"];
+pub const REPORT_KINDS: [&str; 5] = ["ack", "reject", "fill", "cancel_ack", "kill_state"];
+/// By reason code, from 1.
+pub const REJECT_REASONS: [&str; 13] = [
+    "invalid_price",
+    "invalid_quantity",
+    "invalid_side",
+    "duplicate_client_order_id",
+    "unknown_client_order_id",
+    "rate_limit",
+    "order_too_large",
+    "notional_too_large",
+    "price_collar",
+    "position_limit",
+    "open_notional_limit",
+    "kill_switch_active",
+    "not_permitted",
+];
+
+impl GatewayStats {
+    fn count_request(&mut self, r: &Request) {
+        self.requests += 1;
+        let i = match r {
+            Request::NewOrder { .. } => 0,
+            Request::Cancel { .. } => 1,
+            Request::Replace { .. } => 2,
+            Request::Kill { .. } => 3,
+            Request::Resume { .. } => 4,
+        };
+        self.by_request[i] += 1;
+    }
+
+    fn count_report(&mut self, r: &Report) {
+        let i = match r {
+            Report::Ack { .. } => 0,
+            Report::Reject { reason, .. } => {
+                if let Some(n) = self.by_reason.get_mut(*reason as usize - 1) {
+                    *n += 1;
+                }
+                1
+            }
+            Report::Fill { liquidity, .. } => {
+                // Each trade has one fill of the resting order.
+                self.trades += u64::from(*liquidity == 0);
+                2
+            }
+            Report::CancelAck { .. } => 3,
+            Report::KillState { .. } => 4,
+        };
+        self.by_report[i] += 1;
+    }
 }
 
 pub struct Gateway {
@@ -141,11 +202,12 @@ impl Gateway {
         };
         let client_seq = s.next_expected;
         s.next_expected += 1;
-        self.stats.requests += 1;
+        self.stats.count_request(&request);
         if let Some(applied) = self.applied.as_mut() {
             applied.push((client, client_seq, request));
         }
         for (to, report) in self.exchange.apply(client, request) {
+            self.stats.count_report(&report);
             self.report(to, report, now_ms, out);
         }
     }
@@ -244,6 +306,11 @@ impl Gateway {
 
     pub fn stats(&self) -> GatewayStats {
         self.stats
+    }
+
+    /// Starts the counts again (after a recovery's replay).
+    pub fn clear_stats(&mut self) {
+        self.stats = GatewayStats::default();
     }
 
     /// A client's reports, in the order they were numbered (report 1
