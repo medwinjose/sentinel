@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::protocol::RejectReason;
-use crate::snapshot::{Dec, DecResult, Enc};
+use crate::snapshot::{Dec, DecResult, Enc, MAX_COUNTER};
 
 /// Limits applied to every client. The default has every check off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,14 +102,13 @@ impl Risk {
     /// Runs the checks in their fixed order and, if all pass, counts the
     /// entry for the rate window. `mid` is the book's midpoint (twice, so
     /// it stays an integer) when both sides rest.
-    pub fn check(&mut self, c: &Candidate, mid2: Option<i64>) -> Result<(), RejectReason> {
+    pub fn check(&mut self, c: &Candidate, mid2: Option<i128>) -> Result<(), RejectReason> {
         let cfg = self.cfg;
         let requests = self.requests;
         let reference = if self.last_trade > 0 {
             Some(i128::from(self.last_trade) * 2)
         } else {
-            mid2.map(i128::from)
-                .or(cfg.initial_reference.map(|p| i128::from(p) * 2))
+            mid2.or(cfg.initial_reference.map(|p| i128::from(p) * 2))
         };
         let blank = ClientRisk::default();
         let st = self.clients.get(&c.client).unwrap_or(&blank);
@@ -208,6 +207,9 @@ impl Risk {
             last_trade: d.i64()?,
             clients: BTreeMap::new(),
         };
+        if r.requests > MAX_COUNTER {
+            return Err("counter out of range");
+        }
         let n = d.count(21)?;
         let mut prev = None;
         for _ in 0..n {
@@ -217,6 +219,9 @@ impl Risk {
             }
             prev = Some(id);
             let position = d.i64()?;
+            if position.unsigned_abs() > MAX_COUNTER {
+                return Err("position out of range");
+            }
             let killed = match d.u8()? {
                 0 => false,
                 1 => true,

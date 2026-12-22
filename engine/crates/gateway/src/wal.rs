@@ -31,6 +31,8 @@ pub const REC_HEADER: usize = 20;
 /// Payload sizes: the term and the client id, plus a request frame's content
 /// (none for a no-op).
 const PAYLOAD_HEAD: usize = 8 + 4;
+/// Largest sequence number of a record: there is always one after it.
+pub const MAX_SEQ: u64 = u64::MAX - 1;
 const MIN_PAYLOAD: usize = PAYLOAD_HEAD;
 const MAX_PAYLOAD: usize = PAYLOAD_HEAD + MAX_FRAME;
 /// Default size at which a new segment is started.
@@ -190,6 +192,9 @@ pub fn encode_record(rec: &Record) -> Vec<u8> {
 
 /// The record a checked payload holds.
 fn decode_payload(seq: u64, payload: &[u8]) -> Result<Record, &'static str> {
+    if seq > MAX_SEQ {
+        return Err("record number out of range");
+    }
     let term = le_u64(payload);
     let client = le_u32(&payload[8..]);
     let body = &payload[PAYLOAD_HEAD..];
@@ -397,6 +402,9 @@ fn scan_from<S: Storage + ?Sized>(
         let (_, n) = &names[0];
         return Err(corrupt(n, 0, "a segment numbered 0"));
     }
+    if let Some((_, n)) = names.last().filter(|(s, _)| *s > MAX_SEQ) {
+        return Err(corrupt(n, 0, "segment number out of range"));
+    }
     let mut segments = Vec::new();
     let mut torn = None;
     let count = names.len();
@@ -594,7 +602,7 @@ impl<S: Storage> Wal<S> {
     /// log's next one. Returns it.
     pub fn append_record(&mut self, rec: &Record) -> io::Result<u64> {
         let seq = self.next_seq;
-        if rec.seq != seq {
+        if rec.seq != seq || seq > MAX_SEQ {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("record {} appended where {seq} is next", rec.seq),

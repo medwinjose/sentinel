@@ -177,7 +177,8 @@ fn get64(b: &[u8], at: usize) -> Option<u64> {
     let s = b.get(at..at + 8)?;
     let mut a = [0u8; 8];
     a.copy_from_slice(s);
-    Some(u64::from_le_bytes(a))
+    // Terms and indexes count up by one: the largest value has no next.
+    Some(u64::from_le_bytes(a)).filter(|v| *v < u64::MAX)
 }
 
 fn get32(b: &[u8], at: usize) -> Option<u32> {

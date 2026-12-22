@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::exchange::Exchange;
 use crate::protocol::{content, ClientMsg, FrameBuffer, LogoutReason, Report, Request, ServerMsg};
 use crate::risk::RiskConfig;
-use crate::snapshot::{Dec, DecResult, Enc};
+use crate::snapshot::{Dec, DecResult, Enc, MAX_COUNTER};
 
 pub type ConnId = u64;
 
@@ -265,8 +265,8 @@ impl Gateway {
             }
             prev = Some(id);
             let next_expected = d.u64()?;
-            if next_expected == 0 {
-                return Err("request number 0");
+            if !(1..=MAX_COUNTER).contains(&next_expected) {
+                return Err("request number out of range");
             }
             let len = d.count(3)?;
             let mut journal = Vec::with_capacity(len);
@@ -288,6 +288,10 @@ impl Gateway {
             );
         }
         d.done()?;
+        // Orders out of priority order, blank entries: one state, one encoding.
+        if gw.encode_state() != bytes {
+            return Err("state not in its canonical form");
+        }
         Ok(gw)
     }
 

@@ -17,7 +17,7 @@ use std::io;
 
 use crate::gateway::{Gateway, GatewayConfig};
 use crate::storage::Storage;
-use crate::wal::{corrupt, crc32, scan, LogScan, Record, SyncPolicy, Torn, Wal, WalError};
+use crate::wal::{corrupt, crc32, scan, LogScan, Record, SyncPolicy, Torn, Wal, WalError, MAX_SEQ};
 
 const SNAP_MAGIC: [u8; 8] = *b"SNTLSNP2";
 const SNAP_HEADER: usize = 28;
@@ -48,6 +48,10 @@ impl Enc {
 
 /// Decoder that fails on short input instead of reading zeros.
 pub(crate) struct Dec<'a>(pub(crate) &'a [u8]);
+
+/// Largest counter or position a decoded state may hold. No run gets near it,
+/// and what counts on from it cannot overflow.
+pub(crate) const MAX_COUNTER: u64 = 1 << 62;
 
 /// Why a state encoding could not be decoded.
 pub(crate) type DecResult<T> = Result<T, &'static str>;
@@ -145,6 +149,9 @@ pub fn decode_snapshot(name_seq: u64, bytes: &[u8]) -> Result<&[u8], &'static st
     let seq = d.u64()?;
     let len = d.u64()?;
     let crc = d.u32()?;
+    if seq > MAX_SEQ {
+        return Err("snapshot number out of range");
+    }
     if seq != name_seq {
         return Err("snapshot number differs from its file name");
     }

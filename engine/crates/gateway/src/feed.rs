@@ -403,8 +403,11 @@ pub struct FeedConfig {
     pub retry_after_ms: u64,
     /// Retransmit requests for one gap before asking for a snapshot.
     pub max_retransmits: u32,
-    /// Messages held ahead of a gap before asking for a snapshot.
+    /// Messages held ahead of a gap before asking for a snapshot; the oldest
+    /// is dropped when one more arrives.
     pub max_buffer: usize,
+    /// Levels of snapshots not yet complete, at most.
+    pub max_snapshot_levels: usize,
 }
 
 impl Default for FeedConfig {
@@ -413,6 +416,7 @@ impl Default for FeedConfig {
             retry_after_ms: 50,
             max_retransmits: 3,
             max_buffer: 10_000,
+            max_snapshot_levels: 1_000_000,
         }
     }
 }
@@ -422,13 +426,22 @@ pub struct FeedStats {
     pub applied: u64,
     pub trades: u64,
     pub duplicates: u64,
+    /// Messages with a sequence number no publisher can use.
+    pub invalid: u64,
     pub gaps: u64,
     pub retransmit_requests: u64,
     pub snapshot_requests: u64,
     pub snapshots_applied: u64,
-    /// Time from detecting each gap to closing it (ms).
+    /// Time from detecting each gap to closing it (ms), for the first
+    /// [`MAX_RECOVERIES`].
     pub recoveries_ms: Vec<u64>,
 }
+
+/// Recovery times a client keeps.
+pub const MAX_RECOVERIES: usize = 1 << 16;
+/// Snapshots a client puts together at once; the oldest is dropped for one
+/// more.
+pub const MAX_ASSEMBLIES: usize = 8;
 
 #[derive(Clone, Copy, Debug)]
 enum Asked {
@@ -447,6 +460,13 @@ struct Pending {
 struct Assembly {
     count: Option<u32>,
     levels: BTreeMap<u32, (u8, i64, u64)>,
+}
+
+impl Assembly {
+    fn is_complete(&self) -> bool {
+        let last = self.levels.last_key_value().map(|(i, _)| *i);
+        self.count == Some(self.levels.len() as u32) && last < self.count
+    }
 }
 
 /// Rebuilds the book from the feed.
@@ -570,7 +590,41 @@ impl FeedClient {
         }
     }
 
+    /// Messages held ahead of a gap, and levels of incomplete snapshots.
+    pub fn held(&self) -> (usize, usize) {
+        let levels = self.snapshots.values().map(|a| a.levels.len()).sum();
+        (self.buffer.len(), levels)
+    }
+
+    /// Makes room for one more part of the snapshot after `as_of`; `None` if
+    /// that snapshot is older than all that are kept.
+    fn assembly(&mut self, as_of: u64) -> Option<&mut Assembly> {
+        if !self.snapshots.contains_key(&as_of) && self.snapshots.len() == MAX_ASSEMBLIES {
+            if self
+                .snapshots
+                .first_key_value()
+                .is_some_and(|(k, _)| *k > as_of)
+            {
+                return None;
+            }
+            self.snapshots.pop_first();
+        }
+        if self.held().1 >= self.cfg.max_snapshot_levels {
+            self.snapshots.clear();
+        }
+        Some(self.snapshots.entry(as_of).or_default())
+    }
+
     pub fn on_msg(&mut self, msg: FeedMsg, now_ms: u64) -> Vec<FeedRequest> {
+        let number = match msg {
+            FeedMsg::Trade { seq, .. } | FeedMsg::Level { seq, .. } => seq.max(1),
+            FeedMsg::Heartbeat { last_seq } => last_seq,
+            FeedMsg::SnapshotStart { as_of, .. } | FeedMsg::SnapshotLevel { as_of, .. } => as_of,
+        };
+        if number == u64::MAX || msg.seq() == Some(0) {
+            self.stats.invalid += 1;
+            return self.check(now_ms);
+        }
         match msg {
             FeedMsg::Trade { seq, .. } | FeedMsg::Level { seq, .. } => {
                 self.known = self.known.max(seq);
@@ -581,16 +635,17 @@ impl FeedClient {
                 }
                 if self.next > 0 {
                     self.drain();
-                } else if self.buffer.len() > self.cfg.max_buffer {
-                    // Before the first snapshot, keep only the newest.
-                    if let Some((&k, _)) = self.buffer.iter().next() {
-                        self.buffer.remove(&k);
-                    }
+                }
+                // Keep the newest: a snapshot replaces the oldest.
+                if self.buffer.len() > self.cfg.max_buffer + 1 {
+                    self.buffer.pop_first();
                 }
             }
             FeedMsg::Heartbeat { last_seq } => self.known = self.known.max(last_seq),
             FeedMsg::SnapshotStart { as_of, count } => {
-                self.snapshots.entry(as_of).or_default().count = Some(count);
+                if let Some(a) = self.assembly(as_of) {
+                    a.count = Some(count);
+                }
                 self.try_snapshot(as_of);
             }
             FeedMsg::SnapshotLevel {
@@ -600,11 +655,9 @@ impl FeedClient {
                 price,
                 quantity,
             } => {
-                self.snapshots
-                    .entry(as_of)
-                    .or_default()
-                    .levels
-                    .insert(index, (side, price, quantity));
+                if let Some(a) = self.assembly(as_of) {
+                    a.levels.insert(index, (side, price, quantity));
+                }
                 self.try_snapshot(as_of);
             }
         }
@@ -617,7 +670,7 @@ impl FeedClient {
         let complete = self
             .snapshots
             .get(&as_of)
-            .is_some_and(|a| a.count == Some(a.levels.len() as u32));
+            .is_some_and(Assembly::is_complete);
         if !complete {
             return;
         }
@@ -674,7 +727,9 @@ impl FeedClient {
         let missing = !self.buffer.is_empty() || self.known >= self.next;
         if !missing {
             if let Some(t) = self.gap_since.take() {
-                self.stats.recoveries_ms.push(now_ms.saturating_sub(t));
+                if self.stats.recoveries_ms.len() < MAX_RECOVERIES {
+                    self.stats.recoveries_ms.push(now_ms.saturating_sub(t));
+                }
             }
             if matches!(
                 self.pending,

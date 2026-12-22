@@ -10,7 +10,7 @@ use sentinel_core::order::{Order, Side, MAX_ORDER_QUANTITY};
 
 use crate::protocol::{RejectReason, Report, Request, SIDE_ASK, SIDE_BID};
 use crate::risk::{Candidate, Risk, RiskConfig};
-use crate::snapshot::{Dec, DecResult, Enc};
+use crate::snapshot::{Dec, DecResult, Enc, MAX_COUNTER};
 
 /// A trade as the market-data feed reports it: price and quantity, the
 /// incoming order's side and the match id the fills carry.
@@ -173,6 +173,9 @@ impl Exchange {
             clock: d.u64()?,
             ..Exchange::default()
         };
+        if x.next_order_id.max(x.next_match_id).max(x.clock) > MAX_COUNTER {
+            return Err("counter out of range");
+        }
         let n = d.count(45)?;
         for _ in 0..n {
             let id = d.u64()?;
@@ -183,6 +186,9 @@ impl Exchange {
             let quantity = d.u64()?;
             let timestamp = d.u64()?;
             let book_side = side_of(side).ok_or("bad side in state")?;
+            if id > x.next_order_id || timestamp > x.clock {
+                return Err("resting order newer than the state");
+            }
             let trades = x
                 .book
                 .add_limit_order(Order {
@@ -411,7 +417,7 @@ impl Exchange {
         replaced: Option<(i64, u64)>,
     ) -> Result<(), RejectReason> {
         let mid2 = match (self.book.best_bid(), self.book.best_ask()) {
-            (Some(b), Some(a)) => Some(b + a),
+            (Some(b), Some(a)) => Some(i128::from(b) + i128::from(a)),
             _ => None,
         };
         self.risk.check(

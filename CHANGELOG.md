@@ -375,6 +375,14 @@ All notable changes to this project are documented here. The format follows
   disconnected.
 - A node of a cluster kept a socket handle for every connection it had ever accepted; it now
   forgets closed ones and serves at most 64 clients at once.
+- Two resting orders at very high prices overflowed the midpoint of the pre-trade risk check at
+  the next order, on any gateway: a debug build stopped, and a release build applied the price
+  collar around a wrong price.
+- Sequence numbers at the end of their range overflowed in the feed client, in log recovery and
+  in a replica that installs a state.
+- The state decoder accepted states that no gateway writes: resting orders out of priority order,
+  counters near their limit, and orders newer than the counters.
+- A feed client took a snapshot as complete although a level's index lay beyond its count.
 - `Client::recv` with a timeout of zero returned without reading the socket.
 - A leader of the replicated sequencer that a partition had cut off refused a client's logon as
   invalid from its outdated state. Such a refusal now waits until a majority confirms the leader.
@@ -460,7 +468,8 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
-- Each connection may have at most 64 pieces of input waiting for the core.
+- Each connection may have at most 64 pieces of input waiting for the core, and a feed client
+  holds at most 10,000 messages and 8 unfinished snapshots. All were unlimited.
 - On TCP, the nodes of the replicated sequencer sync their logs and write their snapshots on
   threads of their own (`consensus_bench --sync-thread off` gives the old behaviour).
 - Answers to a market-data subscriber's requests are no longer dropped when its queue is full:
