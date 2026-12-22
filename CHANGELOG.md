@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
   quantity per slot worked by posting at the touch, by crossing, or by crossing when the
   displayed sizes lean against the order; an exact split of the cost against the mid at the
   start; the cost of crossing a given size at fixed times.
+- A comparison of execution schedules (`sentinel_analysis.execution`): equal slots, the usual
+  volume profile, the front-loaded schedule of Almgren and Chriss, and a rule that crosses when
+  the book leans, with parameters from the training days; results in
+  `docs/evidence/execution.json` and `docs/execution-schedules.md`.
 - A metrics endpoint for the gateway (`--metrics`) and for the nodes of the replicated sequencer:
   counts and latency histograms in the Prometheus text format, on a loopback address only, off
   by default; traces of a record's stages on every node (`telemetry`, `instruments`,
