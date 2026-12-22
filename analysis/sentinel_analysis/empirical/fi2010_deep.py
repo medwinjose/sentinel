@@ -127,6 +127,18 @@ def evaluate(model, X, starts, idx, y=None, window: int | None = None):
     return (loss / len(idx) if y is not None and len(idx) else None), p
 
 
+@torch.no_grad()
+def probabilities(model, X, starts, idx, window: int | None = None) -> np.ndarray:
+    """Class probabilities of each sample in idx, one column per class."""
+    model.eval()
+    out = [
+        torch.softmax(model(windows(X, starts, idx[s : s + EVAL_BATCH], window)), dim=1)
+        for s in range(0, len(idx), EVAL_BATCH)
+    ]
+    model.train()
+    return torch.cat(out).cpu().numpy()
+
+
 def train(
     X: torch.Tensor,
     y: torch.Tensor,

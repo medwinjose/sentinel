@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format follows
   convolutional and recurrent network on the last 100 samples on a GPU, deterministic, with a
   checkpoint after every epoch and resume. Optional extra `deep` (PyTorch). Results in
   `docs/evidence/fi2010*.json` and `docs/fi2010-benchmark.md`; the dataset is not redistributed.
+- FI-2010 targets that start after everything a sample's features show
+  (`empirical/fi2010_forward.py`), built from the dataset's prices: the same models against two
+  trivial forecasts, with ranking scores, a shuffled control, a check that the time-derivative
+  features contain the move into the next sample, and the size of the leak without a gap.
 - A quoter linear in inventory for the backtester (`run --strategy quote`, with
   `--half-spread-ticks`, `--skew-ticks`, `--beta`, `--max-lots`), post-only, kept at or behind
   the touch, with an inventory limit that counts orders still live.
