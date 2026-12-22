@@ -40,6 +40,19 @@ jobs:
       working-directory: ./engine
       run: cargo bench -p sentinel-core --bench lob_benchmark -- --test
 
+  cluster:
+    name: Whole exchange, one command
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Start it, kill nodes, check the outcome
+      working-directory: ./engine
+      run: cargo run --release -p sentinel-cluster
+
   kani:
     name: Kani proofs
     runs-on: ubuntu-latest

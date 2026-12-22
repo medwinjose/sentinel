@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- One command that starts the whole exchange as processes on one machine and checks it
+  (`engine/crates/cluster`, `docs/cluster.md`, a CI job): three sequencer nodes, three replicas,
+  the feed and the simulation's agents, with two nodes killed and one replica wrong on the way.
+- A port on which a node serves its committed log to followers (`tail`), a feed server for a
+  program that follows a log (`feed_server`), and agents that trade on a real exchange
+  (`netsim::Wire`).
 - The trust weights judged as a detector of spoofing orders (`sentinel_analysis.depth_detector`):
   error rates at a threshold set on other seeds, ROC and precision-recall curves, detection delay,
   and how each changes with the layer's size, distance, rate and number of orders (new options of

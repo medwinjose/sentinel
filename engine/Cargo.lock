@@ -817,6 +817,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sentinel-cluster"
+version = "0.1.0"
+dependencies = [
+ "sentinel-agents",
+ "sentinel-core",
+ "sentinel-gateway",
+ "sentinel-netsim",
+]
+
+[[package]]
 name = "sentinel-core"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,14 @@
+[package]
+name = "sentinel-cluster"
+version = "0.1.0"
+edition = "2021"
+description = "The whole exchange as processes on one machine, run through a scripted scenario and checked"
+
+[lints]
+workspace = true
+
+[dependencies]
+sentinel-core = { path = "../core" }
+sentinel-agents = { path = "../agents" }
+sentinel-gateway = { path = "../gateway" }
+sentinel-netsim = { path = "../netsim" }
