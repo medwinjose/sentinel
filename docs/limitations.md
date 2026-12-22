@@ -10,6 +10,12 @@ criteria. The [README](../README.md#limitations) has the short version.
   horizon markout was −0.44 ticks per lot.
 - The reactions to the imbalance (θ = 0.5, ψ = 2 ticks) and the regime parameters (γ = 0.1;
   κ = 1.0, 1.0 and 0.05) are stated assumptions, not estimates.
+- The trust weights for displayed depth are shown on 20 pilot seeds only. They discount 15 % of
+  honest displayed quantity even without a spoofer; a layer split into 25 orders keeps a mean
+  weight of 0.59; and in the market whose honest orders live 0.59 s on average, as in the exchange
+  data, layers are trusted more than honest orders. In the standard market a market maker that
+  ignores depth does better than one that weights it, with and without the spoofer
+  ([depth-trust.md](depth-trust.md)).
 - With only the adaptive spoofer as counterparty, the spoofer's trades run one way and the market
   maker reaches its inventory limit in each of four runs, then quotes one side only. The mid-price
   was on average 5.2 to 10.6 ticks from V in those runs, and in 6 of 20 further runs it was more

@@ -38,9 +38,9 @@ spoofing, and what does it cost honest traders?
   written down first, and a model that misses its limits is reported as failed.
 - **The market is simulated with a stated threat model.** Noise and informed traders, a spoofer
   and an Avellaneda-Stoikov market maker trade through the same book. The spoofer aims to move
-  the market maker's quotes and the price ([adversary model](docs/threat-model.md)). Today the
-  market maker can widen its spread by a market-wide trust score; weighting single orders is
-  planned.
+  the market maker's quotes and the price ([adversary model](docs/threat-model.md)). The
+  market maker can count each resting order at a trust weight computed from an anonymous feed
+  ([depth trust](docs/depth-trust.md)), or widen its spread by a market-wide score.
 
 ## Architecture
 
@@ -78,7 +78,7 @@ replicas nor the consensus cluster, which run as libraries with their own tests 
 | Fuzzing, and clients that flood or do not read | [fuzzing](docs/fuzzing.md) |
 | Agreement under crashes and under lying replicas | [consensus](docs/consensus.md) · [bft](docs/bft.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
-| Agents, market maker, metrics | [threat-model](docs/threat-model.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
+| Agents, market maker, trust weights, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [execution-schedules](docs/execution-schedules.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) · [exchange-latency](docs/exchange-latency.md) |
 
@@ -144,7 +144,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 424 Rust tests (and two longer checks run by name) and 357 Python tests: unit, property-based, differential (the book
+- **Tests:** 446 Rust tests (and two longer checks run by name) and 360 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
@@ -218,8 +218,10 @@ ignoring depth will be reported in the same way as a win.
 
 Planned:
 
-1. The trust defence on single orders, its accuracy as a detector, and the pre-registered
-   experiment, including a spoofer that adapts to the defence.
+1. The accuracy of the trust weights as a detector, and the pre-registered experiment, including a
+   spoofer that adapts to the defence. On pilot seeds the weights remove about three quarters of
+   what ignoring depth removes, and ignoring depth does better
+   ([details](docs/depth-trust.md)).
 2. The agents as clients of the replicated exchange (today of one gateway), and one command
    that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
    ([docs/risk.md](docs/risk.md)) and are off until switched on.
@@ -230,6 +232,8 @@ Planned:
 
 - **The simulated market is not a real one.** It is not calibrated, its book is thin, and its
   spoofer harms the market maker without making a profit itself.
+- **The trust weights can be evaded.** A layer split into orders of honest size mostly escapes
+  them, and they fail where honest orders are cancelled as fast as spoofing ones.
 - **The real data are twelve separate days of one instrument on one venue.** The market changed
   between the training and the test days.
 - **The exchange runs on one machine.** The consensus cluster has run over loopback TCP only and

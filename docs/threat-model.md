@@ -43,7 +43,8 @@ lots on a random side, 2 ticks behind the other agents' best price there, close 
 At the next it cancels the layer and trades on the other side: after a bid layer it sells at the
 best bid, after an ask layer it buys at the best ask, 10 to 50 lots but no more than rests at that
 one price. A layer still resting 1 s after it was placed is cancelled. A control setting runs the
-same cycle without the layer.
+same cycle without the layer, and another splits the layer into several orders of nearly equal
+size at the same price and time, to hide its size.
 
 **Adaptive spoofer.** An ε-greedy tabular Q-learner over 36 states (its own trust score in three
 bands, the sides its layers are on, and the sign of its inventory) and 6 actions: place a 500-lot
@@ -62,7 +63,11 @@ otherwise it does nothing. Its orders are the only channel from V to the price: 
 sees V and the mid-price has no drift term. It has no inventory limit and does not model its own
 price impact.
 
-**Defender.** The trust scorer keeps rolling windows of 100 events per agent and is told the true
+**Defender.** Two defences exist, both off by default. The first weights each resting order by
+how likely orders like it are to stay, from an anonymous feed without owners
+([depth-trust.md](depth-trust.md)). The second widens the spread by a market-wide score:
+
+The trust scorer keeps rolling windows of 100 events per agent and is told the true
 owner of each order it records: the view of an exchange or a regulator, not of a market maker
 on an anonymous venue, so it is an upper bound on what such a market maker could know. It
 receives the fills of resting and of incoming orders, and only cancels that succeed. Its four components carry equal weight:

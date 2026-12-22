@@ -30,6 +30,10 @@ the mean distance of the mid-price from the fundamental value is at most 10 tick
 fundamental value's own mean distance from its start (in four fixed runs, and in 14 of 20 further
 runs), and the simulation tests still pass in the standard market.
 
+The imbalance I can be read from the book in full, the default, or with each resting order's
+quantity counted at a trust weight computed from an anonymous order feed
+([depth-trust.md](depth-trust.md)).
+
 ## Execution metrics
 
 For each fill i of the market maker, ε_i is +1 for a purchase and −1 for a sale, p_i the price,
