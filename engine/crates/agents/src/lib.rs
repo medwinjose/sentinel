@@ -1,5 +1,6 @@
 pub mod action;
 pub mod adaptive_spoofer;
+pub mod depth_trust;
 pub mod estimated;
 pub mod fundamental;
 pub mod hawkes;

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Trust weights for displayed depth (`depth_trust`): each resting order counted by how likely
+  orders like it are to stay, from an anonymous order feed; a score without order sizes and one
+  from owner ids beside it; a spoofer that splits its layer (`layer_orders`); the `depth-trust`
+  binary and `sentinel_analysis.depth_trust`. Off by default. Results on pilot seeds in
+  `docs/evidence/depth-trust.json` and `docs/depth-trust.md`.
 - Fuzz targets for everything in the gateway crate that reads bytes from a client, a peer or a
   file (`engine/fuzz`, `docs/fuzzing.md`), built on CI.
 - A study of what the exchange's answer delay and a trader's latency cost a market maker:

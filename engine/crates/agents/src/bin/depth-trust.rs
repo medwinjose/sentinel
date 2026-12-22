@@ -1,0 +1,294 @@
+//! Runs the ways of reading displayed depth beside each other on the same
+//! seeds and writes one CSV row per run and, on request, one per order.
+//!
+//! ```text
+//! depth-trust --out RUNS.csv [--orders ORDERS.csv] [--arms A,B,...]
+//!     [--first-seed N] [--seeds N] [--steps N] [--threads N]
+//!     [--prior K] [--memory TAU] [--layer-orders N] [--following]
+//! ```
+//!
+//! Arms: `ignore` (ψ = 0), `unweighted`, `widening` (unweighted depth, the
+//! spread widened by the market-wide trust score, s = 10), `anonymous`,
+//! `no-quantity`, `owner`. Each runs with and without the spoofer. The orders
+//! file holds, for the first arm given that uses a score, what each of the
+//! three scores said about every order displayed within 5 ticks of the best
+//! price ([`sentinel_agents::depth_trust::OrderTrace`]).
+//!
+//! `--following` uses the configuration whose noise trader follows the price
+//! in place of the standard one, with its spoofer unchanged. Money is in
+//! ticks × lots. Simulated; no test statistic is computed here.
+
+use sentinel_agents::depth_trust::{
+    DepthTrustSetup, DepthWeights, MEMORY_SECONDS, PRIOR_SECONDS, SCORES,
+};
+use sentinel_agents::sim::{run, SimConfig, SimResult, DEFAULT_MARKOUT_HORIZON};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::process::ExitCode;
+
+const ARMS: [&str; 6] = [
+    "ignore",
+    "unweighted",
+    "widening",
+    "anonymous",
+    "no-quantity",
+    "owner",
+];
+
+struct Options {
+    out: String,
+    orders: Option<String>,
+    arms: Vec<String>,
+    first_seed: u64,
+    seeds: u64,
+    steps: usize,
+    threads: usize,
+    prior: f64,
+    memory: f64,
+    layer_orders: u64,
+    following: bool,
+}
+
+fn parse(args: &[String]) -> Result<Options, String> {
+    let mut o = Options {
+        out: String::new(),
+        orders: None,
+        arms: ARMS.iter().map(|a| a.to_string()).collect(),
+        first_seed: 100,
+        seeds: 20,
+        steps: 5000,
+        threads: std::thread::available_parallelism().map_or(1, |n| n.get()),
+        prior: PRIOR_SECONDS,
+        memory: MEMORY_SECONDS,
+        layer_orders: 1,
+        following: false,
+    };
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        if flag == "--following" {
+            o.following = true;
+            continue;
+        }
+        let v = it
+            .next()
+            .ok_or_else(|| format!("missing value after {flag}"))?;
+        let bad = |e: &dyn std::fmt::Display| format!("invalid value for {flag}: {v} ({e})");
+        match flag.as_str() {
+            "--out" => o.out = v.clone(),
+            "--orders" => o.orders = Some(v.clone()),
+            "--arms" => o.arms = v.split(',').map(str::to_string).collect(),
+            "--first-seed" => o.first_seed = v.parse().map_err(|e| bad(&e))?,
+            "--seeds" => o.seeds = v.parse().map_err(|e| bad(&e))?,
+            "--steps" => o.steps = v.parse().map_err(|e| bad(&e))?,
+            "--threads" => o.threads = v.parse().map_err(|e| bad(&e))?,
+            "--prior" => o.prior = v.parse().map_err(|e| bad(&e))?,
+            "--memory" => o.memory = v.parse().map_err(|e| bad(&e))?,
+            "--layer-orders" => o.layer_orders = v.parse().map_err(|e| bad(&e))?,
+            _ => return Err(format!("unknown option {flag}")),
+        }
+    }
+    if o.out.is_empty() {
+        return Err("--out FILE is required".to_string());
+    }
+    if let Some(a) = o.arms.iter().find(|a| !ARMS.contains(&a.as_str())) {
+        return Err(format!("unknown arm {a}; one of {}", ARMS.join(", ")));
+    }
+    for (name, x) in [("--prior", o.prior), ("--memory", o.memory)] {
+        if !(x.is_finite() && x > 0.0) {
+            return Err(format!("{name} must be positive"));
+        }
+    }
+    o.threads = o.threads.max(1);
+    Ok(o)
+}
+
+/// The score an arm weights depth by, if any.
+fn weights(arm: &str) -> Option<DepthWeights> {
+    match arm {
+        "anonymous" => Some(DepthWeights::Anonymous),
+        "no-quantity" => Some(DepthWeights::AnonymousNoQuantity),
+        "owner" => Some(DepthWeights::Owner),
+        _ => None,
+    }
+}
+
+fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> SimConfig {
+    let mut cfg = if o.following {
+        SimConfig::following(seed, o.steps)
+    } else {
+        SimConfig::standard(seed, o.steps)
+    };
+    match cfg.spoofer.as_mut() {
+        Some(s) if spoofer => s.layer_orders = o.layer_orders,
+        _ => cfg.spoofer = None,
+    }
+    cfg.depth_trust = weights(arm).map(|weights| DepthTrustSetup {
+        weights,
+        horizon: DEFAULT_MARKOUT_HORIZON,
+        prior_seconds: o.prior,
+        memory_seconds: o.memory,
+        record,
+    });
+    if let Some(mm) = cfg.mm.as_mut() {
+        match arm {
+            "ignore" => mm.imbalance_weight = 0.0,
+            "widening" => mm.trust_modifier_strength = 10.0,
+            _ => {}
+        }
+    }
+    cfg
+}
+
+struct Job {
+    seed: u64,
+    spoofer: bool,
+    arm: String,
+    record: bool,
+}
+
+/// Runs every job, results in the order of the jobs.
+fn run_all(o: &Options, jobs: &[Job]) -> Result<Vec<SimResult>, String> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, SimResult)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads.min(jobs.len().max(1)))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(j) = jobs.get(i) else {
+                            return out;
+                        };
+                        out.push((i, run(&config(o, &j.arm, j.seed, j.spoofer, j.record))));
+                    }
+                })
+            })
+            .collect();
+        let mut all = Vec::with_capacity(jobs.len());
+        for w in workers {
+            all.extend(w.join().map_err(|_| "a worker thread panicked")?);
+        }
+        Ok::<_, String>(all)
+    })?;
+    done.sort_by_key(|(i, _)| *i);
+    Ok(done.into_iter().map(|(_, r)| r).collect())
+}
+
+fn create(path: &str) -> Result<BufWriter<File>, String> {
+    File::create(path)
+        .map(BufWriter::new)
+        .map_err(|e| format!("cannot create {path}: {e}"))
+}
+
+fn write_runs(path: &str, jobs: &[Job], results: &[SimResult]) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("write failed: {e}");
+    let mut w = create(path)?;
+    writeln!(
+        w,
+        "seed,spoofer,arm,adverse_selection,effective_spread,realised_spread,pnl,fills,matured_fills,inventory_variance,max_abs_inventory,mean_abs_mid_value_gap,events"
+    )
+    .map_err(io)?;
+    for (j, r) in jobs.iter().zip(results) {
+        let mm = r.mm.as_ref().ok_or("configuration has no market maker")?;
+        let k = &mm.markout;
+        writeln!(
+            w,
+            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            j.seed,
+            u8::from(j.spoofer),
+            j.arm,
+            k.adverse_selection,
+            k.effective_spread,
+            k.realised_spread,
+            mm.pnl,
+            k.fills,
+            k.matured_fills,
+            mm.inventory_risk.variance,
+            mm.inventory_risk.max_abs,
+            r.price_discovery.mean_abs_gap,
+            r.stats.events
+        )
+        .map_err(io)?;
+    }
+    w.flush().map_err(io)
+}
+
+fn write_orders(path: &str, jobs: &[Job], results: &[SimResult]) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("write failed: {e}");
+    let mut w = create(path)?;
+    let per_score = |prefix: &str| {
+        ["anonymous", "no_quantity", "owner"]
+            .map(|s| format!("{prefix}_{s}"))
+            .join(",")
+    };
+    writeln!(
+        w,
+        "seed,spoofer,owner,quantity,distance,placed_us,first_us,samples,quantity_sum,{},{},{}",
+        per_score("first"),
+        per_score("mean"),
+        per_score("weighted")
+    )
+    .map_err(io)?;
+    let list = |x: [f64; SCORES]| x.map(|v| format!("{v}")).join(",");
+    for (j, r) in jobs.iter().zip(results).filter(|(j, _)| j.record) {
+        for t in &r.order_traces {
+            let n = t.samples as f64;
+            writeln!(
+                w,
+                "{},{},{},{},{},{},{},{},{},{},{},{}",
+                j.seed,
+                u8::from(j.spoofer),
+                t.owner,
+                t.quantity,
+                t.distance,
+                t.placed_us,
+                t.first_us,
+                t.samples,
+                t.quantity_sum,
+                list(t.first_weight),
+                list(t.weight_sum.map(|s| s / n)),
+                list(t.weighted_quantity_sum)
+            )
+            .map_err(io)?;
+        }
+    }
+    w.flush().map_err(io)
+}
+
+fn main_with(args: &[String]) -> Result<(), String> {
+    let o = parse(args)?;
+    let recorded = o.arms.iter().find(|a| weights(a).is_some());
+    if o.orders.is_some() && recorded.is_none() {
+        return Err("--orders needs an arm that uses a score".to_string());
+    }
+    let mut jobs = Vec::new();
+    for seed in o.first_seed..o.first_seed + o.seeds {
+        for spoofer in [true, false] {
+            for arm in &o.arms {
+                jobs.push(Job {
+                    seed,
+                    spoofer,
+                    arm: arm.clone(),
+                    record: o.orders.is_some() && recorded == Some(arm),
+                });
+            }
+        }
+    }
+    let results = run_all(&o, &jobs)?;
+    write_runs(&o.out, &jobs, &results)?;
+    if let Some(path) = &o.orders {
+        write_orders(path, &jobs, &results)?;
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match main_with(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}

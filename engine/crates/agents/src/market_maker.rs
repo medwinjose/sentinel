@@ -407,6 +407,22 @@ impl AvellanedaStoikovMM {
     /// All actions of one refresh, in order: cancel the previous bid and ask, then place
     /// the new bid and ask. Every action carries the refresh time.
     pub fn pop_actions(&mut self, book: &OrderBook) -> Vec<AgentAction> {
+        let imbalance = if self.imbalance_weight != 0.0 {
+            book.imbalance(IMBALANCE_TICKS, Some(self.agent_id))
+        } else {
+            None
+        };
+        self.pop_actions_reading(book, imbalance)
+    }
+
+    /// [`pop_actions`](Self::pop_actions) with the order imbalance it reads
+    /// given from outside, for example from trust-weighted depth; None counts
+    /// as balanced.
+    pub fn pop_actions_reading(
+        &mut self,
+        book: &OrderBook,
+        imbalance: Option<f64>,
+    ) -> Vec<AgentAction> {
         let current_time = self.next_action_time;
         if current_time >= self.end_time {
             return Vec::new(); // Session ended
@@ -419,13 +435,7 @@ impl AvellanedaStoikovMM {
         let Some(fair) = self.fair_value() else {
             return Vec::new();
         };
-        let imbalance = if self.imbalance_weight != 0.0 {
-            book.imbalance(IMBALANCE_TICKS, Some(self.agent_id))
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        let fair = fair + self.imbalance_weight * imbalance;
+        let fair = fair + self.imbalance_weight * imbalance.unwrap_or(0.0);
 
         // Trust modification mechanism: if the market looks toxic (trust < 1.0),
         // effective_gamma increases, which widens the spread and skews the

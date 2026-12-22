@@ -22,6 +22,7 @@
 
 use crate::action::{micros, AgentAction};
 use crate::adaptive_spoofer::{AdaptiveSpoofer, AdaptiveSpooferConfig, QTable};
+use crate::depth_trust::{DepthTrust, DepthTrustSetup, OrderTrace};
 use crate::fundamental::Fundamental;
 use crate::hawkes::HawkesSimulator;
 use crate::informed_trader::InformedTrader;
@@ -143,6 +144,8 @@ pub struct SpooferSetup {
     pub layer_distance: i64,
     pub layer_min_qty: u64,
     pub layer_max_qty: u64,
+    /// Number of orders a layer is split into.
+    pub layer_orders: u64,
     pub trade_min_qty: u64,
     pub trade_max_qty: u64,
     /// A layer still resting this many seconds after it was placed is cancelled.
@@ -212,6 +215,9 @@ pub struct SimConfig {
     pub mm: Option<MmSetup>,
     pub trust: TrustSetup,
     pub fundamental: FundamentalSetup,
+    /// Trust weights for the depth the market maker reads
+    /// ([`crate::depth_trust`]); None reads every order in full.
+    pub depth_trust: Option<DepthTrustSetup>,
 }
 
 pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
@@ -276,6 +282,7 @@ pub const DEFAULT_SPOOFER: SpooferSetup = SpooferSetup {
     layer_distance: 2,
     layer_min_qty: 500,
     layer_max_qty: 1000,
+    layer_orders: 1,
     trade_min_qty: 10,
     trade_max_qty: 50,
     max_layer_seconds: 1.0,
@@ -350,6 +357,7 @@ impl SimConfig {
                 markout_horizon_steps: 5,
             },
             fundamental: DEFAULT_FUNDAMENTAL,
+            depth_trust: None,
         }
     }
 
@@ -630,6 +638,8 @@ pub struct SimResult {
     pub agent_markouts: Vec<(AgentId, MarkoutSummary)>,
     pub price_discovery: PriceDiscovery,
     pub book_shape: BookShape,
+    /// What each depth score said about every order, when recorded.
+    pub order_traces: Vec<OrderTrace>,
 }
 
 impl SimResult {
@@ -912,6 +922,7 @@ pub fn run_on<V: Venue>(cfg: &SimConfig, venue: &mut V) -> SimResult {
 struct Simulation<'v, V: Venue> {
     venue: &'v mut V,
     scorer: TrustScorer,
+    depth_trust: Option<DepthTrust>,
     noise: Option<(NoiseTrader, StdRng)>,
     informed: Option<(InformedTrader, StdRng)>,
     spoofer: Option<(Spoofer, StdRng)>,
@@ -1044,6 +1055,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
                     layer_distance: s.layer_distance,
                     layer_min_qty: s.layer_min_qty,
                     layer_max_qty: s.layer_max_qty,
+                    layer_orders: s.layer_orders,
                     trade_min_qty: s.trade_min_qty,
                     trade_max_qty: s.trade_max_qty,
                     max_layer_seconds: s.max_layer_seconds,
@@ -1122,6 +1134,18 @@ impl<'v, V: Venue> Simulation<'v, V> {
             drop(venue.poll(t));
         }
 
+        // The scores start from the book as it stands.
+        let mut depth_trust = cfg.depth_trust.map(DepthTrust::new);
+        if let Some(d) = depth_trust.as_mut() {
+            for side in [Side::Bid, Side::Ask] {
+                for (_, orders) in venue.book().levels(side) {
+                    for order in &orders {
+                        d.resting(order, 0);
+                    }
+                }
+            }
+        }
+
         let mut per_agent: [AgentStats; AGENT_SLOTS] = Default::default();
         for (i, a) in per_agent.iter_mut().enumerate() {
             a.agent_id = i as AgentId;
@@ -1130,6 +1154,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
         Self {
             venue,
             scorer: TrustScorer::new(cfg.trust.window_size, cfg.trust.markout_horizon_steps),
+            depth_trust,
             noise,
             informed,
             spoofer,
@@ -1309,7 +1334,10 @@ impl<'v, V: Venue> Simulation<'v, V> {
             _ => self
                 .mm
                 .as_mut()
-                .map(|mm| mm.pop_actions(book))
+                .map(|mm| match self.depth_trust.as_mut() {
+                    Some(d) => mm.pop_actions_reading(book, d.imbalance(micros(self.now))),
+                    None => mm.pop_actions(book),
+                })
                 .unwrap_or_default(),
         };
 
@@ -1360,6 +1388,16 @@ impl<'v, V: Venue> Simulation<'v, V> {
                     self.recent_orders.push_back((self.now, agent));
                     self.recent_counts[slot(agent)] += 1;
                 }
+                if let Some(d) = self.depth_trust.as_mut() {
+                    let taken: u64 = fills.iter().filter(|f| !f.maker).map(|f| f.quantity).sum();
+                    let left = order.quantity.saturating_sub(taken);
+                    d.placed(
+                        &order,
+                        &fills,
+                        if rests { left } else { 0 },
+                        micros(self.now),
+                    );
+                }
                 self.stats.trades += fills.len() as u64 / 2;
                 for fill in &fills {
                     self.record_fill(fill);
@@ -1375,6 +1413,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 found,
             } => {
                 if found {
+                    if let Some(d) = self.depth_trust.as_mut() {
+                        d.cancelled(order_id, micros(self.now));
+                    }
                     self.per_agent[slot(agent)].cancels += 1;
                     if let Some(at) = self.placed_at.remove(&order_id) {
                         self.per_agent[slot(agent)]
@@ -1674,6 +1715,10 @@ impl<'v, V: Venue> Simulation<'v, V> {
             agent_markouts,
             price_discovery,
             book_shape: self.shape.finish(),
+            order_traces: self
+                .depth_trust
+                .map(DepthTrust::into_traces)
+                .unwrap_or_default(),
         }
     }
 }

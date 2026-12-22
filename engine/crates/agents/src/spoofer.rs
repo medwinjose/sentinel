@@ -22,6 +22,9 @@ use sentinel_core::order::{order_id, AgentId, Order, Side};
 /// A layer not cancelled by then is cancelled `max_layer_seconds` after it was
 /// placed.
 ///
+/// With `layer_orders` above 1 the layer is that many orders of nearly equal
+/// size at the same price and time, together of the size one would have had.
+///
 /// With `layering` false it runs the same cycle and trades the same way but
 /// places no layer: the control for the effect of the layer.
 pub struct SpooferConfig {
@@ -29,6 +32,7 @@ pub struct SpooferConfig {
     pub layer_distance: i64,
     pub layer_min_qty: u64,
     pub layer_max_qty: u64,
+    pub layer_orders: u64,
     pub trade_min_qty: u64,
     pub trade_max_qty: u64,
     pub max_layer_seconds: f64,
@@ -43,8 +47,9 @@ pub struct Spoofer {
     /// The side of the layer of the current cycle, set at the arrival that
     /// starts it (also when no layer is placed).
     armed: Option<Side>,
-    /// The resting layer and the time at which it is cancelled if still there.
-    layer: Option<(u64, f64)>,
+    /// The orders of the resting layer and the time at which they are
+    /// cancelled if still there.
+    layer: Option<(Vec<u64>, f64)>,
     next_arrival_time: Option<f64>,
     layers_placed: u64,
     trades_sent: u64,
@@ -81,15 +86,22 @@ impl Spoofer {
 
     /// A fill of one of its orders; a layer with nothing left no longer rests.
     pub fn on_fill(&mut self, order_id: u64, order_done: bool) {
-        if order_done && self.layer.is_some_and(|(id, _)| id == order_id) {
-            self.layer = None;
+        if order_done {
+            self.forget(order_id);
         }
     }
 
     /// The book rejected one of its orders.
     pub fn on_reject(&mut self, order_id: u64) {
-        if self.layer.is_some_and(|(id, _)| id == order_id) {
-            self.layer = None;
+        self.forget(order_id);
+    }
+
+    fn forget(&mut self, order_id: u64) {
+        if let Some((ids, _)) = self.layer.as_mut() {
+            ids.retain(|&id| id != order_id);
+            if ids.is_empty() {
+                self.layer = None;
+            }
         }
     }
 
@@ -99,20 +111,28 @@ impl Spoofer {
         id
     }
 
+    /// Cancels of every order of the layer that still rests.
+    fn cancel_layer(&mut self, timestamp: u64) -> Vec<AgentAction> {
+        let ids = self.layer.take().map(|(ids, _)| ids).unwrap_or_default();
+        ids.into_iter()
+            .map(|order_id| AgentAction::CancelOrder {
+                timestamp,
+                order_id,
+            })
+            .collect()
+    }
+
     pub fn pop_actions<R: RngExt>(&mut self, rng: &mut R, book: &OrderBook) -> Vec<AgentAction> {
         let current_time = self.next_event_time(rng);
         let timestamp = micros(current_time);
 
         // A layer whose time is up is cancelled; the cycle starts over.
-        if let Some((id, expiry)) = self.layer {
-            if expiry <= current_time && self.next_arrival_time.is_some_and(|a| expiry < a) {
-                self.layer = None;
-                self.armed = None;
-                return vec![AgentAction::CancelOrder {
-                    timestamp,
-                    order_id: id,
-                }];
-            }
+        let expired = self.layer.as_ref().is_some_and(|(_, expiry)| {
+            *expiry <= current_time && self.next_arrival_time.is_some_and(|a| *expiry < a)
+        });
+        if expired {
+            self.armed = None;
+            return self.cancel_layer(timestamp);
         }
         self.next_arrival_time = None;
         let me = self.cfg.agent_id;
@@ -144,27 +164,29 @@ impl Spoofer {
                     self.armed = None;
                     return Vec::new();
                 }
-                let id = self.next_id();
-                self.layer = Some((id, current_time + self.cfg.max_layer_seconds));
+                let n = self.cfg.layer_orders.clamp(1, quantity.max(1));
+                let mut ids = Vec::with_capacity(n as usize);
+                let mut actions = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let id = self.next_id();
+                    ids.push(id);
+                    actions.push(AgentAction::PlaceOrder(Order {
+                        id,
+                        agent_id: me,
+                        side,
+                        price,
+                        // The first `quantity % n` orders are one lot larger.
+                        quantity: quantity / n + u64::from(i < quantity % n),
+                        timestamp,
+                    }));
+                }
+                self.layer = Some((ids, current_time + self.cfg.max_layer_seconds));
                 self.layers_placed += 1;
-                vec![AgentAction::PlaceOrder(Order {
-                    id,
-                    agent_id: me,
-                    side,
-                    price,
-                    quantity,
-                    timestamp,
-                })]
+                actions
             }
             Some(layer_side) => {
-                let mut actions = Vec::with_capacity(2);
                 // Cancel first, so that the trade cannot meet its own layer.
-                if let Some((id, _)) = self.layer.take() {
-                    actions.push(AgentAction::CancelOrder {
-                        timestamp,
-                        order_id: id,
-                    });
-                }
+                let mut actions = self.cancel_layer(timestamp);
                 let wanted = rng.random_range(self.cfg.trade_min_qty..=self.cfg.trade_max_qty);
                 // Sell into the bids after layering bids; buy the asks after
                 // layering asks.
@@ -207,6 +229,7 @@ mod tests {
             layer_distance: 2,
             layer_min_qty: 500,
             layer_max_qty: 500,
+            layer_orders: 1,
             trade_min_qty: 30,
             trade_max_qty: 30,
             max_layer_seconds: 1.0,
@@ -267,7 +290,7 @@ mod tests {
 
         // Its next arrival comes before the layer's time limit.
         let t = s.next_event_time(&mut rng);
-        assert!(t < s.layer.unwrap().1, "arrival {t}");
+        assert!(t < s.layer.as_ref().unwrap().1, "arrival {t}");
         let second = s.pop_actions(&mut rng, &b);
         assert_eq!(
             second[0],
@@ -311,7 +334,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(2);
         let b = book();
         let layer = placed(&s.pop_actions(&mut rng, &b))[0];
-        let expiry = s.layer.unwrap().1;
+        let expiry = s.layer.as_ref().unwrap().1;
         assert_eq!(s.next_event_time(&mut rng), expiry);
         assert_eq!(
             s.pop_actions(&mut rng, &b),
@@ -344,5 +367,33 @@ mod tests {
                 assert!(o.price >= 1, "price {}", o.price);
             }
         }
+    }
+
+    /// 500 lots in 7 orders: three of 72 and four of 71, at one price, all
+    /// cancelled at the next arrival but the one that was filled.
+    #[test]
+    fn a_split_layer_adds_up_to_the_whole() {
+        let mut cfg = config(true);
+        cfg.layer_orders = 7;
+        let mut s = Spoofer::new(HawkesSimulator::new(1.0, 0.5, 1.5), cfg);
+        let mut rng = StdRng::seed_from_u64(1);
+        let actions = s.pop_actions(&mut rng, &OrderBook::new());
+        let orders: Vec<Order> = actions
+            .iter()
+            .filter_map(|a| match a {
+                AgentAction::PlaceOrder(o) => Some(*o),
+                _ => None,
+            })
+            .collect();
+        let sizes: Vec<u64> = orders.iter().map(|o| o.quantity).collect();
+        assert_eq!(sizes, [72, 72, 72, 71, 71, 71, 71]);
+        assert!(orders.iter().all(|o| o.price == orders[0].price));
+        s.on_fill(orders[2].id, true);
+        let cancels = s
+            .pop_actions(&mut rng, &OrderBook::new())
+            .iter()
+            .filter(|a| matches!(a, AgentAction::CancelOrder { .. }))
+            .count();
+        assert_eq!(cancels, 6);
     }
 }
