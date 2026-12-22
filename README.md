@@ -220,11 +220,10 @@ Planned:
 
 1. The trust defence on single orders, its accuracy as a detector, and the pre-registered
    experiment, including a spoofer that adapts to the defence.
-2. Market-making and execution research on the backtester.
-3. The agents as clients of the replicated exchange (today of one gateway), and one command
+2. The agents as clients of the replicated exchange (today of one gateway), and one command
    that starts the whole system. Pre-trade risk limits and a kill switch exist in the gateway
    ([docs/risk.md](docs/risk.md)) and are off until switched on.
-4. A scheduler on the replicated log that runs the experiments across worker processes and resumes
+3. A scheduler on the replicated log that runs the experiments across worker processes and resumes
    them after a worker or the leader fails. The workers will share one laptop and its one GPU.
 
 ## Limitations
