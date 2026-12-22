@@ -3,7 +3,7 @@
 A market maker that reads the depth of the book acts on orders that are never meant to trade. The
 defence studied here lets each resting order count only as far as it can be believed, judged from
 what an anonymous order-level feed shows. Everything on this page is simulated and describes; the
-confirmatory experiment has not been run. The first results below are on 20 pilot seeds, those of
+confirmatory experiment is [planned in full](preregistration.md) and has not been run. The first results below are on 20 pilot seeds, those of
 the detector on 40 others.
 
 ## The weight

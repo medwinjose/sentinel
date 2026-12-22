@@ -149,7 +149,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 477 Rust tests (and two longer checks run by name) and 376 Python tests: unit, property-based, differential (the book
+- **Tests:** 477 Rust tests (and two longer checks run by name) and 397 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
@@ -221,16 +221,17 @@ does discounting each resting order by a trust score computed from an anonymous 
 cost honest liquidity providers, compared with ignoring depth, reading depth unweighted, and
 widening the spread by a market-wide trust score? A score computed from owner ids will be
 reported beside it as an upper bound, not as the result. The hypotheses, tests, sample size and
-pass criteria will be written down before the confirmatory runs, and a tie with or a loss to
-ignoring depth will be reported in the same way as a win.
+pass criteria were [written down](docs/preregistration.md) before the confirmatory runs, which
+have not been made yet; a tie with or a loss to ignoring depth will be reported in the same way
+as a win.
 
 Planned:
 
-1. The pre-registered experiment, including a spoofer that adapts to the defence. On pilot seeds
-   the weights remove about three quarters of what ignoring depth removes, and ignoring depth does
-   better. As a detector the anonymous score flags 92 % of the standard spoofer's orders and 4.5 %
-   of honest ones, but 14 % of a layer split into 25 orders and 21 % of a patient spoofer's
-   ([details](docs/depth-trust.md)).
+1. The [pre-registered experiment](docs/preregistration.md) on 1,000 new seeds, then a spoofer
+   that adapts to the defence. On pilot seeds the weights remove about three quarters of what
+   ignoring depth removes, and ignoring depth does better. As a detector the anonymous score
+   flags 92 % of the standard spoofer's orders and 4.5 % of honest ones, but 14 % of a layer split
+   into 25 orders and 21 % of a patient spoofer's ([details](docs/depth-trust.md)).
 2. A page that collects every quantitative result. Pre-trade risk limits and a kill switch exist
    in the gateway ([docs/risk.md](docs/risk.md)) and are off until switched on.
 

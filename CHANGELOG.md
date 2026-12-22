@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The plan of the confirmatory experiment on the depth weights, fixed before its seeds are run
+  (`docs/preregistration.md`, `docs/evidence/preregistration.json`), and the program that carries it
+  out and judges it (`sentinel_analysis.confirmatory`).
 - `depth-trust --theta` and `--psi`: how strongly the noise trader and the market maker react to
   the order imbalance.
 - One command that starts the whole exchange as processes on one machine and checks it

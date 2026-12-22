@@ -1,0 +1,184 @@
+{
+ "simulation": true,
+ "approved": "2026-12-23",
+ "pilot": {
+  "first_seed": 900,
+  "seeds": 100,
+  "mean_adverse_selection": {
+   "maker_leans_less": {
+    "without_spoofer": {
+     "anonymous": 210.5,
+     "ignore": 203.565,
+     "unweighted": 211.815
+    },
+    "with_spoofer": {
+     "anonymous": 254.625,
+     "ignore": 236.305,
+     "unweighted": 315.885
+    }
+   },
+   "maker_leans_more": {
+    "without_spoofer": {
+     "anonymous": 309.43,
+     "ignore": 203.565,
+     "unweighted": 296.63
+    },
+    "with_spoofer": {
+     "anonymous": 411.63,
+     "ignore": 236.305,
+     "unweighted": 656.305
+    }
+   },
+   "noise_leans_less": {
+    "without_spoofer": {
+     "anonymous": 223.33,
+     "ignore": 196.71,
+     "unweighted": 223.935
+    },
+    "with_spoofer": {
+     "anonymous": 285.345,
+     "ignore": 235.61,
+     "unweighted": 428.93
+    }
+   },
+   "noise_leans_more": {
+    "without_spoofer": {
+     "anonymous": 231.92,
+     "ignore": 203.585,
+     "unweighted": 238.04
+    },
+    "with_spoofer": {
+     "anonymous": 282.55,
+     "ignore": 234.72,
+     "unweighted": 428.68
+    }
+   },
+   "split_layer": {
+    "without_spoofer": {
+     "anonymous": 224.72,
+     "ignore": 203.565,
+     "unweighted": 232.04
+    },
+    "with_spoofer": {
+     "anonymous": 387.815,
+     "ignore": 236.305,
+     "unweighted": 426.365
+    }
+   },
+   "standard": {
+    "without_spoofer": {
+     "anonymous": 224.72,
+     "ignore": 203.565,
+     "owner": 229.735,
+     "unweighted": 232.04,
+     "widening": 264.665
+    },
+    "with_spoofer": {
+     "anonymous": 290.28,
+     "ignore": 236.305,
+     "owner": 285.505,
+     "unweighted": 426.365,
+     "widening": 535.935
+    }
+   }
+  },
+  "honest_depth": {
+   "honest_discounted_with_spoofer": 0.157329,
+   "honest_discounted_without_spoofer": 0.156161,
+   "seconds_to_recognise": 11.5945
+  },
+  "primary": {
+   "weights_against_full_depth": {
+    "pilot_mean": -136.085,
+    "pilot_sd": 79.038,
+    "powered_for": 68.0425,
+    "seeds_needed": 200,
+    "power_reached": true,
+    "power_at_n": 1.0,
+    "false_alarm_rate": 0.0507
+   },
+   "weights_against_no_depth": {
+    "pilot_mean": 53.975,
+    "pilot_sd": 83.7037,
+    "powered_for": 26.9875,
+    "seeds_needed": 200,
+    "power_reached": true,
+    "power_at_n": 1.0,
+    "false_alarm_rate": 0.0517
+   },
+   "no_worse_without_spoofer": {
+    "pilot_mean": -7.32,
+    "pilot_sd": 34.0561,
+    "powered_for": 23.0,
+    "seeds_needed": 200,
+    "power_reached": true,
+    "power_at_n": 1.0,
+    "false_alarm_rate": 0.0483
+   }
+  },
+  "secondary": {
+   "widening_against_full_depth": {
+    "pilot_mean": 109.57,
+    "pilot_sd": 96.08
+   },
+   "owner_against_full_depth": {
+    "pilot_mean": -140.86,
+    "pilot_sd": 80.0269
+   },
+   "owner_against_weights": {
+    "pilot_mean": -4.775,
+    "pilot_sd": 64.604
+   },
+   "split_layer_against_full_depth": {
+    "pilot_mean": -38.55,
+    "pilot_sd": 77.6419
+   },
+   "split_layer_against_no_depth": {
+    "pilot_mean": 151.51,
+    "pilot_sd": 90.6567
+   },
+   "noise_leans_less_against_full_depth": {
+    "pilot_mean": -143.585,
+    "pilot_sd": 87.2385
+   },
+   "noise_leans_less_against_no_depth": {
+    "pilot_mean": 49.735,
+    "pilot_sd": 78.88
+   },
+   "noise_leans_more_against_full_depth": {
+    "pilot_mean": -146.13,
+    "pilot_sd": 84.2363
+   },
+   "noise_leans_more_against_no_depth": {
+    "pilot_mean": 47.83,
+    "pilot_sd": 79.0043
+   },
+   "maker_leans_less_against_full_depth": {
+    "pilot_mean": -61.26,
+    "pilot_sd": 72.4303
+   },
+   "maker_leans_less_against_no_depth": {
+    "pilot_mean": 18.32,
+    "pilot_sd": 61.7211
+   },
+   "maker_leans_more_against_full_depth": {
+    "pilot_mean": -244.675,
+    "pilot_sd": 126.27
+   },
+   "maker_leans_more_against_no_depth": {
+    "pilot_mean": 175.325,
+    "pilot_sd": 130.89
+   }
+  }
+ },
+ "first_seed": 30000,
+ "seeds": 1000,
+ "seeds_by_rule": 200,
+ "margin": 23,
+ "limits": {
+  "honest_discounted_with_spoofer": 0.21,
+  "honest_discounted_without_spoofer": 0.21,
+  "seconds_to_recognise": 16.0
+ },
+ "t_test_holds": true
+}
