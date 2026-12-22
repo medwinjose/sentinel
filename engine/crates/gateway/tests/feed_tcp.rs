@@ -56,9 +56,13 @@ fn requests(client: u32, n: usize) -> Vec<Request> {
 #[allow(clippy::expect_used)] // a failed connection fails the test
 fn trade(addr: SocketAddr, client: u32, n: usize) {
     let mut c = Client::connect(addr, client, 1000).expect("connect");
-    for r in requests(client, n) {
+    let mut requests = requests(client, n).into_iter().peekable();
+    while let Some(r) = requests.next() {
         c.send(r).expect("send");
-        while c.recv(Duration::from_millis(0)).expect("recv").is_some() {}
+        // Not after the last one: its reject may have arrived already.
+        while requests.peek().is_some() && c.recv(Duration::from_millis(0)).expect("recv").is_some()
+        {
+        }
     }
     let deadline = Instant::now() + T;
     loop {
