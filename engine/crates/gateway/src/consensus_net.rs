@@ -20,13 +20,15 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::consensus::{Action, Msg, Node, NodeConfig, Role, SnapshotJob};
 use crate::gateway::{ConnId, GatewayConfig, Output};
 use crate::instruments::{NodeMetrics, Tracer, Waiting};
+use crate::intake::{read_client, Slot};
+use crate::outbox::Outbox;
 use crate::replication::{frame_len, FRAME_HEADER, MAX_BODY};
 use crate::storage::DirStorage;
 use crate::telemetry::{serve, Endpoint, Gauge, Page, Registry, Trace, TraceRing};
@@ -58,8 +60,8 @@ pub struct Status {
 
 enum Event {
     Peer(u32, Msg),
-    Connected(ConnId, TcpStream),
-    Data(ConnId, Vec<u8>),
+    Connected(ConnId, Outbox),
+    Data(ConnId, Vec<u8>, Slot),
     Closed(ConnId),
     /// The job, its outcome and how long the sync took.
     Synced(SyncJob, Result<(), String>, Duration),
@@ -122,7 +124,7 @@ pub struct NetNode {
     pub peer_addr: SocketAddr,
     stop: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
-    streams: Arc<Mutex<Vec<TcpStream>>>,
+    streams: Arc<Streams>,
     threads: Vec<JoinHandle<()>>,
     endpoint: Option<Endpoint>,
     traces: Option<Arc<TraceRing>>,
@@ -153,6 +155,11 @@ impl NetNode {
         }
     }
 
+    /// Connections open now, to clients and to other nodes.
+    pub fn open_connections(&self) -> usize {
+        self.streams.lock().1.len()
+    }
+
     /// The metrics endpoint's address, if there is one.
     pub fn metrics_addr(&self) -> Option<SocketAddr> {
         self.endpoint.as_ref().map(Endpoint::local_addr)
@@ -170,11 +177,7 @@ impl NetNode {
 
     fn halt(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Ok(streams) = self.streams.lock() {
-            for s in streams.iter() {
-                let _ = s.shutdown(Shutdown::Both);
-            }
-        }
+        self.streams.shutdown();
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
@@ -184,6 +187,44 @@ impl NetNode {
 impl Drop for NetNode {
     fn drop(&mut self) {
         self.halt();
+    }
+}
+
+/// Clients connected to one node at once; further connections are closed.
+pub const MAX_CLIENTS: usize = 64;
+
+/// The sockets in use, so that stopping a node ends the threads that wait on
+/// them.
+#[derive(Default)]
+struct Streams(Mutex<(u64, BTreeMap<u64, TcpStream>)>);
+
+/// A place in [`Streams`], given up when dropped.
+struct Open(Arc<Streams>, u64);
+
+impl Streams {
+    fn lock(&self) -> MutexGuard<'_, (u64, BTreeMap<u64, TcpStream>)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(this: &Arc<Self>, s: &TcpStream) -> io::Result<Open> {
+        let s = s.try_clone()?;
+        let mut open = this.lock();
+        open.0 += 1;
+        let key = open.0;
+        open.1.insert(key, s);
+        Ok(Open(Arc::clone(this), key))
+    }
+
+    fn shutdown(&self) {
+        for s in self.lock().1.values() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.lock().1.remove(&self.1);
     }
 }
 
@@ -274,7 +315,7 @@ fn spawn(
         .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
     let stop = Arc::new(AtomicBool::new(false));
     let status = Arc::new(Mutex::new(Status::default()));
-    let streams = Arc::new(Mutex::new(Vec::new()));
+    let streams = Arc::new(Streams::default());
     let (tx, rx) = mpsc::channel();
     let mut traces = None;
     let (instruments, endpoint) = if observe.metrics {
@@ -415,7 +456,7 @@ fn core(
 ) {
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
-    let mut clients: BTreeMap<ConnId, TcpStream> = BTreeMap::new();
+    let mut clients: BTreeMap<ConnId, Outbox> = BTreeMap::new();
     let mut last_tick = 0;
     let mut longest_step_ms = 0;
     // The end of the last long step: events that arrived before it go
@@ -448,13 +489,19 @@ fn core(
             Ok(Event::Synced(job, done, _)) => node.on_synced(&job, done, now()),
             Ok(Event::Snapshot(job, done)) => node.on_snapshot_written(&job, done, now()),
             Ok(Event::Connected(conn, stream)) => {
-                clients.insert(conn, stream);
-                node.on_connect(conn, now());
+                if clients.len() < MAX_CLIENTS {
+                    clients.insert(conn, stream);
+                    node.on_connect(conn, now());
+                } else {
+                    stream.abort();
+                }
                 Vec::new()
             }
-            Ok(Event::Data(conn, bytes)) => node.on_data(conn, &bytes, now()),
+            Ok(Event::Data(conn, bytes, _slot)) => node.on_data(conn, &bytes, now()),
             Ok(Event::Closed(conn)) => {
-                clients.remove(&conn);
+                if let Some(s) = clients.remove(&conn) {
+                    s.close();
+                }
                 node.on_disconnect(conn);
                 Vec::new()
             }
@@ -507,19 +554,17 @@ fn core(
                 Action::Client { output, index } => match output {
                     Output::Send(conn, bytes) => {
                         answered = answered.max(index);
-                        let gone = clients
-                            .get_mut(&conn)
-                            .is_some_and(|s| s.write_all(&bytes).is_err());
+                        let gone = clients.get(&conn).is_some_and(|s| !s.push(bytes));
                         if gone {
                             if let Some(s) = clients.remove(&conn) {
-                                let _ = s.shutdown(Shutdown::Both);
+                                s.close();
                             }
                             node.on_disconnect(conn);
                         }
                     }
                     Output::Close(conn) => {
                         if let Some(s) = clients.remove(&conn) {
-                            let _ = s.shutdown(Shutdown::Both);
+                            s.close();
                         }
                         node.on_disconnect(conn);
                     }
@@ -556,7 +601,7 @@ fn core(
         }
     }
     for (_, s) in clients {
-        let _ = s.shutdown(Shutdown::Both);
+        s.abort();
     }
 }
 
@@ -564,9 +609,9 @@ fn peer_writer(
     addr: SocketAddr,
     queue: &Receiver<Vec<u8>>,
     stop: &AtomicBool,
-    streams: &Mutex<Vec<TcpStream>>,
+    streams: &Arc<Streams>,
 ) {
-    let mut stream: Option<TcpStream> = None;
+    let mut stream: Option<(TcpStream, Open)> = None;
     while !stop.load(Ordering::SeqCst) {
         let bytes = match queue.recv_timeout(Duration::from_millis(20)) {
             Ok(b) => b,
@@ -577,16 +622,13 @@ fn peer_writer(
             match TcpStream::connect_timeout(&addr, Duration::from_millis(50)) {
                 Ok(s) => {
                     let _ = s.set_nodelay(true);
-                    if let (Ok(c), Ok(mut v)) = (s.try_clone(), streams.lock()) {
-                        v.push(c);
-                    }
-                    stream = Some(s);
+                    stream = Streams::add(streams, &s).ok().map(|open| (s, open));
                 }
                 // The message is dropped; the protocol resends.
                 Err(_) => continue,
             }
         }
-        if let Some(s) = stream.as_mut() {
+        if let Some((s, _)) = stream.as_mut() {
             if s.write_all(&bytes).is_err() {
                 stream = None;
             }
@@ -597,8 +639,8 @@ fn peer_writer(
 fn accept_loop(
     listener: &TcpListener,
     stop: &AtomicBool,
-    streams: &Mutex<Vec<TcpStream>>,
-    mut f: impl FnMut(TcpStream),
+    streams: &Arc<Streams>,
+    mut f: impl FnMut(TcpStream, Open),
 ) {
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -606,14 +648,10 @@ fn accept_loop(
                 let ok = stream
                     .set_nonblocking(false)
                     .and_then(|()| stream.set_nodelay(true))
-                    .and_then(|()| stream.try_clone());
-                match (ok, streams.lock()) {
-                    (Ok(c), Ok(mut v)) => {
-                        v.push(c);
-                        drop(v);
-                        f(stream);
-                    }
-                    _ => {
+                    .and_then(|()| Streams::add(streams, &stream));
+                match ok {
+                    Ok(open) => f(stream, open),
+                    Err(_) => {
                         let _ = stream.shutdown(Shutdown::Both);
                     }
                 }
@@ -623,17 +661,15 @@ fn accept_loop(
     }
 }
 
-fn accept_peers(
-    listener: &TcpListener,
-    tx: &Inbox,
-    stop: &AtomicBool,
-    streams: &Mutex<Vec<TcpStream>>,
-) {
-    accept_loop(listener, stop, streams, |stream| {
+fn accept_peers(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool, streams: &Arc<Streams>) {
+    accept_loop(listener, stop, streams, |stream, open| {
         let tx = tx.clone();
         let _ = thread::Builder::new()
             .name("node-peer-read".into())
-            .spawn(move || peer_reader(stream, &tx));
+            .spawn(move || {
+                let _open = open;
+                peer_reader(stream, &tx);
+            });
     });
 }
 
@@ -667,46 +703,37 @@ fn peer_reader(mut stream: TcpStream, tx: &Inbox) {
     }
 }
 
-fn accept_clients(
-    listener: &TcpListener,
-    tx: &Inbox,
-    stop: &AtomicBool,
-    streams: &Mutex<Vec<TcpStream>>,
-) {
+fn accept_clients(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool, streams: &Arc<Streams>) {
     let mut next: ConnId = 0;
-    accept_loop(listener, stop, streams, |stream| {
+    accept_loop(listener, stop, streams, |stream, open| {
         next += 1;
         let conn = next;
         let Ok(reader) = stream.try_clone() else {
             return;
         };
-        if tx.send(Event::Connected(conn, stream)).is_err() {
+        let Ok(outbox) = Outbox::start(stream, format!("node-write-{conn}")) else {
+            return;
+        };
+        if tx.send(Event::Connected(conn, outbox.clone())).is_err() {
             return;
         }
         let reader_tx = tx.clone();
         let spawned = thread::Builder::new()
             .name(format!("node-client-{conn}"))
-            .spawn(move || client_reader(conn, reader, &reader_tx));
+            .spawn(move || {
+                let _open = open;
+                client_reader(conn, reader, &outbox, &reader_tx);
+            });
         if spawned.is_err() {
             let _ = tx.send(Event::Closed(conn));
         }
     });
 }
 
-fn client_reader(conn: ConnId, mut stream: TcpStream, tx: &Inbox) {
-    let mut buf = [0u8; 4096];
-    loop {
-        match stream.read(&mut buf) {
-            Ok(0) | Err(_) => {
-                let _ = tx.send(Event::Closed(conn));
-                return;
-            }
-            Ok(n) => {
-                if tx.send(Event::Data(conn, buf[..n].to_vec())).is_err() {
-                    return;
-                }
-            }
-        }
+fn client_reader(conn: ConnId, stream: TcpStream, outbox: &Outbox, tx: &Inbox) {
+    let forward = |bytes, slot| tx.send(Event::Data(conn, bytes, slot)).is_ok();
+    if read_client(stream, outbox, forward) {
+        let _ = tx.send(Event::Closed(conn));
     }
 }
 

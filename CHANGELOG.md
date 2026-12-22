@@ -370,6 +370,11 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- A client that never read its reports stopped the leader of a cluster for good, and a gateway for
+  up to a second at a time. A thread per client now writes to it, and one that reads too slowly is
+  disconnected.
+- A node of a cluster kept a socket handle for every connection it had ever accepted; it now
+  forgets closed ones and serves at most 64 clients at once.
 - `Client::recv` with a timeout of zero returned without reading the socket.
 - A leader of the replicated sequencer that a partition had cut off refused a client's logon as
   invalid from its outdated state. Such a refusal now waits until a majority confirms the leader.
@@ -455,6 +460,7 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- Each connection may have at most 64 pieces of input waiting for the core.
 - On TCP, the nodes of the replicated sequencer sync their logs and write their snapshots on
   threads of their own (`consensus_bench --sync-thread off` gives the old behaviour).
 - Answers to a market-data subscriber's requests are no longer dropped when its queue is full:

@@ -33,6 +33,8 @@ use crate::exchange::Exchange;
 use crate::feed::{FeedRequest, Publisher, DEFAULT_RING};
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
 use crate::instruments::{ServerMetrics, Stage};
+use crate::intake::{read_client, Intake, Slot, SLOTS};
+use crate::outbox::Outbox;
 use crate::protocol::FrameBuffer;
 use crate::snapshot::{recover, DurableConfig, RecoveryReport};
 use crate::storage::DirStorage;
@@ -87,11 +89,11 @@ impl Default for ServerConfig {
 }
 
 enum Event {
-    Connected(ConnId, TcpStream),
-    Data(ConnId, Vec<u8>),
+    Connected(ConnId, Outbox),
+    Data(ConnId, Vec<u8>, Slot),
     Closed(ConnId),
     FeedConnected(ConnId, TcpStream),
-    FeedRequest(ConnId, FeedRequest),
+    FeedRequest(ConnId, FeedRequest, Slot),
     FeedClosed(ConnId),
 }
 
@@ -343,7 +345,7 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
             .name("gateway-core".into())
             .spawn(move || {
                 let mut failure: Option<io::Error> = None;
-                let mut streams: HashMap<ConnId, TcpStream> = HashMap::new();
+                let mut streams: HashMap<ConnId, Outbox> = HashMap::new();
                 let mut publisher = Publisher::new(cfg.feed_ring);
                 let mut subs: HashMap<ConnId, Subscriber> = HashMap::new();
                 let mut last_heartbeat = 0u64;
@@ -362,22 +364,20 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                     let before = gw.stats().requests;
                     let outputs = match event.map(|a| a.event) {
                         Ok(Event::Connected(conn, stream)) => {
-                            if streams.len() >= cfg.max_connections
-                                || stream
-                                    .set_write_timeout(Some(Duration::from_secs(1)))
-                                    .is_err()
-                            {
-                                let _ = stream.shutdown(Shutdown::Both);
+                            if streams.len() >= cfg.max_connections {
+                                stream.abort();
                             } else {
                                 streams.insert(conn, stream);
                                 gw.on_connect(conn, now());
                             }
                             Vec::new()
                         }
-                        Ok(Event::Data(conn, bytes)) => gw.on_data(conn, &bytes, now()),
+                        Ok(Event::Data(conn, bytes, _slot)) => gw.on_data(conn, &bytes, now()),
                         Ok(Event::Closed(conn)) => {
                             gw.on_disconnect(conn);
-                            streams.remove(&conn);
+                            if let Some(s) = streams.remove(&conn) {
+                                s.close();
+                            }
                             Vec::new()
                         }
                         Ok(Event::FeedConnected(id, stream)) => {
@@ -390,7 +390,7 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                             }
                             Vec::new()
                         }
-                        Ok(Event::FeedRequest(id, req)) => {
+                        Ok(Event::FeedRequest(id, req, _slot)) => {
                             let answer: Vec<u8> = publisher
                                 .on_request(req, gw.exchange().book())
                                 .iter()
@@ -459,19 +459,17 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                     for o in outputs.into_iter().chain(ticks) {
                         match o {
                             Output::Send(conn, bytes) => {
-                                let failed = streams
-                                    .get_mut(&conn)
-                                    .is_some_and(|s| s.write_all(&bytes).is_err());
+                                let failed = streams.get(&conn).is_some_and(|s| !s.push(bytes));
                                 if failed {
                                     gw.on_disconnect(conn);
                                     if let Some(s) = streams.remove(&conn) {
-                                        let _ = s.shutdown(Shutdown::Both);
+                                        s.close();
                                     }
                                 }
                             }
                             Output::Close(conn) => {
                                 if let Some(s) = streams.remove(&conn) {
-                                    let _ = s.shutdown(Shutdown::Both);
+                                    s.close();
                                 }
                             }
                         }
@@ -491,9 +489,8 @@ pub fn start(cfg: ServerConfig) -> io::Result<Server> {
                         }
                     }
                 }
-                for s in streams.values() {
-                    let _ = s.shutdown(Shutdown::Both);
-                }
+                streams.values().for_each(Outbox::close);
+                streams.values().for_each(Outbox::wait_closed);
                 subs.clear();
                 if let Some(d) = durable.as_mut() {
                     if let Err(e) = d.wal_mut().sync() {
@@ -586,6 +583,7 @@ fn feed_accept_loop(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool) {
 /// Reads a subscriber's requests; a malformed frame closes the subscriber.
 fn feed_read_loop(id: ConnId, mut stream: TcpStream, tx: &Inbox) {
     let mut buf = [0u8; 1024];
+    let intake = Intake::new(SLOTS);
     let mut frames = FrameBuffer::default();
     loop {
         let n = match stream.read(&mut buf) {
@@ -605,7 +603,7 @@ fn feed_read_loop(id: ConnId, mut stream: TcpStream, tx: &Inbox) {
             };
             match req {
                 Ok(Some(r)) => {
-                    if tx.send(Event::FeedRequest(id, r)).is_err() {
+                    if tx.send(Event::FeedRequest(id, r, intake.slot())).is_err() {
                         return;
                     }
                 }
@@ -634,13 +632,17 @@ fn accept_loop(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool) {
                     let _ = stream.shutdown(Shutdown::Both);
                     continue;
                 };
-                if tx.send(Event::Connected(conn, stream)).is_err() {
+                let Ok(outbox) = Outbox::start(stream, format!("gateway-write-{conn}")) else {
+                    let _ = reader.shutdown(Shutdown::Both);
+                    continue;
+                };
+                if tx.send(Event::Connected(conn, outbox.clone())).is_err() {
                     return;
                 }
                 let reader_tx = tx.clone();
                 let spawned = thread::Builder::new()
                     .name(format!("gateway-read-{conn}"))
-                    .spawn(move || read_loop(conn, reader, &reader_tx));
+                    .spawn(move || read_loop(conn, reader, &outbox, &reader_tx));
                 if spawned.is_err() {
                     // No reader: the core closes the connection.
                     let _ = tx.send(Event::Closed(conn));
@@ -652,20 +654,10 @@ fn accept_loop(listener: &TcpListener, tx: &Inbox, stop: &AtomicBool) {
     }
 }
 
-fn read_loop(conn: ConnId, mut stream: TcpStream, tx: &Inbox) {
-    let mut buf = [0u8; 4096];
-    loop {
-        match stream.read(&mut buf) {
-            Ok(0) | Err(_) => {
-                let _ = tx.send(Event::Closed(conn));
-                return;
-            }
-            Ok(n) => {
-                if tx.send(Event::Data(conn, buf[..n].to_vec())).is_err() {
-                    return;
-                }
-            }
-        }
+fn read_loop(conn: ConnId, stream: TcpStream, outbox: &Outbox, tx: &Inbox) {
+    let forward = |bytes, slot| tx.send(Event::Data(conn, bytes, slot)).is_ok();
+    if read_client(stream, outbox, forward) {
+        let _ = tx.send(Event::Closed(conn));
     }
 }
 
