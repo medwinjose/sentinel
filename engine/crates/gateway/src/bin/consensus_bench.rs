@@ -12,11 +12,15 @@
 //!
 //! consensus_bench latency [--nodes N] [--policy P] [--clients C]
 //!                         [--rate R] [--seconds S] [--runs K]
+//!                         [--quantiles FILE] [--series FILE]
 //!     time from the moment each request was due to its answer, with C
 //!     clients sending R requests per second between them on a schedule
 //!     fixed in advance, so that a request held up by a slow answer still
 //!     counts from when it was due; K runs, each with a fresh cluster.
 //!     With `--nodes 0`, one gateway server without a log.
+//!     `--quantiles` writes the pooled distribution as 1 000 equally likely
+//!     values in microseconds, one per line; `--series` every request's time in
+//!     the order they were due, one every 1/R s, the runs end to end.
 //!
 //! With `--metrics on` the nodes measure themselves and serve their
 //! metrics; with `--trace E` they also trace every E-th record, and
@@ -58,6 +62,8 @@ struct Args {
     sync_thread: bool,
     rate: u64,
     observe: Observe,
+    quantiles: Option<PathBuf>,
+    series: Option<PathBuf>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -74,6 +80,8 @@ fn parse() -> Result<Args, String> {
         sync_thread: true,
         rate: 200,
         observe: Observe::default(),
+        quantiles: None,
+        series: None,
     };
     while let Some(flag) = it.next() {
         let v = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -85,6 +93,8 @@ fn parse() -> Result<Args, String> {
             "--window" => a.window = num(&v)?,
             "--seconds" => a.seconds = num(&v)?,
             "--rate" => a.rate = num(&v)?.max(1),
+            "--quantiles" => a.quantiles = Some(v.into()),
+            "--series" => a.series = Some(v.into()),
             "--metrics" => a.observe.metrics = v == "on",
             "--trace" => {
                 a.observe = Observe {
@@ -460,6 +470,7 @@ fn latency(a: &Args) -> Result<(), String> {
          reconnects,longest_step_ms"
     );
     let mut pooled = Vec::new();
+    let mut series = Vec::new();
     for run in 1..=a.runs {
         let mut dirs = None;
         let mut nodes = Vec::new();
@@ -508,7 +519,9 @@ fn latency(a: &Args) -> Result<(), String> {
                 .collect::<Result<Vec<_>, String>>()
         })?;
         let reconnects: u64 = parts.iter().map(|p| p.1).sum();
-        let mut lat: Vec<f64> = parts.into_iter().flat_map(|p| p.0).collect();
+        let by_client: Vec<Vec<f64>> = parts.into_iter().map(|p| p.0).collect();
+        let mut lat = in_due_order(&by_client);
+        series.extend(lat.iter().map(|ms| micros(*ms)));
         lat.sort_by(f64::total_cmp);
         let step = nodes.iter().map(|n| n.status().longest_step_ms).max();
         println!(
@@ -534,7 +547,14 @@ fn latency(a: &Args) -> Result<(), String> {
             s.shutdown().map_err(|e| e.to_string())?;
         }
     }
+    if let Some(path) = &a.series {
+        let text: String = series.iter().map(|us| format!("{us}\n")).collect();
+        std::fs::write(path, text).map_err(|e| e.to_string())?;
+    }
     pooled.sort_by(f64::total_cmp);
+    if let Some(path) = &a.quantiles {
+        std::fs::write(path, quantile_table(&pooled)).map_err(|e| e.to_string())?;
+    }
     eprintln!(
         "{} nodes, {:?}, {} requests/s, {} runs pooled, {} requests: median {:.3} ms, \
          p99 {:.3}, p99.9 {:.3}, max {:.3}",
@@ -549,6 +569,30 @@ fn latency(a: &Args) -> Result<(), String> {
         quantile(&pooled, 1.0)
     );
     Ok(())
+}
+
+/// One value of each client in turn: client k's i-th request is due i rounds
+/// and k places after the first of all.
+fn in_due_order(by_client: &[Vec<f64>]) -> Vec<f64> {
+    let rounds = by_client.iter().map(Vec::len).max().unwrap_or(0);
+    (0..rounds)
+        .flat_map(|i| by_client.iter().filter_map(move |c| c.get(i).copied()))
+        .collect()
+}
+
+fn micros(ms: f64) -> u64 {
+    (ms * 1e3).round() as u64
+}
+
+/// The values at the middles of 1 000 equal parts of `sorted` (ms), in whole
+/// microseconds, one per line.
+fn quantile_table(sorted: &[f64]) -> String {
+    (0..1_000)
+        .map(|k| {
+            let ms = quantile(sorted, (f64::from(k) + 0.5) / 1e3);
+            format!("{}\n", micros(ms))
+        })
+        .collect()
 }
 
 fn quantile(sorted: &[f64], p: f64) -> f64 {
@@ -583,5 +627,29 @@ fn main() -> ExitCode {
             eprintln!("consensus_bench: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_are_listed_in_the_order_they_were_due() {
+        let by_client = [vec![1.0, 3.0, 5.0], vec![2.0, 4.0]];
+        assert_eq!(in_due_order(&by_client), [1.0, 2.0, 3.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn the_quantile_table_holds_equally_likely_values() {
+        let ms: Vec<f64> = (0..=2_000).map(|k| f64::from(k) * 0.01).collect();
+        let table: Vec<u64> = quantile_table(&ms)
+            .lines()
+            .map(|l| l.parse().unwrap())
+            .collect();
+        assert_eq!(table.len(), 1_000);
+        assert_eq!((table[0], table[999]), (10, 19_990));
+        assert!(table.windows(2).all(|w| w[1] == w[0] + 20));
+        assert_eq!(quantile_table(&[1.5]).lines().next(), Some("1500"));
     }
 }
