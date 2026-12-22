@@ -2,9 +2,10 @@
 //! has reached it.
 
 use sentinel_agents::action::AgentAction;
+use sentinel_agents::sim::{run_on, SimConfig};
 use sentinel_agents::venue::{Venue, VenueEvent, OTHERS_ID};
 use sentinel_core::order::{order_id, Order, Side};
-use sentinel_netsim::{NetConfig, NetVenue, CLIENTS};
+use sentinel_netsim::{ExchangeDelay, NetConfig, NetVenue, CLIENTS};
 
 const L: u64 = 1_000;
 
@@ -193,4 +194,188 @@ fn quiet_clients_keep_their_sessions() {
     let s = v.finish();
     assert_eq!(s.logouts, 0);
     assert!(s.clean());
+}
+
+/// A venue whose exchange holds its outputs for delays drawn from `table`.
+fn delayed(table: &[u64], seed: u64) -> NetVenue {
+    let mut v = NetVenue::new(NetConfig {
+        exchange_delay: Some(ExchangeDelay {
+            table_us: table.to_vec(),
+            step_us: None,
+            seed,
+        }),
+        ..NetConfig::with_latency([L; CLIENTS])
+    });
+    while let Some(t) = v.next_due() {
+        assert!(v.poll(t).is_empty());
+    }
+    v
+}
+
+#[test]
+fn the_exchange_delay_holds_outputs_and_not_requests() {
+    const D: u64 = 7_000;
+    let mut v = delayed(&[D], 1);
+    let t = 10_000;
+    v.submit(1, bid(1, 1, 100, 5, t), t);
+    assert_eq!(v.poll(t + L).len(), 1, "applied when it arrives");
+    assert_eq!(v.book().best_bid(), Some(100));
+    assert!(v.poll(t + 2 * L + D - 1).is_empty());
+    assert_eq!(v.view(1).best_bid(), None);
+    assert_eq!(v.view(2).best_bid(), None);
+    drop(v.poll(t + 2 * L + D));
+    assert_eq!(v.view(1).best_bid(), Some(100), "its own acknowledgement");
+    assert_eq!(v.view(2).best_bid(), Some(100), "the market data");
+    assert!(v.finish().clean());
+}
+
+/// Times at which client 2 sees each of the bids that client 1 sends, one
+/// every `gap` microseconds.
+fn seen_at(v: &mut NetVenue, orders: u64, gap: u64) -> Vec<u64> {
+    let mut seen = Vec::new();
+    let mut deliver = |v: &mut NetVenue, until: u64| {
+        while let Some(d) = v.next_due().filter(|d| *d <= until) {
+            drop(v.poll(d));
+            while v.view(2).best_bid() >= Some(100 + seen.len() as i64) {
+                seen.push(d);
+            }
+        }
+    };
+    for k in 0..orders {
+        let t = 1_000_000 + k * gap;
+        deliver(v, t);
+        v.submit(1, bid(1, k + 1, 100 + k as i64, 5, t), t);
+    }
+    deliver(v, u64::MAX);
+    assert!(v.finish().clean());
+    seen
+}
+
+#[test]
+fn outputs_never_overtake_those_of_an_earlier_request() {
+    // Orders 1 ms apart, delays of 0 or 20 ms.
+    let mut v = delayed(&[0, 20_000], 3);
+    let seen = seen_at(&mut v, 300, 1_000);
+    assert_eq!(seen.len(), 300);
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]));
+    let sent = |k: usize| 1_000_000 + 1_000 * k as u64;
+    let waits: Vec<u64> = seen
+        .iter()
+        .enumerate()
+        .map(|(k, s)| s - sent(k) - 2 * L)
+        .collect();
+    assert!(waits.iter().all(|w| *w <= 20_000));
+    // A held output holds the next ones: some wait a time in between.
+    assert!(waits.iter().any(|w| (1..20_000).contains(w)));
+}
+
+#[test]
+fn delays_follow_their_table_and_their_seed() {
+    let table = [100, 200, 300, 400];
+    let waits = |seed| -> Vec<u64> {
+        // 100 ms apart, so no output waits for an earlier one.
+        seen_at(&mut delayed(&table, seed), 400, 100_000)
+            .iter()
+            .enumerate()
+            .map(|(k, s)| s - 1_000_000 - 100_000 * k as u64 - 2 * L)
+            .collect()
+    };
+    let a = waits(5);
+    for d in table {
+        let n = a.iter().filter(|w| **w == d).count();
+        assert!((60..=140).contains(&n), "{d}: {n} of 400");
+    }
+    assert_eq!(a, waits(5));
+    assert_ne!(a, waits(6));
+}
+
+#[test]
+fn an_empty_table_delays_nothing() {
+    let run = |delay: Option<ExchangeDelay>| {
+        let cfg = SimConfig::standard(7, 1_000);
+        let mut v = NetVenue::new(NetConfig {
+            exchange_delay: delay,
+            ..NetConfig::with_latency([L; CLIENTS])
+        });
+        format!("{:?}", run_on(&cfg, &mut v))
+    };
+    let none = run(None);
+    let table = |t: &[u64]| ExchangeDelay {
+        table_us: t.to_vec(),
+        step_us: None,
+        seed: 1,
+    };
+    assert_eq!(none, run(Some(table(&[]))));
+    assert_eq!(none, run(Some(table(&[0]))));
+    assert_ne!(none, run(Some(table(&[5_000]))));
+}
+
+#[test]
+fn only_requests_to_the_book_wait_for_a_commit() {
+    // Logons are answered at once, however long a request takes.
+    let mut v = NetVenue::new(NetConfig {
+        exchange_delay: Some(ExchangeDelay {
+            table_us: vec![1_000_000],
+            step_us: None,
+            seed: 1,
+        }),
+        ..NetConfig::with_latency([L; CLIENTS])
+    });
+    let mut last = 0;
+    while let Some(t) = v.next_due() {
+        drop(v.poll(t));
+        last = t;
+    }
+    assert_eq!(last, 2 * L);
+}
+
+#[test]
+fn a_series_delays_the_requests_of_one_stretch_of_time() {
+    // Of every second, the first 100 ms are a stall: whatever arrives then
+    // leaves when it ends.
+    let series: Vec<u64> = (0..1_000)
+        .map(|ms| 100_000_u64.saturating_sub(ms * 1_000))
+        .collect();
+    let mut v = NetVenue::new(NetConfig {
+        exchange_delay: Some(ExchangeDelay {
+            table_us: series,
+            step_us: Some(1_000),
+            seed: 9,
+        }),
+        ..NetConfig::with_latency([L; CLIENTS])
+    });
+    // One order every 10 ms for 10 s: ten stalls of about ten orders each.
+    let seen = seen_at(&mut v, 1_000, 10_000);
+    let waits: Vec<u64> = seen
+        .iter()
+        .enumerate()
+        .map(|(k, s)| s - 1_000_000 - 10_000 * k as u64 - 2 * L)
+        .collect();
+    let delayed = waits.iter().filter(|w| **w > 0).count();
+    assert!((95..=105).contains(&delayed), "{delayed}");
+    let starts = waits.windows(2).filter(|w| w[0] == 0 && w[1] > 0).count();
+    assert!((9..=11).contains(&starts), "{starts} stalls");
+    // Within a stall each order waits 10 ms less than the one before.
+    assert!(waits
+        .windows(2)
+        .all(|w| w[1] == 0 || w[0] == 0 || w[0] == w[1] + 10_000));
+}
+
+#[test]
+fn a_series_starts_at_a_place_its_seed_gives() {
+    // A series that counts up in steps of 1 us tells where a request read it.
+    let first = |seed| {
+        let mut v = NetVenue::new(NetConfig {
+            exchange_delay: Some(ExchangeDelay {
+                table_us: (0..1_000).collect(),
+                step_us: Some(10_000),
+                seed,
+            }),
+            ..NetConfig::with_latency([L; CLIENTS])
+        });
+        seen_at(&mut v, 1, 1_000)[0]
+    };
+    assert_eq!(first(1), first(1));
+    let places: std::collections::BTreeSet<u64> = (0..20).map(first).collect();
+    assert!(places.len() > 15, "{places:?}");
 }

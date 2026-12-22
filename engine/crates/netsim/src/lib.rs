@@ -51,6 +51,10 @@ pub struct NetConfig {
     /// in both directions, in microseconds; it applies to its requests, its
     /// reports and its feed.
     pub latency_us: [u64; CLIENTS],
+    /// Time the exchange holds its outputs before it sends them, as a
+    /// replicated exchange does until a record is committed; `None` sends
+    /// them at once.
+    pub exchange_delay: Option<ExchangeDelay>,
     /// Heartbeat interval each session asks the gateway for (ms).
     pub heartbeat_ms: u32,
     /// After every poll, compare every agent's view with the exchange's
@@ -67,10 +71,28 @@ impl NetConfig {
     pub fn with_latency(latency_us: [u64; CLIENTS]) -> Self {
         Self {
             latency_us,
+            exchange_delay: None,
             heartbeat_ms: 30_000,
             check_views: false,
         }
     }
+}
+
+/// A delay for each request the exchange applies: drawn from a table of equally
+/// likely values, or read from a measured series. Its reports and market data leave together after that
+/// delay, and never before those of an earlier request: a commit covers
+/// everything before it.
+#[derive(Clone, Debug)]
+pub struct ExchangeDelay {
+    /// Microseconds; an empty table means no delay.
+    pub table_us: Vec<u64>,
+    /// `None`: every request draws a value. `Some(step)`: the table is a
+    /// series with one value every `step` microseconds, repeated without end;
+    /// a request takes the value of its time, so a stall delays the requests
+    /// of one stretch of time. The series starts at a drawn place.
+    pub step_us: Option<u64>,
+    /// Seed of the draws, which use a generator of their own.
+    pub seed: u64,
 }
 
 /// What the clients and the gateway saw; every count but the first four
@@ -207,6 +229,15 @@ fn decode_server(bytes: &[u8], stats: &mut NetStats) -> Vec<ServerMsg> {
     out
 }
 
+/// The next value of a SplitMix64 generator.
+fn split_mix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 pub struct NetVenue {
     cfg: NetConfig,
     gateway: Gateway,
@@ -218,10 +249,16 @@ pub struct NetVenue {
     last_feed_heartbeat_ms: u64,
     stats: NetStats,
     events: Vec<VenueEvent>,
+    /// Outputs of the exchange leave at this time or later.
+    release_us: u64,
+    delay_state: u64,
+    /// Where in its series the exchange delay starts, in microseconds.
+    series_start_us: u64,
 }
 
 impl NetVenue {
     pub fn new(cfg: NetConfig) -> Self {
+        let delay_state = cfg.exchange_delay.as_ref().map_or(0, |d| d.seed);
         let mut v = Self {
             cfg,
             gateway: Gateway::new(GatewayConfig::default(), Core::new()),
@@ -233,7 +270,16 @@ impl NetVenue {
             last_feed_heartbeat_ms: 0,
             stats: NetStats::default(),
             events: Vec::new(),
+            release_us: 0,
+            delay_state,
+            series_start_us: 0,
         };
+        if let Some(d) = &v.cfg.exchange_delay {
+            let length = d.table_us.len() as u64 * d.step_us.unwrap_or(0);
+            if length > 0 {
+                v.series_start_us = split_mix(&mut v.delay_state) % length;
+            }
+        }
         for id in 0..CLIENTS as u32 {
             v.gateway.on_connect(u64::from(id), 0);
             let mut feed = FeedClient::new(FeedConfig::default());
@@ -303,10 +349,34 @@ impl NetVenue {
         self.queue.insert((due, self.seq), msg);
     }
 
-    /// Schedules a message between the exchange and `client`.
+    /// Schedules a message from `client` to the exchange.
     fn at_client(&mut self, client: u32, msg: Msg) {
         let due = self.now_us + self.latency(client);
         self.at(due, msg);
+    }
+
+    /// Schedules a message from the exchange to `client`, not before the
+    /// outputs that wait for their release.
+    fn send_to_client(&mut self, client: u32, msg: Msg) {
+        let due = self.now_us.max(self.release_us) + self.latency(client);
+        self.at(due, msg);
+    }
+
+    /// Sets when the outputs of the request being applied may leave.
+    fn hold_outputs(&mut self) {
+        let Some(d) = &self.cfg.exchange_delay else {
+            return;
+        };
+        let n = d.table_us.len() as u64;
+        if n == 0 {
+            return;
+        }
+        let at = match d.step_us {
+            Some(step) => (self.series_start_us + self.now_us) / step.max(1) % n,
+            None => split_mix(&mut self.delay_state) % n,
+        };
+        let delay = d.table_us[at as usize];
+        self.release_us = self.release_us.max(self.now_us + delay);
     }
 
     fn send_to_gateway(&mut self, conn: u32, bytes: Vec<u8>, action: Option<AgentAction>) {
@@ -343,7 +413,7 @@ impl NetVenue {
                     client: id,
                     bytes: bytes.clone(),
                 };
-                self.at_client(id, msg);
+                self.send_to_client(id, msg);
             }
         }
         for id in 0..CLIENTS as u32 {
@@ -359,7 +429,7 @@ impl NetVenue {
         match out {
             Output::Send(conn, bytes) => {
                 let client = conn as u32;
-                self.at_client(client, Msg::ToClient { client, bytes });
+                self.send_to_client(client, Msg::ToClient { client, bytes });
             }
             Output::Close(_) => self.stats.logouts += 1,
         }
@@ -380,7 +450,7 @@ impl NetVenue {
                     .on_request(req, self.gateway.exchange().book());
                 for m in answer {
                     let bytes = m.encode();
-                    self.at_client(client, Msg::Feed { client, bytes });
+                    self.send_to_client(client, Msg::Feed { client, bytes });
                 }
             }
         }
@@ -389,6 +459,9 @@ impl NetVenue {
     /// Applies client bytes at the gateway: the exchange-side event of an
     /// agent's action, the reports on their way back, then the market data.
     fn at_gateway(&mut self, conn: u32, bytes: &[u8], action: Option<AgentAction>) {
+        if action.is_some() {
+            self.hold_outputs();
+        }
         let aggressive = match action {
             Some(AgentAction::PlaceOrder(o)) => {
                 let book = self.gateway.exchange().book();
@@ -433,7 +506,7 @@ impl NetVenue {
                     client: id,
                     bytes: bytes.clone(),
                 };
-                self.at_client(id, msg);
+                self.send_to_client(id, msg);
             }
         }
     }
