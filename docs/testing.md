@@ -114,7 +114,10 @@ put into the code or a specification on purpose, one at a time, to see whether a
   checkpoint to the same result as an uninterrupted run, and on the real data a run stopped
   twice and resumed in new processes gave the same test predictions. Each of 26 bugs planted in
   the layout, splits, metrics, selection, ridge regression and label check, and 11 in the
-  network's training, windows and resume, made a test fail
+  network's training, windows and resume, made a test fail. The targets that start after every
+  input are checked against hand values, prices shifted by one column are refused, and on
+  synthetic files whose derivative feature shows the next move a target from the input's own
+  sample leaks while the gapped one does not; each of 30 bugs planted there made a test fail
   ([details](fi2010-benchmark.md)).
 - **Agents as network clients.** With every latency 0, the whole result of a run equals the
   in-process run's on 82 runs (20 seeds of each of four configurations, and the two

@@ -39,8 +39,11 @@ criteria. The [README](../README.md#limitations) has the short version.
   0.77) therefore measure how well a model reads these labels, not forecasting. The paper's ridge
   regression is not reproduced under the mean of per-class F1 (one horizon of five within 0.03),
   only under F1 of the averaged precision and recall, a metric identified after the results.
-  Day 10's stock blocks are inferred, and each fold's normalisation includes its validation day
-  ([fi2010-benchmark.md](fi2010-benchmark.md)).
+  Day 10's stock blocks are inferred, and each fold's normalisation includes its validation day.
+  The time-derivative features contain the move into the next sample. On targets that start after
+  it, a second look at the same days, the models rank direction (AUC 0.62–0.70) but classify
+  weakly (macro F1 at most 0.47, below the carried last move at k = 1), and the moves average
+  0.6–0.8 ticks against a median spread of 3 ([fi2010-benchmark.md](fi2010-benchmark.md)).
 - On Deribit BTC-PERPETUAL data, the fill-intensity model λ(δ) = A·e^(−κδ) behind the market
   maker's quotes is rejected (most market orders stop at the touch, the rest have a heavy tail),
   and the mid's variance rate is about 131 ticks² per second (realised kernel, 95 % interval 115

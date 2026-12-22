@@ -117,7 +117,11 @@ al., CC BY 4.0), with the dataset paper's nine anchored folds, boosted trees and
 reads the last 100 order-book samples beat the paper's ridge regression in all nine folds at
 every horizon (macro F1 0.48–0.64 and 0.72–0.77 against 0.30–0.44). The published labels,
 however, mostly record a move the current and earlier samples already show, so these scores do
-not show that the next moves can be forecast ([details](docs/fi2010-benchmark.md)).
+not show that the next moves can be forecast. On targets that start after everything the
+features show, which includes the move into the next sample, every model ranks the direction of
+the next moves better than the last move does (AUC 0.62–0.70, best for the trees), but the best
+macro F1 is 0.47, and at the shortest horizon all of them classify worse than carrying the last
+move on ([details](docs/fi2010-benchmark.md)).
 
 ![Predictors of the mid-price compared out of sample](docs/figures/prediction-skill.svg)
 
@@ -230,8 +234,8 @@ Planned:
 - **Formal checks cover small models and bounded inputs,** not the whole system.
 - **The backtester estimates queue position** from data without order ids, and its orders do not
   move the market.
-- **FI-2010's labels mostly record past moves,** so the benchmark on it measures how well a model
-  reads them, not forecasting.
+- **FI-2010's labels mostly record past moves, and some of its features look one sample ahead,**
+  so scores on the published labels measure how well a model reads them, not forecasting.
 
 The full list, with figures: [docs/limitations.md](docs/limitations.md).
 
