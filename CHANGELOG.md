@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The trust weights judged as a detector of spoofing orders (`sentinel_analysis.depth_detector`):
+  error rates at a threshold set on other seeds, ROC and precision-recall curves, detection delay,
+  and how each changes with the layer's size, distance, rate and number of orders (new options of
+  `depth-trust`); results in `docs/evidence/depth-detector.json` and `docs/depth-trust.md`.
 - A fault-tolerant scheduler for experiments (`engine/crates/jobs`, binary `sentinel-jobs`,
   `sentinel_analysis.scheduler`): a replicated job table with leases, retries, checkpoints handed
   on to the next worker, and repeated jobs that find out a worker returning wrong results; a

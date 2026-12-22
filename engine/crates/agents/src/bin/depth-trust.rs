@@ -4,7 +4,8 @@
 //! ```text
 //! depth-trust --out RUNS.csv [--orders ORDERS.csv] [--arms A,B,...]
 //!     [--first-seed N] [--seeds N] [--steps N] [--threads N]
-//!     [--prior K] [--memory TAU] [--layer-orders N] [--following]
+//!     [--prior K] [--memory TAU] [--following]
+//!     [--layer-orders N] [--layer-size X] [--layer-distance D] [--spoofer-rate X]
 //! ```
 //!
 //! Arms: `ignore` (ψ = 0), `unweighted`, `widening` (unweighted depth, the
@@ -14,7 +15,9 @@
 //! three scores said about every order displayed within 5 ticks of the best
 //! price ([`sentinel_agents::depth_trust::OrderTrace`]).
 //!
-//! `--following` uses the configuration whose noise trader follows the price
+//! `--layer-size` and `--spoofer-rate` multiply the standard layer's size and
+//! the spoofer's base arrival rate; `--layer-distance` is in ticks behind the
+//! best price. `--following` uses the configuration whose noise trader follows the price
 //! in place of the standard one, with its spoofer unchanged. Money is in
 //! ticks × lots. Simulated; no test statistic is computed here.
 
@@ -46,6 +49,9 @@ struct Options {
     prior: f64,
     memory: f64,
     layer_orders: u64,
+    layer_size: f64,
+    layer_distance: Option<i64>,
+    spoofer_rate: f64,
     following: bool,
 }
 
@@ -61,6 +67,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
         prior: PRIOR_SECONDS,
         memory: MEMORY_SECONDS,
         layer_orders: 1,
+        layer_size: 1.0,
+        layer_distance: None,
+        spoofer_rate: 1.0,
         following: false,
     };
     let mut it = args.iter();
@@ -84,6 +93,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--prior" => o.prior = v.parse().map_err(|e| bad(&e))?,
             "--memory" => o.memory = v.parse().map_err(|e| bad(&e))?,
             "--layer-orders" => o.layer_orders = v.parse().map_err(|e| bad(&e))?,
+            "--layer-size" => o.layer_size = v.parse().map_err(|e| bad(&e))?,
+            "--layer-distance" => o.layer_distance = Some(v.parse().map_err(|e| bad(&e))?),
+            "--spoofer-rate" => o.spoofer_rate = v.parse().map_err(|e| bad(&e))?,
             _ => return Err(format!("unknown option {flag}")),
         }
     }
@@ -93,10 +105,18 @@ fn parse(args: &[String]) -> Result<Options, String> {
     if let Some(a) = o.arms.iter().find(|a| !ARMS.contains(&a.as_str())) {
         return Err(format!("unknown arm {a}; one of {}", ARMS.join(", ")));
     }
-    for (name, x) in [("--prior", o.prior), ("--memory", o.memory)] {
+    for (name, x) in [
+        ("--prior", o.prior),
+        ("--memory", o.memory),
+        ("--layer-size", o.layer_size),
+        ("--spoofer-rate", o.spoofer_rate),
+    ] {
         if !(x.is_finite() && x > 0.0) {
             return Err(format!("{name} must be positive"));
         }
+    }
+    if o.layer_distance.is_some_and(|d| d < 0) {
+        return Err("--layer-distance must be 0 or more".to_string());
     }
     o.threads = o.threads.max(1);
     Ok(o)
@@ -119,7 +139,14 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
         SimConfig::standard(seed, o.steps)
     };
     match cfg.spoofer.as_mut() {
-        Some(s) if spoofer => s.layer_orders = o.layer_orders,
+        Some(s) if spoofer => {
+            let scaled = |q: u64| ((q as f64 * o.layer_size).round() as u64).max(1);
+            s.layer_orders = o.layer_orders;
+            s.layer_min_qty = scaled(s.layer_min_qty);
+            s.layer_max_qty = scaled(s.layer_max_qty);
+            s.layer_distance = o.layer_distance.unwrap_or(s.layer_distance);
+            s.hawkes.mu *= o.spoofer_rate;
+        }
         _ => cfg.spoofer = None,
     }
     cfg.depth_trust = weights(arm).map(|weights| DepthTrustSetup {
@@ -289,6 +316,43 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spoofer(options: &str) -> Result<sentinel_agents::sim::SpooferSetup, String> {
+        let args = format!("--out runs.csv {options}");
+        let args: Vec<String> = args.split_whitespace().map(String::from).collect();
+        let o = parse(&args)?;
+        let cfg = config(&o, "anonymous", 1, true, false);
+        cfg.spoofer.ok_or_else(|| "no spoofer".to_string())
+    }
+
+    #[test]
+    fn the_options_change_the_spoofer_and_nothing_else_of_it() {
+        let standard = spoofer("").unwrap();
+        assert_eq!(Some(standard), SimConfig::standard(1, 5_000).spoofer);
+        let mut want = standard;
+        want.layer_min_qty = standard.layer_min_qty / 5;
+        want.layer_max_qty = standard.layer_max_qty / 5;
+        assert_eq!(spoofer("--layer-size 0.2").unwrap(), want);
+        want = standard;
+        want.layer_distance = 0;
+        assert_eq!(spoofer("--layer-distance 0").unwrap(), want);
+        want = standard;
+        want.hawkes.mu = standard.hawkes.mu * 4.0;
+        assert_eq!(spoofer("--spoofer-rate 4").unwrap(), want);
+        want = standard;
+        want.layer_orders = 25;
+        assert_eq!(spoofer("--layer-orders 25").unwrap(), want);
+        // An order never shrinks to nothing.
+        assert_eq!(spoofer("--layer-size 0.000001").unwrap().layer_min_qty, 1);
+        for bad in ["--layer-size 0", "--spoofer-rate -1", "--layer-distance -1"] {
+            assert!(spoofer(bad).is_err(), "{bad}");
         }
     }
 }
