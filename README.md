@@ -139,7 +139,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 355 Rust tests (and two longer checks run by name) and 313 Python tests: unit, property-based, differential (the book
+- **Tests:** 355 Rust tests (and two longer checks run by name) and 328 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
