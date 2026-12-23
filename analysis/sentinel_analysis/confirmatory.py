@@ -395,7 +395,9 @@ def plot(result: dict, out: Path) -> None:
         right.errorbar(m, np.arange(len(names)) + up, xerr=[m - ci[:, 0], ci[:, 1] - m], fmt="o",
                        color=colour, ms=4.5, lw=2, label=label)
     right.axvline(0, color="#999999", lw=1, zorder=0)
-    right.set_yticks(range(len(names)), [SETTING_NAMES[n] for n in names])
+    labels = SETTING_NAMES if market == "standard" else {**SETTING_NAMES,
+                                                         "standard": "standard spoofer"}
+    right.set_yticks(range(len(names)), [labels[n] for n in names])
     right.set(ylim=(-0.6, len(names) - 0.4),
               xlabel="difference, ticks × lots per run (95 % interval over seeds)")
     right.set_title("Anonymous weights, spoofer on: left of 0 is better", fontsize=10, loc="left")

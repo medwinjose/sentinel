@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The comparisons of the depth weights in the market whose honest depth is informative, carried out
+  once as planned on 1,000 seeds: the weights lower the market maker's adverse selection against
+  reading depth in full and against ignoring it (`docs/informative-depth.md`,
+  `docs/evidence/confirmatory-informative.json`, `docs/evidence/confirmatory-informative-runs.csv`,
+  `docs/figures/confirmatory-informative.svg`).
 - The plan of the comparisons of the depth weights in the market whose honest depth is informative,
   fixed before its seeds are run (`docs/informative-depth.md`,
   `docs/evidence/preregistration-informative.json`, `confirmatory pilot --market informative`).

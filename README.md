@@ -10,8 +10,9 @@ SENTINEL has three parts: a matching engine with the replication, consensus and
 Byzantine-fault-tolerant ordering an exchange needs to survive faults; a study of real
 order-book data; and a simulated market with a spoofer, in which a trust-based defence is
 tested. All three have results, below, including the models that failed. **The main one: in
-simulation the defence cuts a spoofed market maker's adverse selection by about a third, but
-ignoring the depth of the book does better still.**
+simulation the defence cuts a spoofed market maker's adverse selection by about a third. Ignoring
+the depth of the book does better still where honest depth says little about the price, and worse
+where it says as much as in exchange data.**
 
 ## Problem
 
@@ -97,8 +98,9 @@ bootstrap intervals.
 
 | Question | Result |
 |---|---|
-| Is weighting depth by trust better than ignoring depth? | **No.** Ignoring depth is better: the weights leave 46.5 [41.1, 51.8] more adverse selection (300.8 against 254.3) |
-| Is it better than reading depth in full? | Yes: 141.0 [135.2, 147.0] less (300.8 against 441.8), lower in 939 of 1,000 seeds |
+| Is weighting depth by trust better than ignoring depth? | **Not in the standard market.** Ignoring depth is better: the weights leave 46.5 [41.1, 51.8] more adverse selection (300.8 against 254.3) |
+| And where honest depth foretells the price as well as in the Deribit data? | **Yes, there.** The weights leave 39.8 [37.6, 42.1] less than ignoring depth and 35.6 [33.7, 37.5] less than reading it in full (65.5 against 105.3 and 101.1), and still less than both when the layer is split. A second market with a [plan of its own](docs/informative-depth.md), 1,000 other seeds; amounts per run do not compare between the two |
+| Is it better than reading depth in full, in the standard market? | Yes: 141.0 [135.2, 147.0] less (300.8 against 441.8), lower in 939 of 1,000 seeds |
 | Does it cost the market maker anything without a spoofer? | Not measurably against reading depth in full: +1.3 [−0.9, 3.5], within the margin of 23 set beforehand |
 | What does it cost honest traders? | 15.9 % of the quantity they display is discounted, and 15.6 % without a spoofer |
 | What if the spoofer splits its layer into 25 orders? | Most of the gain goes: 31.3 [26.8, 36.1] less than reading depth in full |
@@ -107,7 +109,9 @@ bootstrap intervals.
 ![What the depth weights do for the market maker, in simulation](docs/figures/confirmatory.svg)
 
 Data: [confirmatory-runs.csv](docs/evidence/confirmatory-runs.csv). Every comparison, and the
-commands: [docs/confirmatory.md](docs/confirmatory.md).
+commands: [docs/confirmatory.md](docs/confirmatory.md); for the market with informative depth
+[docs/informative-depth.md](docs/informative-depth.md). The rows below the second are for the standard
+market.
 
 ### The exchange under faults
 
@@ -238,12 +242,12 @@ SENTINEL is in active development. Its research question: in a simulated limit o
 market maker reads displayed depth, does discounting each resting order by a trust score computed
 from an anonymous order-level feed (order ids, no owner ids) reduce the adverse selection that
 layering causes, and what does it cost honest liquidity providers? The
-[experiment](docs/confirmatory.md) answers it for a spoofer that does not adapt: yes against
-reading depth in full, no against ignoring it.
+experiments answer it for a spoofer that does not adapt: yes against reading depth in full; against
+ignoring it, [no](docs/confirmatory.md) where honest depth says little about the price and
+[yes](docs/informative-depth.md) where it says as much as in the Deribit data.
 
 Planned:
 
-- The same test in a market where honest depth is informative, as it is in the Deribit data.
 - A spoofer that adapts to the defence.
 - The Byzantine-fault-tolerant ordering over a network; today it runs in simulation.
 
@@ -251,9 +255,9 @@ Planned:
 
 - **The simulated market is not a real one.** It is not calibrated, its book is thin, and its
   spoofer harms the market maker without making a profit itself.
-- **The defence loses to not reading depth,** and its weights can be evaded. A layer
-  split into orders of honest size mostly escapes them, and they fail where honest orders are
-  cancelled as fast as spoofing ones.
+- **The defence pays only where honest depth is informative,** and its weights can be evaded. In the
+  standard market a layer split into orders of honest size mostly escapes them, and they fail where
+  honest orders are cancelled as fast as spoofing ones.
 - **The real data are twelve separate days of one instrument on one venue.** The market changed
   between the training and the test days.
 - **The exchange runs on one machine.** The consensus cluster has run over loopback TCP only and

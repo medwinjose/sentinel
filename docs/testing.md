@@ -18,10 +18,12 @@ put into the code or a specification on purpose, one at a time, to see whether a
   made-up runs with known differences, and its power against simulated tests; of 25 bugs planted
   in it, 21 were caught at once and four after further tests. Its [result](confirmatory.md) was
   recomputed with separately written code, and repeated with the Linux build, byte for byte.
-- **Informative depth.** The rate, sizes, distances, lifetimes and sides of the added resting orders
+- **Informative depth.** The [comparisons](informative-depth.md) in the market with informative depth
+  were recomputed with separately written code, and the Linux build gives the same runs byte for
+  byte. The rate, sizes, distances, lifetimes and sides of the added resting orders
   are checked against their laws, and that the other orders stay as they are without them; the
-  measure of how well depth foretells the price against hand-made books and counting pairs. 19 of
-  19 planted bugs are caught ([details](informative-depth.md)).
+  measure of how well depth foretells the price against hand-made books and counting pairs. All
+  19 bugs planted in the engine and 15 in the analysis are caught.
 - **Matching engine.** A differential test runs the order book beside a reference implementation
   that finds every match by a linear scan, on 1,000 random sequences of up to 200 orders and
   cancels and on a seeded run of 20,000 actions. After each action both must return the same

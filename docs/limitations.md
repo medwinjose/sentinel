@@ -10,9 +10,12 @@ criteria. The [README](../README.md#limitations) has the short version.
   horizon markout was −0.44 ticks per lot.
 - The reactions to the imbalance (θ = 0.5, ψ = 2 ticks) and the regime parameters (γ = 0.1;
   κ = 1.0, 1.0 and 0.05) are stated assumptions, not estimates.
-- The trust weights for displayed depth lose to ignoring depth in every setting tested, by 46.5
-  ticks × lots of adverse selection per run in the standard market and 156.2 when the layer is
-  split into 25 orders ([confirmatory.md](confirmatory.md)). They were tested against a spoofer
+- In the standard market the trust weights for displayed depth lose to ignoring depth in every
+  setting tested, by 46.5 ticks × lots of adverse selection per run, and by 156.2 when the layer is
+  split into 25 orders ([confirmatory.md](confirmatory.md)). They beat it in a market whose honest
+  depth is as informative as in the exchange data; the informed orders there stay 5 s on average, and
+  whether the weights keep the information of orders cancelled faster is not tested
+  ([informative-depth.md](informative-depth.md)). They were tested against a spoofer
   that does not adapt. They discount 15.6 % of honest displayed quantity even without a spoofer; a
   split layer keeps a mean weight of 0.59 on pilot seeds; and in the market whose honest orders
   live 0.59 s on average, as in the exchange data, layers are trusted more than honest orders

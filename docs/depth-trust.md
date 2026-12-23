@@ -5,7 +5,8 @@ defence studied here lets each resting order count only as far as it can be beli
 what an anonymous order-level feed shows. Everything on this page is simulated and
 describes: the first results below are on 20 pilot seeds, those of the detector on 40 others.
 **The test of the defence, on 1,000 fresh seeds, is in [confirmatory.md](confirmatory.md):** better
-than reading depth in full, worse than ignoring it.
+than reading depth in full, worse than ignoring it. In a market whose honest depth is informative it is
+better than both ([informative-depth.md](informative-depth.md)).
 
 ## The weight
 
