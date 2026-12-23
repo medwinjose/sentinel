@@ -641,14 +641,18 @@ fn run_settings(all: &[Options], tables: &Tables, path: &str) -> Result<(), Stri
             .iter()
             .find(|a| [SPOOFER_ID, ADAPTIVE_ID].contains(&a.agent_id));
         Ok(format!(
-            "{},{},{},{}",
+            "{},{},{},{},{},{}",
             o.name,
             run_row(j, &r)?,
             r.mm.as_ref().map_or(0.0, |mm| mm.mean_quote_displacement),
-            spoofer.map_or(0.0, |a| a.pnl(r.final_mid))
+            spoofer.map_or(0.0, |a| a.pnl(r.final_mid)),
+            spoofer.map_or(0.0, |a| a.pnl(r.price_discovery.final_value as f64)),
+            spoofer.map_or(0, |a| a.position)
         ))
     })?;
-    let header = format!("setting,{RUN_COLUMNS},quote_displacement,spoofer_pnl");
+    let header = format!(
+        "setting,{RUN_COLUMNS},quote_displacement,spoofer_pnl,spoofer_pnl_at_value,spoofer_position"
+    );
     write_lines(path, &header, rows)
 }
 
@@ -914,7 +918,12 @@ mod tests {
                 let i = lines[0].iter().position(|c| *c == column).unwrap();
                 lines[1][i].parse().unwrap()
             };
-            seen.push((under("quote_displacement"), under("spoofer_pnl")));
+            seen.push([
+                under("quote_displacement"),
+                under("spoofer_pnl"),
+                under("spoofer_pnl_at_value"),
+                under("spoofer_position"),
+            ]);
         }
         std::fs::remove_file(&path).unwrap();
         for (start, got) in [None, Some(table)].into_iter().zip(&seen) {
@@ -922,10 +931,14 @@ mod tests {
             cfg.adaptive_q_table = start;
             let r = run(&cfg);
             let learner = r.stats.agents.iter().find(|a| a.agent_id == ADAPTIVE_ID);
-            let want = (
+            let learner = learner.unwrap();
+            let at_value = learner.cash + learner.position * r.price_discovery.final_value;
+            let want = [
                 r.mm.as_ref().unwrap().mean_quote_displacement,
-                learner.unwrap().pnl(r.final_mid),
-            );
+                learner.pnl(r.final_mid),
+                at_value as f64,
+                learner.position as f64,
+            ];
             assert_eq!(*got, want);
         }
         assert_ne!(seen[0], seen[1]);
