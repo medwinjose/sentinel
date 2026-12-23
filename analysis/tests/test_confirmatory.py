@@ -232,6 +232,21 @@ def test_a_plan_without_approval_does_not_run(tmp_path, monkeypatch):
                     "--out", str(tmp_path / "o")])
 
 
+def test_the_figure_takes_each_setting_s_own_comparison_and_is_reproducible(tmp_path):
+    result = {"seeds": 1_000, "mean_adverse_selection": {"standard": {
+        s: dict.fromkeys(c.ARM_NAMES, 200.0) for s in ("with_spoofer", "without_spoofer")}}}
+    for family, keys in (("primary", c.PRIMARY), ("secondary", c.SECONDARY)):
+        result[family] = {n: {"mean": float(i), "interval": [i - 1.0, i + 1.0], "key": k}
+                          for i, (n, k) in enumerate(keys.items())}
+    for setting in c.SETTINGS:
+        for other in ("unweighted", "ignore"):
+            assert c.comparison(result, setting, other)["key"] == (setting, 1, "anonymous", other)
+    assert set(c.SETTING_NAMES) == set(c.SETTINGS)
+    c.plot(result, tmp_path / "a.svg")
+    c.plot(result, tmp_path / "b.svg")
+    assert (tmp_path / "a.svg").read_bytes() == (tmp_path / "b.svg").read_bytes()
+
+
 def test_simulated_runs_do_not_depend_on_the_chunks_and_settings_differ():
     try:
         binary = find_binary()

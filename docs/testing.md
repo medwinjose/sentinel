@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 477 Rust tests (and two longer checks run by name) and 397 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 477 Rust tests (and two longer checks run by name) and 398 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -16,7 +16,8 @@ put into the code or a specification on purpose, one at a time, to see whether a
   orders one by one, ties included; of 29 bugs planted in it, 27 were caught at once and two after
   a further test each. The analysis of the [planned experiment](preregistration.md) is tested on
   made-up runs with known differences, and its power against simulated tests; of 25 bugs planted
-  in it, 21 were caught at once and four after further tests.
+  in it, 21 were caught at once and four after further tests. Its [result](confirmatory.md) was
+  recomputed with separately written code, and repeated with the Linux build, byte for byte.
 - **Matching engine.** A differential test runs the order book beside a reference implementation
   that finds every match by a linear scan, on 1,000 random sequences of up to 200 orders and
   cancels and on a seeded run of 20,000 actions. After each action both must return the same

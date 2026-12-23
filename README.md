@@ -8,10 +8,10 @@ replicas fail or lie, and to study what happens when its traders do.**
 
 SENTINEL has three parts: a matching engine with the replication, consensus and
 Byzantine-fault-tolerant ordering an exchange needs to survive faults; a study of real
-order-book data; and a simulated market with a spoofer, in which a trust-based defence is to be
-tested. The first two have results, below, including the models that failed. **The main
-experiment, whether the defence helps, is [planned in full](docs/preregistration.md) and has not
-been run.**
+order-book data; and a simulated market with a spoofer, in which a trust-based defence is
+tested. All three have results, below, including the models that failed. **The main one: in
+simulation the defence cuts a spoofed market maker's adverse selection by about a third, but
+ignoring the depth of the book does better still.**
 
 ## Problem
 
@@ -82,11 +82,32 @@ cluster.
 | Fuzzing, and clients that flood or do not read | [fuzzing](docs/fuzzing.md) |
 | Agreement under crashes and under lying replicas; everything started at once | [consensus](docs/consensus.md) · [bft](docs/bft.md) · [cluster](docs/cluster.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
-| Agents, market maker, trust weights, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
+| Agents, market maker, trust weights and their test, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [confirmatory](docs/confirmatory.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [execution-schedules](docs/execution-schedules.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) · [exchange-latency](docs/exchange-latency.md) |
 
 ## Results
+
+### The defence against spoofing
+
+Simulation, not calibrated to data. Hypotheses, tests and limits were
+[published first](docs/preregistration.md); 1,000 seeds, every arm on the same ones. Adverse
+selection at 5 s in ticks × lots per run; paired t-tests with Holm's correction; brackets are 95 %
+bootstrap intervals.
+
+| Question | Result |
+|---|---|
+| Is weighting depth by trust better than ignoring depth? | **No.** Ignoring depth is better: the weights leave 46.5 [41.1, 51.8] more adverse selection (300.8 against 254.3) |
+| Is it better than reading depth in full? | Yes: 141.0 [135.2, 147.0] less (300.8 against 441.8), lower in 939 of 1,000 seeds |
+| Does it cost the market maker anything without a spoofer? | Not measurably against reading depth in full: +1.3 [−0.9, 3.5], within the margin of 23 set beforehand |
+| What does it cost honest traders? | 15.9 % of the quantity they display is discounted, and 15.6 % without a spoofer |
+| What if the spoofer splits its layer into 25 orders? | Most of the gain goes: 31.3 [26.8, 36.1] less than reading depth in full |
+| Would it help to know who owns each order, or to widen the spread instead? | Owner ids give no advantage (+5.8 [1.2, 10.4] against the anonymous weights). Widening the spread by a market-wide trust score is worse than no defence (+114.6 [108.9, 120.4]) |
+
+![What the depth weights do for the market maker, in simulation](docs/figures/confirmatory.svg)
+
+Data: [confirmatory-runs.csv](docs/evidence/confirmatory-runs.csv). Every comparison, and the
+commands: [docs/confirmatory.md](docs/confirmatory.md).
 
 ### The exchange under faults
 
@@ -150,7 +171,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 477 Rust tests (and two longer checks run by name) and 397 Python tests: unit, property-based, differential (the book
+- **Tests:** 477 Rust tests (and two longer checks run by name) and 398 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
@@ -220,19 +241,14 @@ The research question: in a simulated limit order book whose market maker reads 
 does discounting each resting order by a trust score computed from an anonymous order-level feed
 (order ids, no owner ids) reduce the adverse selection that layering causes, and what does it
 cost honest liquidity providers, compared with ignoring depth, reading depth unweighted, and
-widening the spread by a market-wide trust score? A score computed from owner ids will be
-reported beside it as an upper bound, not as the result. The hypotheses, tests, sample size and
-pass criteria were [written down](docs/preregistration.md) before the confirmatory runs, which
-have not been made yet; a tie with or a loss to ignoring depth will be reported in the same way
-as a win.
+widening the spread by a market-wide trust score? The [planned experiment](docs/confirmatory.md)
+answers it for a spoofer that does not adapt: yes against reading depth, no against ignoring it.
 
 Planned:
 
-1. The [pre-registered experiment](docs/preregistration.md) on 1,000 new seeds, then a spoofer
-   that adapts to the defence. On pilot seeds the weights remove about three quarters of what
-   ignoring depth removes, and ignoring depth does better. As a detector the anonymous score
-   flags 92 % of the standard spoofer's orders and 4.5 % of honest ones, but 14 % of a layer split
-   into 25 orders and 21 % of a patient spoofer's ([details](docs/depth-trust.md)).
+1. A spoofer that adapts to the defence, and a wider grid of settings. As a detector the anonymous
+   score flags 92 % of the standard spoofer's orders and 4.5 % of honest ones, but 14 % of a layer
+   split into 25 orders and 21 % of a patient spoofer's ([details](docs/depth-trust.md)).
 2. A page that collects every quantitative result. Pre-trade risk limits and a kill switch exist
    in the gateway ([docs/risk.md](docs/risk.md)) and are off until switched on.
 
@@ -240,8 +256,9 @@ Planned:
 
 - **The simulated market is not a real one.** It is not calibrated, its book is thin, and its
   spoofer harms the market maker without making a profit itself.
-- **The trust weights can be evaded.** A layer split into orders of honest size mostly escapes
-  them, and they fail where honest orders are cancelled as fast as spoofing ones.
+- **The defence loses to not reading depth,** and its weights can be evaded. A layer
+  split into orders of honest size mostly escapes them, and they fail where honest orders are
+  cancelled as fast as spoofing ones.
 - **The real data are twelve separate days of one instrument on one venue.** The market changed
   between the training and the test days.
 - **The exchange runs on one machine.** The consensus cluster has run over loopback TCP only and

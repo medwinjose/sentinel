@@ -2,9 +2,10 @@
 
 A market maker that reads the depth of the book acts on orders that are never meant to trade. The
 defence studied here lets each resting order count only as far as it can be believed, judged from
-what an anonymous order-level feed shows. Everything on this page is simulated and describes; the
-confirmatory experiment is [planned in full](preregistration.md) and has not been run. The first results below are on 20 pilot seeds, those of
-the detector on 40 others.
+what an anonymous order-level feed shows. Everything on this page is simulated and
+describes: the first results below are on 20 pilot seeds, those of the detector on 40 others.
+**The test of the defence, on 1,000 fresh seeds, is in [confirmatory.md](confirmatory.md):** better
+than reading depth in full, worse than ignoring it.
 
 ## The weight
 
@@ -34,7 +35,8 @@ The market maker leaves out its own orders, which it knows.
 Two scores run beside it for comparison: one that **ignores the size** of orders, because the
 standard layer is ten times the largest honest order and size alone would give it away; and one
 from **owner ids**, the share of an owner's quantity that ends up trading relative to the median
-owner. No trader on an anonymous venue has the second: it is an upper bound.
+owner. No trader on an anonymous venue has the second: it is an upper bound on what could be known,
+though not on the outcome, since for the market maker it does no better than the anonymous score.
 
 ## Does it tell layers from honest depth?
 
@@ -128,7 +130,8 @@ Weighting removes about three quarters of what ignoring depth removes, and does 
 the owners. **Ignoring depth is better still**, with and without the spoofer: in this market honest
 depth tells the market maker nothing it gains from, so a defence that lets it keep reading depth
 has nothing to win back. With the layer split into 25 orders the anonymous weights lower adverse
-selection by only 36.4.
+selection by only 36.4. The same comparisons on 1,000 fresh seeds:
+[confirmatory.md](confirmatory.md).
 
 ## Reproduce
 

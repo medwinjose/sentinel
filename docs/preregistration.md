@@ -5,6 +5,8 @@ seeds, margin and limits. The plan is
 [evidence/preregistration.json](evidence/preregistration.json); the command that carries it out
 refuses a plan that is not marked approved.
 
+**Results: [confirmatory.md](confirmatory.md).** The rest of this page is as published before the run.
+
 ## Question
 
 In a simulated limit order book whose market maker reads displayed depth, does discounting each

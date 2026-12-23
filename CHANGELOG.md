@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The confirmatory experiment on the depth weights, carried out once as planned on 1,000 seeds: the
+  weights lower the market maker's adverse selection against reading depth in full and lose to
+  ignoring depth (`docs/confirmatory.md`, `docs/evidence/confirmatory.json`,
+  `docs/evidence/confirmatory-runs.csv`, `docs/figures/confirmatory.svg`).
 - The plan of the confirmatory experiment on the depth weights, fixed before its seeds are run
   (`docs/preregistration.md`, `docs/evidence/preregistration.json`), and the program that carries it
   out and judges it (`sentinel_analysis.confirmatory`).

@@ -7,10 +7,11 @@ reading depth runs on the same seeds, with and without the spoofer. Simulated, n
 `pilot` runs reserved seeds, measures how much the paired differences spread and writes a plan:
 number of seeds, margin and limits, by rules fixed before it ran. `--confirm-seeds` asks for more
 seeds than the rule gives, never fewer. `run` carries out a plan on its
-own seeds and judges it. It refuses a plan that has not been approved.
+own seeds and judges it. It refuses a plan that has not been approved. `plot` draws the result.
 
     python -m sentinel_analysis.confirmatory pilot --plan PLAN.json --confirm-seeds 1000
     python -m sentinel_analysis.confirmatory run --plan PLAN.json --runs RUNS.csv --out RESULT.json
+    python -m sentinel_analysis.confirmatory plot --json RESULT.json --out FIGURE.svg
 
 Needs the engine's `depth-trust` binary (`cargo build --release -p sentinel-agents`).
 """
@@ -302,6 +303,79 @@ def write(path: Path, result: dict) -> None:
     path.write_text(json.dumps(rounded(result), indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
+ARM_NAMES = {"widening": "widens its spread\nby market-wide trust",
+             "unweighted": "reads depth in full", "owner": "weights depth,\nowner ids",
+             "anonymous": "weights depth,\nanonymous", "ignore": "ignores depth"}
+SETTING_NAMES = {"standard": "standard", "split_layer": "layer in 25 orders",
+                 "noise_leans_less": "noise trader leans less",
+                 "noise_leans_more": "noise trader leans more",
+                 "maker_leans_less": "market maker leans less",
+                 "maker_leans_more": "market maker leans more"}
+
+
+def comparison(result: dict, setting: str, other: str) -> dict:
+    """The comparison of the anonymous weights with another arm, spoofer on."""
+    for family, keys in (("primary", PRIMARY), ("secondary", SECONDARY)):
+        for name, key in keys.items():
+            if key == (setting, 1, "anonymous", other):
+                return result[family][name]
+    raise KeyError((setting, other))
+
+
+def plot(result: dict, out: Path) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update({"svg.hashsalt": "confirmatory", "text.color": "#191919",
+                         "axes.labelcolor": "#666666", "xtick.color": "#666666",
+                         "axes.edgecolor": "#cccccc"})
+    fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.6), width_ratios=[1, 1.15])
+    means_ = result["mean_adverse_selection"]["standard"]
+    for i, arm in enumerate(reversed(ARM_NAMES)):
+        on, off = means_["with_spoofer"][arm], means_["without_spoofer"][arm]
+        left.plot([off, on], [i, i], color="#cccccc", lw=2, zorder=1)
+        left.plot(off, i, "o", mfc="white", mec="#666666", mew=1.6, ms=8,
+                  label="without the spoofer" if i == 0 else None)
+        left.plot(on, i, "o", color="#191919", ms=8, label="with it" if i == 0 else None)
+        left.annotate(f"{off:.0f}", (off, i), (-9, 0), textcoords="offset points", ha="right",
+                      va="center", fontsize=8)
+        left.annotate(f"{on:.0f}", (on, i), (9, 0), textcoords="offset points", va="center",
+                      fontsize=8)
+    left.set_yticks(range(len(ARM_NAMES)), list(reversed(ARM_NAMES.values())))
+    left.set(xlim=(0, 1.1 * max(means_["with_spoofer"].values())),
+             ylim=(-0.6, len(ARM_NAMES) - 0.4),
+             xlabel="mean adverse selection at 5 s, ticks × lots per run")
+    left.set_title("Standard market, by what the market maker does", fontsize=10, loc="left")
+    names = list(reversed(SETTING_NAMES))
+    for other, label, colour, up in (
+            ("unweighted", "against reading depth in full", "#257de0", 0.13),
+            ("ignore", "against ignoring depth", "#f47230", -0.13)):
+        c = [comparison(result, n, other) for n in names]
+        m = np.array([x["mean"] for x in c])
+        ci = np.array([x["interval"] for x in c])
+        right.errorbar(m, np.arange(len(names)) + up, xerr=[m - ci[:, 0], ci[:, 1] - m], fmt="o",
+                       color=colour, ms=4.5, lw=2, label=label)
+    right.axvline(0, color="#999999", lw=1, zorder=0)
+    right.set_yticks(range(len(names)), [SETTING_NAMES[n] for n in names])
+    right.set(ylim=(-0.6, len(names) - 0.4),
+              xlabel="difference, ticks × lots per run (95 % interval over seeds)")
+    right.set_title("Anonymous weights, spoofer on: left of 0 is better", fontsize=10, loc="left")
+    for ax in (left, right):
+        ax.spines[["top", "right", "left"]].set_visible(False)
+        ax.tick_params(axis="y", length=0, labelcolor="#191919")
+        ax.grid(axis="x", color="#eeeeee")
+        ax.set_axisbelow(True)
+        ax.legend(frameon=False, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16),
+                  ncols=2)
+    fig.suptitle(f"What the depth weights do for the market maker (simulation, {result['seeds']:,} "
+                 "seeds)", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(out, metadata={"Date": None})
+    plt.close(fig)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -315,7 +389,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--plan", type=Path, required=True)
     r.add_argument("--runs", type=Path, required=True)
     r.add_argument("--out", type=Path, required=True)
+    f = sub.add_parser("plot", help="draw a result")
+    f.add_argument("--json", type=Path, required=True)
+    f.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
+    if a.command == "plot":
+        plot(json.loads(a.json.read_text(encoding="utf-8")), a.out)
+        return 0
     if a.command == "pilot":
         runs, costs = simulate(find_binary(), a.first_seed, a.seeds)
         write(a.plan, make_plan(runs, costs, a.confirm_from, a.confirm_seeds))
