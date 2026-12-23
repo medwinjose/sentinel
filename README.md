@@ -246,10 +246,13 @@ answers it for a spoofer that does not adapt: yes against reading depth, no agai
 
 Planned:
 
-1. A spoofer that adapts to the defence, and a wider grid of settings. As a detector the anonymous
+1. The same test in a market where honest depth is worth reading. In the simulated market it tells
+   the market maker nothing it gains from, which favours ignoring it; in the Deribit data the
+   imbalance at the best prices does help to predict the next move.
+2. A spoofer that adapts to the defence, and a wider grid of settings. As a detector the anonymous
    score flags 92 % of the standard spoofer's orders and 4.5 % of honest ones, but 14 % of a layer
    split into 25 orders and 21 % of a patient spoofer's ([details](docs/depth-trust.md)).
-2. A page that collects every quantitative result. Pre-trade risk limits and a kill switch exist
+3. A page that collects every quantitative result. Pre-trade risk limits and a kill switch exist
    in the gateway ([docs/risk.md](docs/risk.md)) and are off until switched on.
 
 ## Limitations

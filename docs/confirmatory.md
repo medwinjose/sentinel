@@ -89,7 +89,7 @@ than reading depth in full and 55.9 less than ignoring it, in ticks × lots, sim
 
 - A market maker that must read depth is better off weighting it, against this spoofer. One that
   can leave depth alone should, in this market. Whether the weights pay where honest depth carries
-  information is not tested here.
+  information is not tested here; that test is planned.
 - The market is not calibrated to data, and the spoofer does not adapt to the defence. Splitting
   its layer already takes away most of the gain.
 - With 1,000 seeds very small differences are found; the sizes matter more than the p-values.
