@@ -401,8 +401,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 - The level-2 reconstruction left out negative sizes inside a snapshot without counting them in its
-  quality report. The book itself was right, and the files used so far hold none in the two days
-  checked again.
+  quality report. The book itself was right.
 - A client that never read its reports stopped the leader of a cluster for good, and a gateway for
   up to a second at a time. A thread per client now writes to it, and one that reads too slowly is
   disconnected.
