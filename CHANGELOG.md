@@ -436,6 +436,8 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- On Windows, a virus scanner that had one of its files open for a moment could stop a gateway or a
+  node ("access is denied"); such a file is now waited for, up to two seconds.
 - A client that sent orders without pause made a cluster elect new leaders with no fault, in every
   run on one laptop. A snapshot is now built from a second copy of the state instead of being
   encoded on the protocol thread, the log is written by the thread that syncs it, and a client's

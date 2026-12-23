@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub trait Storage {
     /// Names of the files present, in no particular order.
@@ -60,7 +62,7 @@ impl DirStorage {
         if !self.open.contains_key(name) {
             let path = self.dir.join(name);
             let created = !path.exists();
-            let f = OpenOptions::new().create(true).append(true).open(&path)?;
+            let f = when_free(|| OpenOptions::new().create(true).append(true).open(&path))?;
             if created {
                 sync_dir(&self.dir)?;
             }
@@ -70,6 +72,30 @@ impl DirStorage {
             .get_mut(name)
             .ok_or_else(|| io::Error::other("file handle missing"))
     }
+}
+
+/// How long a file that another program has open is waited for.
+const BUSY: Duration = Duration::from_secs(2);
+
+/// Windows refuses to open, replace or remove a file that another program
+/// (a virus scanner, a backup) has open at that moment; such programs let go
+/// again soon. Elsewhere, and for any other error, there is one attempt.
+fn when_free<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let started = Instant::now();
+    loop {
+        match attempt() {
+            Err(e) if cfg!(windows) && is_busy(&e) && started.elapsed() < BUSY => {
+                thread::sleep(Duration::from_millis(2));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Access denied, a sharing violation or a locked region, in Windows' own
+/// numbers.
+fn is_busy(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
 #[cfg(unix)]
@@ -110,7 +136,8 @@ impl Storage for DirStorage {
 
     fn truncate(&mut self, name: &str, len: u64) -> io::Result<()> {
         self.open.remove(name);
-        let f = OpenOptions::new().write(true).open(self.dir.join(name))?;
+        let path = self.dir.join(name);
+        let f = when_free(|| OpenOptions::new().write(true).open(&path))?;
         f.set_len(len)?;
         f.sync_all()
     }
@@ -119,17 +146,19 @@ impl Storage for DirStorage {
         self.open.remove(name);
         let tmp = self.dir.join(format!("{name}.tmp"));
         {
-            let mut f = File::create(&tmp)?;
+            let mut f = when_free(|| File::create(&tmp))?;
             f.write_all(bytes)?;
             f.sync_all()?;
         }
-        fs::rename(&tmp, self.dir.join(name))?;
+        let path = self.dir.join(name);
+        when_free(|| fs::rename(&tmp, &path))?;
         sync_dir(&self.dir)
     }
 
     fn remove(&mut self, name: &str) -> io::Result<()> {
         self.open.remove(name);
-        match fs::remove_file(self.dir.join(name)) {
+        let path = self.dir.join(name);
+        match when_free(|| fs::remove_file(&path)) {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
             r => r,
         }
@@ -263,5 +292,51 @@ impl Storage for MemStorage {
     fn remove(&mut self, name: &str) -> io::Result<()> {
         self.files.remove(name);
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Another program that has a file open for a moment, as a virus scanner
+    /// does, does not stop the log: the file is waited for.
+    #[test]
+    fn a_file_another_program_has_open_is_waited_for() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("sentinel-busy-{}", std::process::id()));
+        let mut s = DirStorage::open(&dir).unwrap();
+        s.write_atomic("base", b"old").unwrap();
+        s.append("log", b"record").unwrap();
+        // Others may read it, not write, replace or remove it.
+        let hold = |name: &str| {
+            let mut open = std::fs::OpenOptions::new();
+            let file = open.read(true).share_mode(1).open(dir.join(name)).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                drop(file);
+            })
+        };
+        let other = hold("base");
+        s.write_atomic("base", b"new").unwrap();
+        other.join().unwrap();
+        assert_eq!(s.read("base").unwrap(), b"new");
+        s.close("log");
+        for step in ["append", "truncate", "remove"] {
+            let other = hold("log");
+            match step {
+                "append" => s.append("log", b"s").unwrap(),
+                "truncate" => s.truncate("log", 3).unwrap(),
+                _ => s.remove("log").unwrap(),
+            }
+            s.close("log");
+            other.join().unwrap();
+        }
+        assert_eq!(s.list().unwrap(), ["base"]);
+        // A file that is not there is no reason to wait.
+        let started = Instant::now();
+        assert!(s.truncate("log", 1).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
