@@ -1,6 +1,6 @@
-//! Measures the Byzantine-fault-tolerant ordering against the crash-fault
-//! tolerant sequencer, both in their seeded simulations on one thread,
-//! with no faults and a fixed network delay:
+//! Measures the Byzantine-fault-tolerant ordering. The first three modes run
+//! seeded simulations on one thread with no faults and a fixed network
+//! delay, the second of them the crash-fault-tolerant sequencer:
 //!
 //! bft_bench overhead [--n N] [--runs R] [--delay MS]
 //!     the BFT protocol: messages and bytes between replicas per request,
@@ -11,35 +11,51 @@
 //! bft_bench view-change [--n N] [--runs R] [--delay MS]
 //!     with a silent primary: the time from the first view change a correct
 //!     replica starts to the time every correct replica is in a new view;
+//! bft_bench network [--n N] [--runs R] [--clients C] [--window W] [--requests Q]
+//!     replicas and clients over loopback TCP, every record on the disk
+//!     before it is said: requests answered per second and the time from
+//!     sending a request to its accepted result. The orders are those of
+//!     `consensus_bench throughput`, for a comparison on one machine;
 //! bft_bench crypto
 //!     Ed25519 signing and verification and SHA-256 of 1 KiB, per call.
 //!
 //! Prints CSV with a header line. Build with --release.
 
+use std::net::TcpListener;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sentinel_bft::crypto::{sha256, Keypair};
+use sentinel_bft::keys;
+use sentinel_bft::net::{run_client, ClientConfig, Node, NodeConfig};
+use sentinel_bft::replica::ReplicaConfig;
 use sentinel_bft::sim::{run, Behaviour, SimConfig};
 use sentinel_gateway::consensus_sim;
+use sentinel_gateway::protocol::{Request, SIDE_ASK, SIDE_BID};
 
 struct Args {
     mode: String,
     n: u32,
     runs: u64,
     delay: u64,
+    clients: u32,
+    window: u64,
+    requests: u64,
 }
 
 fn parse() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mode = it
         .next()
-        .ok_or("mode: overhead, raft, view-change or crypto")?;
+        .ok_or("mode: overhead, raft, view-change, network or crypto")?;
     let mut a = Args {
         mode,
         n: 4,
         runs: 10,
         delay: 5,
+        clients: 4,
+        window: 16,
+        requests: 5_000,
     };
     while let Some(flag) = it.next() {
         let v = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -47,6 +63,9 @@ fn parse() -> Result<Args, String> {
             "--n" => a.n = v.parse().map_err(|e| format!("--n: {e}"))?,
             "--runs" => a.runs = v.parse().map_err(|e| format!("--runs: {e}"))?,
             "--delay" => a.delay = v.parse().map_err(|e| format!("--delay: {e}"))?,
+            "--clients" => a.clients = v.parse().map_err(|e| format!("--clients: {e}"))?,
+            "--window" => a.window = v.parse().map_err(|e| format!("--window: {e}"))?,
+            "--requests" => a.requests = v.parse().map_err(|e| format!("--requests: {e}"))?,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -56,6 +75,96 @@ fn parse() -> Result<Args, String> {
 fn median(v: &mut [u64]) -> u64 {
     v.sort_unstable();
     v.get(v.len() / 2).copied().unwrap_or(0)
+}
+
+/// One run over loopback TCP; the line of the table.
+fn network(a: &Args, run: u64) -> std::io::Result<String> {
+    let dir = std::env::temp_dir().join(format!("sentinel-bft-bench-{}-{run}", std::process::id()));
+    let of_keys = dir.join("keys");
+    let verifier = keys::create(&of_keys, a.n, a.clients)?;
+    let mut listeners = Vec::new();
+    let mut addrs = Vec::new();
+    for _ in 0..a.n {
+        let l = TcpListener::bind("127.0.0.1:0")?;
+        addrs.push(l.local_addr()?);
+        listeners.push(l);
+    }
+    let mut nodes = Vec::new();
+    for (id, l) in (0..).zip(listeners) {
+        let mut replica = ReplicaConfig::new(id, verifier.clone());
+        replica.replies_kept = replica.replies_kept.max(a.window as usize);
+        let cfg = NodeConfig {
+            replica,
+            key: keys::secret(&of_keys, "replica", id)?,
+            addrs: addrs.clone(),
+            dir: dir.join(format!("replica{id}")),
+            audit: None,
+            liar: None,
+        };
+        nodes.push(Node::start(cfg, Some(l))?);
+    }
+    let started = Instant::now();
+    let mut clients = Vec::new();
+    for id in 0..a.clients {
+        let cfg = ClientConfig {
+            id,
+            key: keys::secret(&of_keys, "client", id)?,
+            verifier: verifier.clone(),
+            addrs: addrs.clone(),
+            window: a.window,
+            requests: a.requests,
+            resend_ms: 1_000,
+            limit: Duration::from_secs(600),
+        };
+        clients.push(std::thread::spawn(move || {
+            let mut last = started.elapsed();
+            let c = run_client(cfg, order, |_| last = started.elapsed())?;
+            let times: Vec<u64> = c.accepted().values().map(|(_, ms)| *ms).collect();
+            Ok::<_, std::io::Error>((times, last))
+        }));
+    }
+    let mut times = Vec::new();
+    let mut end = Duration::ZERO;
+    for c in clients {
+        let (t, last) = c
+            .join()
+            .map_err(|_| std::io::Error::other("a client failed"))??;
+        times.extend(t);
+        end = end.max(last);
+    }
+    let status = nodes.first().map(Node::status).unwrap_or_default();
+    for n in nodes {
+        n.stop()?;
+    }
+    std::fs::remove_dir_all(&dir)?;
+    let mid = median(&mut times);
+    let p99 = times.get(times.len() * 99 / 100).copied().unwrap_or(0);
+    let n = times.len();
+    Ok(format!(
+        "{},{run},{},{},{n},{:.2},{:.0},{mid},{p99},{},{},{}",
+        a.n,
+        a.clients,
+        a.window,
+        end.as_secs_f64(),
+        n as f64 / end.as_secs_f64(),
+        status.executed,
+        status.syncs + status.renewals,
+        status.view,
+    ))
+}
+
+/// The orders of `consensus_bench`.
+fn order(i: u64) -> Request {
+    Request::NewOrder {
+        cl_ord_id: i,
+        side: if i.is_multiple_of(2) {
+            SIDE_BID
+        } else {
+            SIDE_ASK
+        },
+        price: 100 + (i % 5) as i64 - 2,
+        quantity: 1 + i % 3,
+    }
 }
 
 fn main() -> ExitCode {
@@ -142,6 +251,21 @@ fn main() -> ExitCode {
                     all.saturating_sub(first),
                     r.passed()
                 );
+            }
+        }
+        "network" => {
+            println!(
+                "n,run,clients,window,answered,seconds,per_second,median_ms,p99_ms,\
+                 batches,disk_waits,view"
+            );
+            for r in 1..=a.runs {
+                match network(&a, r) {
+                    Ok(line) => println!("{line}"),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
             }
         }
         "crypto" => {

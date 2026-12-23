@@ -10,4 +10,5 @@ workspace = true
 [dependencies]
 sentinel-gateway = { path = "../gateway" }
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "fast", "zeroize"] }
+getrandom = "0.4.3"
 sha2 = "0.10.9"
