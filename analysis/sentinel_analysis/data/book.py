@@ -82,7 +82,6 @@ class BookReconstructor:
         self._ask_heap: list[int] = []
         self._cur_local: int | None = None
         self._prev_local: int | None = None
-        self._last_delta_local: int | None = None
         self._max_ts = 0
         self._cur_ts = 0
         self._last_top: tuple[int, int, int, int] | None = None
@@ -144,10 +143,11 @@ class BookReconstructor:
                 self._snap_rows += 1
                 if amount[i] > 0:
                     (self._snap_bids if is_bid[i] else self._snap_asks)[price2[i]] = amount[i]
+                elif amount[i] < 0:
+                    c.negative_amounts += 1
                 self._prev_local = loc
                 continue
             self._prev_local = loc
-            self._last_delta_local = loc
             t = ts[i]
             if t < self._max_ts:
                 reg = self._max_ts - t

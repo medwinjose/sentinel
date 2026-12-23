@@ -162,6 +162,15 @@ def test_exchange_time_regression_and_absent_delete_are_counted():
     assert rec.counters.deletes_of_absent_level == 1
 
 
+def test_negative_sizes_are_counted_and_never_enter_the_book():
+    rec = BookReconstructor(gap_us=GAP)
+    feed(rec, [(1, 1, True, True, 99, 5), (1, 1, True, True, 98, -3), (1, 1, True, False, 101, 5)])
+    feed(rec, [(2, 2, False, False, 102, -4)])
+    rec.finish()
+    assert rec.counters.negative_amounts == 2
+    assert rec.bids == {99: 5} and rec.asks == {101: 5}
+
+
 def test_empty_side_and_snapshot_replaces_book():
     rec = BookReconstructor(gap_us=GAP)
     feed(rec, [(1, 1, True, True, 99, 5)])
