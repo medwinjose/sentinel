@@ -114,6 +114,9 @@ pub struct SimConfig {
     pub behaviour: Behaviour,
     pub clients: u32,
     pub requests_per_client: u64,
+    /// Every how many of its requests a client confirms its reports (0:
+    /// never).
+    pub confirm_every: u64,
     /// Requests a client has outstanding, at most.
     pub window: u64,
     pub resend_ms: u64,
@@ -151,6 +154,7 @@ impl SimConfig {
             behaviour,
             clients: 4,
             requests_per_client: 150,
+            confirm_every: 0,
             window: 4,
             resend_ms: 300,
             delay_ms: (1, 20),
@@ -607,8 +611,11 @@ impl Sim {
 
     // -------------------------------------------------------------- clients
 
-    fn make_request(rng: &mut Rng, seq: u64) -> Request {
-        if seq > 3 && rng.chance(0.2) {
+    fn make_request(rng: &mut Rng, seq: u64, confirm_every: u64) -> Request {
+        if confirm_every > 0 && seq.is_multiple_of(confirm_every) {
+            // Each request has an answer, so there are this many reports.
+            Request::Confirm { through: seq - 1 }
+        } else if seq > 3 && rng.chance(0.2) {
             Request::Cancel {
                 cl_ord_id: rng.range(1, seq - 1),
             }
@@ -641,7 +648,8 @@ impl Sim {
             else {
                 continue;
             };
-            let reqs = client.poll(now, |seq| Self::make_request(rng, seq));
+            let every = self.cfg.confirm_every;
+            let reqs = client.poll(now, |seq| Self::make_request(rng, seq, every));
             for req in reqs {
                 for r in 0..self.cfg.n {
                     self.net(

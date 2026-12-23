@@ -3,7 +3,8 @@
 //! leader has not applied, drops reports it has, and keeps the connection
 //! alive. A process that starts again under the same client id does not know
 //! its next request number: it asks for it with its first logon and is sent
-//! every report again.
+//! every report again that it had not confirmed. The session confirms what
+//! earlier calls returned, every [`CONFIRM_EVERY`] reports.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
@@ -12,8 +13,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::client::{put_first, CONFIRM_EVERY};
 use crate::machine::Wire;
-use crate::protocol::{ClientMessage, FrameBuffer, ServerMessage};
+use crate::protocol::{ClientMessage, FrameBuffer, LogoutReason, ServerMessage};
 use crate::snapshot::MAX_COUNTER;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,16 @@ pub struct Session<Q, R> {
     /// answered.
     next_seq: Option<u64>,
     last_received: u64,
+    /// The last report confirmed, and after how many more the next
+    /// confirmation goes out by itself (0: never).
+    confirmed: u64,
+    pub confirm_every: u64,
+    /// The server stopped this client because it had confirmed too little:
+    /// the next logon confirms what earlier calls returned, ahead of the
+    /// requests to be sent again.
+    pub confirm_first: bool,
+    /// Reports the server had forgotten before this client asked for them.
+    pub missed: u64,
     /// Requests not known to be applied.
     sent: BTreeMap<u64, Q>,
     /// Requests made before the next number was known.
@@ -51,6 +63,10 @@ impl<Q: Wire, R: Wire> Session<Q, R> {
             heartbeat_ms,
             next_seq: None,
             last_received: 0,
+            confirmed: 0,
+            confirm_every: CONFIRM_EVERY,
+            confirm_first: false,
+            missed: 0,
             sent: BTreeMap::new(),
             early: Vec::new(),
             frames: FrameBuffer::default(),
@@ -108,6 +124,8 @@ impl<Q: Wire, R: Wire> Session<Q, R> {
         self.frames.push(bytes);
         self.last_rx = now;
         let (mut events, mut out) = (Vec::new(), Vec::new());
+        // What earlier calls returned.
+        let taken = self.last_received;
         loop {
             let msg = match self.frames.next_frame() {
                 Ok(Some(c)) => ServerMessage::<R>::decode(&c),
@@ -118,6 +136,13 @@ impl<Q: Wire, R: Wire> Session<Q, R> {
                 Ok(ServerMessage::LogonAck { next_expected, .. }) => {
                     self.sent = self.sent.split_off(&next_expected);
                     self.next_seq.get_or_insert(next_expected);
+                    if std::mem::take(&mut self.confirm_first) {
+                        if let Some(request) = Q::confirm(taken) {
+                            self.confirmed = taken;
+                            let next = put_first(&mut self.sent, next_expected, request);
+                            self.next_seq = Some(next);
+                        }
+                    }
                     self.up = true;
                     for (&seq, &request) in &self.sent {
                         out.extend(ClientMessage::App { seq, request }.encode());
@@ -131,12 +156,26 @@ impl<Q: Wire, R: Wire> Session<Q, R> {
                 Ok(ServerMessage::App { seq, report }) => {
                     if seq == self.last_received + 1 {
                         self.last_received = seq;
-                        events.push(Event::Report(report));
+                        match report.as_confirmed() {
+                            Some((_, n)) => self.sent = self.sent.split_off(&(n + 1)),
+                            None => events.push(Event::Report(report)),
+                        }
                     }
                 }
                 Ok(ServerMessage::Heartbeat) => {}
-                Ok(ServerMessage::Logout { leader_port, .. }) => {
+                Ok(ServerMessage::Logout {
+                    reason,
+                    leader_port,
+                    first_report,
+                }) => {
                     self.up = false;
+                    self.confirm_first |=
+                        reason == LogoutReason::Unconfirmed && self.confirm_every > 0;
+                    if first_report > self.last_received + 1 {
+                        self.missed += first_report - 1 - self.last_received;
+                        self.last_received = first_report - 1;
+                        self.confirmed = self.last_received;
+                    }
                     events.push(Event::Down((leader_port > 0).then_some(leader_port)));
                     break;
                 }
@@ -145,6 +184,12 @@ impl<Q: Wire, R: Wire> Session<Q, R> {
                     events.push(Event::Down(None));
                     break;
                 }
+            }
+        }
+        if self.up && self.confirm_every > 0 && taken >= self.confirmed + self.confirm_every {
+            if let Some(request) = Q::confirm(taken) {
+                self.confirmed = taken;
+                out.extend(self.send(request, now));
             }
         }
         (events, out)

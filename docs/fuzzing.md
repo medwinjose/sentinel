@@ -62,8 +62,7 @@ The last two cannot be found by these targets, which use no sockets.
   more than 16 MiB gets the rest at its next logon.
 - **What remains.** A client next to a flooding one is served, but behind up to 64 pieces of the
   other's input: with many flooding clients or a slow disk its answers take long, and a heartbeat
-  interval of a second can run out. Reports per client are kept without a limit, because a client
-  may ask for all of them. A node accepts any number of connections on the port for its peers.
+  interval of a second can run out. A node accepts any number of connections on the port for its peers.
 - **Elections under a flood.** Enough input used to load the nodes of a cluster so much that they
   elected a new leader, which closes every client's connection: in 14 of 60 runs with the log
   synced on the protocol thread, in 10 of 14 with an unoptimised build on 2 processors, and, under

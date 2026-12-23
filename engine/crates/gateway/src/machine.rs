@@ -23,6 +23,26 @@ pub trait Wire: Copy + Debug + PartialEq + Eq + Send + Sync + 'static {
     fn size(code: u8) -> Option<usize>;
     /// Reads a body whose size was checked.
     fn read(code: u8, r: &mut Reader) -> Result<Self, DecodeError>;
+
+    /// Among requests: the one by which a client confirms that it has stored
+    /// its reports up to number `through`, which the sessions then forget.
+    /// `None` for a machine whose sessions keep every report.
+    fn confirm(_through: u64) -> Option<Self> {
+        None
+    }
+    /// The number in such a request; `None` for any other.
+    fn confirms(&self) -> Option<u64> {
+        None
+    }
+    /// Among reports: the answer to it, that the reports up to `through`
+    /// are forgotten and that it was the client's request `request`.
+    fn confirmed(_through: u64, _request: u64) -> Option<Self> {
+        None
+    }
+    /// The two numbers in such a report; `None` for any other.
+    fn as_confirmed(&self) -> Option<(u64, u64)> {
+        None
+    }
 }
 
 /// A deterministic state machine: the state after a request depends on the

@@ -139,7 +139,7 @@ fn a_gateway_rebuilt_from_its_state_continues_identically() {
     assert_eq!(rebuilt.encode_state(), live.encode_state());
     // The limits did their work along the way.
     let rejects = (1..=CLIENTS)
-        .flat_map(|c| live.journal(c).iter())
+        .flat_map(|c| live.journal(c))
         .filter(|r| {
             matches!(
                 r,

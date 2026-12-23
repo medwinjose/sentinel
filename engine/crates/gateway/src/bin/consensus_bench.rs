@@ -78,7 +78,9 @@ struct Args {
 
 fn parse() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    let mode = it.next().ok_or("give failover, throughput or latency")?;
+    let mode = it
+        .next()
+        .ok_or("give failover, throughput, latency or flood")?;
     let mut a = Args {
         mode,
         nodes: 3,
@@ -215,6 +217,7 @@ fn exchange(c: &mut Client, first: u64, n: u64) -> Result<(), String> {
 
 /// Sends orders, each cancelled 200 orders later, as fast as the node takes
 /// them, until told to stop or cut off; a second thread reads the reports.
+/// It has no use for them and confirms whatever there is every 64 orders.
 fn flood_client(addr: SocketAddr, id: u32, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     const REST: u64 = 200;
     let mut s = TcpStream::connect(addr)?;
@@ -253,6 +256,9 @@ fn flood_client(addr: SocketAddr, id: u32, stop: Arc<AtomicBool>) -> std::io::Re
                 bytes.extend(ClientMsg::App { seq, request }.encode());
             }
         }
+        seq += 1;
+        let request = Request::Confirm { through: u64::MAX };
+        bytes.extend(ClientMsg::App { seq, request }.encode());
         if s.write_all(&bytes).is_err() {
             break;
         }
@@ -277,7 +283,7 @@ fn newest_snapshot(dir: &std::path::Path) -> (u64, u64) {
 }
 
 fn flood(a: &Args) -> Result<(), String> {
-    println!("nodes,run,elections,longest_step_ms,committed,snapshot,snapshot_bytes,slowest_answer_ms,cut_off");
+    println!("nodes,run,elections,longest_step_ms,committed,snapshot,snapshot_bytes,early_bytes,slowest_answer_ms,cut_off");
     let (mut lost, mut longest) = (0, 0);
     for run in 1..=a.runs {
         let dirs = Dirs::new(&format!("d{run}"), a.nodes).map_err(|e| e.to_string())?;
@@ -302,7 +308,13 @@ fn flood(a: &Args) -> Result<(), String> {
             .collect();
         let started = Instant::now();
         let (mut slowest, mut cut_off, mut id) = (Duration::ZERO, 0, 0);
+        // The size of the newest snapshot a third into the run.
+        let mut early = 0;
         while started.elapsed() < Duration::from_secs(a.seconds) {
+            if early == 0 && started.elapsed() * 3 >= Duration::from_secs(a.seconds) {
+                let sizes = dirs.0.iter().map(|d| newest_snapshot(d));
+                early = sizes.max().map_or(0, |s| s.1);
+            }
             id += 1;
             let sent = Instant::now();
             // An error is a lost connection: the node leads no more.
@@ -332,7 +344,7 @@ fn flood(a: &Args) -> Result<(), String> {
             .max()
             .unwrap_or((0, 0));
         println!(
-            "{},{run},{},{step},{commit},{index},{bytes},{:.1},{cut_off}",
+            "{},{run},{},{step},{commit},{index},{bytes},{early},{:.1},{cut_off}",
             a.nodes,
             now - term,
             slowest.as_secs_f64() * 1e3

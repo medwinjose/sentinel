@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 509 Rust tests (and two longer checks run by name) and 472 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 521 Rust tests (one of them for Windows only, and two longer checks run by name) and 472 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -70,6 +70,15 @@ put into the code or a specification on purpose, one at a time, to see whether a
   that of a gateway fed the recovered requests; under the policy that syncs every batch, no
   acknowledged request was lost. Each of 9 bugs planted in the checks, the sync, the snapshots
   and the order of logging and sending made a test fail ([details](durability.md)).
+- **Bounded state.** Confirmed reports are gone from memory, state and snapshots and later ones are
+  replayed; a client that never confirms is stopped at the limit without losing anything and goes on
+  after confirming; an order id is never accepted twice, inside the window of ids kept or below it.
+  From a copy of the files after every change that snapshots and the removal of old segments make,
+  with the newest snapshot intact or damaged, no acknowledged request is lost. The separate exchange
+  model agrees on 16,000 random requests with confirmations and old ids, and 600 fault runs of the
+  replicated sequencer with confirming clients pass every check. Of 46 bugs planted in these rules
+  45 made a test fail, three only after further tests; the other changes nothing, because a second
+  check refuses the same states ([details](durability.md#a-long-run)).
 - **Pre-trade risk checks.** Each of the seven checks accepts at its limit and refuses one unit
   beyond it. A reference written apart from the exchange decided every request of 20 seeds × 5 000
   random requests (all seven refusals at least 50 times) from the reports alone, and positions,

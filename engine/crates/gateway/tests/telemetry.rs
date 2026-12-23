@@ -187,6 +187,7 @@ fn note(seen: &mut Seen, r: &Report) -> bool {
         }
         Report::CancelAck { .. } => ("cancel_ack", true),
         Report::KillState { .. } => ("kill_state", true),
+        Report::Confirmed { .. } => ("confirmed", true),
     };
     *seen.reports.entry(kind).or_default() += 1;
     ends
@@ -274,6 +275,7 @@ fn every_server_metric_equals_what_the_clients_counted() {
             Request::Replace { .. } => "replace",
             Request::Kill { .. } => "kill",
             Request::Resume { .. } => "resume",
+            Request::Confirm { .. } => unreachable!("not sent here"),
         };
         *seen.requests.entry(kind).or_default() += 1;
         clients[who].send(r).unwrap();

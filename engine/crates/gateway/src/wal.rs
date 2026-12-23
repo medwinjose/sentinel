@@ -2,7 +2,7 @@
 //! in checksummed records spread over segment files.
 //!
 //! A segment `wal-<first sequence number, 20 digits>.log` is a 16-byte header
-//! (magic `SNTLWAL2`, the sequence number of its first record, u64) followed by
+//! (magic `SNTLWAL3`, the sequence number of its first record, u64) followed by
 //! records. A record is a 20-byte header — payload length (u32), sequence
 //! number (u64), CRC-32 of those 12 bytes (u32), CRC-32 of the payload (u32) —
 //! then the payload: the term in which the record was created (u64), the
@@ -27,7 +27,7 @@ use crate::machine::Wire;
 use crate::protocol::{content, ClientMessage, Request, MAX_FRAME};
 use crate::storage::Storage;
 
-const SEG_MAGIC: [u8; 8] = *b"SNTLWAL2";
+const SEG_MAGIC: [u8; 8] = *b"SNTLWAL3";
 pub const SEG_HEADER: usize = 16;
 pub const REC_HEADER: usize = 20;
 /// Payload sizes: the term and the client id, plus a request frame's content

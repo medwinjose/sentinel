@@ -158,7 +158,7 @@ fn order(cl_ord_id: u64, price: i64) -> Request {
 }
 
 fn segment(first: u64, records: &[Record]) -> Vec<u8> {
-    let mut b = b"SNTLWAL2".to_vec();
+    let mut b = b"SNTLWAL3".to_vec();
     b.extend_from_slice(&first.to_le_bytes());
     for r in records {
         b.extend(encode_record(r));
@@ -274,10 +274,11 @@ fn a_state_whose_counters_could_overflow_is_refused() {
     // would be given out again.
     assert_eq!(with(0, 1), Err("resting order newer than the state"));
     assert_eq!(with(16, 1), Err("resting order newer than the state"));
-    // The request counter of the risk checks follows the used ids; the
+    // The request counter of the risk checks follows the used ids (one
+    // client: its id, the lowest id allowed, a count and two ids); the
     // position and next request number follow it.
     let used = ORDERS + 2 * ORDER;
-    let requests = used + 8 + 2 * 12;
+    let requests = used + 8 + (4 + 8 + 8 + 2 * 8);
     assert_eq!(with(requests, u64::MAX), Err("counter out of range"));
 }
 

@@ -89,6 +89,10 @@ fn client_msg() -> impl Strategy<Value = ClientMsg> {
             seq,
             request: Request::Resume { target }
         }),
+        (any::<u64>(), any::<u64>()).prop_map(|(seq, through)| ClientMsg::App {
+            seq,
+            request: Request::Confirm { through }
+        }),
         Just(ClientMsg::Heartbeat),
         Just(ClientMsg::Logout),
     ]
@@ -159,11 +163,20 @@ fn server_msg() -> impl Strategy<Value = ServerMsg> {
                     quantity
                 }
             }),
-        Just(ServerMsg::Heartbeat),
-        (logout_reason(), any::<u16>()).prop_map(|(reason, leader_port)| ServerMsg::Logout {
-            reason,
-            leader_port
+        (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(|(seq, through, request)| {
+            ServerMsg::App {
+                seq,
+                report: Report::Confirmed { through, request },
+            }
         }),
+        Just(ServerMsg::Heartbeat),
+        (logout_reason(), any::<u16>(), any::<u64>()).prop_map(
+            |(reason, leader_port, first_report)| ServerMsg::Logout {
+                reason,
+                leader_port,
+                first_report
+            }
+        ),
     ]
 }
 
@@ -230,8 +243,8 @@ fn malformed_frames_are_named() {
         heartbeat_ms: 1000,
     }
     .encode();
-    // Version 1, before the not-the-leader logout, is no longer accepted.
-    for v in [0u8, 1, 2, 4] {
+    // Earlier versions are no longer accepted, later ones not yet.
+    for v in [0u8, 1, 2, 3, 5] {
         let mut bad_version = content(&logon).to_vec();
         bad_version[0] = v;
         assert_eq!(
@@ -263,6 +276,7 @@ fn malformed_frames_are_named() {
     let mut logout = ServerMsg::Logout {
         reason: LogoutReason::Timeout,
         leader_port: 0,
+        first_report: 0,
     }
     .encode();
     logout[4] = 99;
@@ -378,7 +392,7 @@ fn layouts_are_fixed() {
             quantity: 5,
         },
     };
-    let mut want = vec![35, 0, 3, 0x02];
+    let mut want = vec![35, 0, 4, 0x02];
     want.extend_from_slice(&7u64.to_le_bytes());
     want.extend_from_slice(&9u64.to_le_bytes());
     want.push(0);
@@ -389,9 +403,11 @@ fn layouts_are_fixed() {
     let m = ServerMsg::Logout {
         reason: LogoutReason::NotLeader,
         leader_port: 7002,
+        first_report: 0,
     };
-    let mut want = vec![6, 0, 3, 0x87, 8, 0];
+    let mut want = vec![14, 0, 4, 0x87, 8, 0];
     want.extend_from_slice(&7002u16.to_le_bytes());
+    want.extend_from_slice(&[0; 8]);
     assert_eq!(m.encode(), want);
     assert_eq!(ServerMsg::decode(content(&want)), Ok(m));
 }

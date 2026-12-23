@@ -2,7 +2,7 @@
 //! write-ahead log.
 //!
 //! A snapshot `snap-<sequence number, 20 digits>.bin` holds the gateway's
-//! state after that log record: magic `SNTLSNP2`, the sequence number (u64),
+//! state after that log record: magic `SNTLSNP3`, the sequence number (u64),
 //! the payload length (u64), the payload's CRC-32 (u32), then the payload,
 //! the canonical encoding of [`Gateway::encode_state`]. It is written to a
 //! temporary file, synced and renamed, after the log has been synced, so it
@@ -11,15 +11,23 @@
 //! Recovery takes the newest snapshot that checks out (newer ones that do
 //! not are skipped and reported), then applies every later record of the log
 //! in order through the gateway, which rebuilds the book, the order maps and
-//! each session's request number and report journal.
+//! each session's request number and reports.
+//!
+//! The two newest snapshots are kept, and the log from the older one on:
+//! after each snapshot the segments behind the older one are removed. If the
+//! newest snapshot does not check out, the older one and the log still give
+//! the state. A log whose first records are gone is accepted only behind a
+//! snapshot that covers them.
 
 use std::io;
 
 use crate::gateway::{Gateway, GatewayConfig};
 use crate::storage::Storage;
-use crate::wal::{corrupt, crc32, scan, LogScan, Record, SyncPolicy, Torn, Wal, WalError, MAX_SEQ};
+use crate::wal::{
+    corrupt, crc32, scan_any, LogScan, Record, SyncPolicy, Torn, Wal, WalError, MAX_SEQ,
+};
 
-const SNAP_MAGIC: [u8; 8] = *b"SNTLSNP2";
+const SNAP_MAGIC: [u8; 8] = *b"SNTLSNP3";
 const SNAP_HEADER: usize = 28;
 /// Snapshots kept: the newest and the one before it.
 pub(crate) const SNAPSHOTS_KEPT: usize = 2;
@@ -255,9 +263,19 @@ pub fn recover<S: Storage>(
         None => (0, Gateway::new(gw_cfg, Default::default())),
     };
     let mut replayed = 0u64;
-    let scan: LogScan = scan(&storage, &mut |rec| {
+    let missing = |first: u64| {
+        corrupt(
+            "log",
+            0,
+            format!("it starts at record {first}, and the newest usable snapshot covers {from}"),
+        )
+    };
+    let scan: LogScan = scan_any(&storage, &mut |rec| {
         if rec.seq <= from {
             return Ok(());
+        }
+        if rec.seq > from + replayed + 1 {
+            return Err(missing(rec.seq));
         }
         if let Some(request) = rec.request {
             gw.apply_logged(rec.client, rec.client_seq, request)
@@ -266,6 +284,9 @@ pub fn recover<S: Storage>(
         replayed += 1;
         Ok(())
     })?;
+    if let Some((_, first, _)) = scan.segments.first().filter(|s| s.1 > from + 1) {
+        return Err(missing(*first));
+    }
     let last = scan.next_seq - 1;
     if last < from {
         let file = scan
@@ -335,7 +356,8 @@ impl<S: Storage> Durable<S> {
     }
 
     /// Syncs the log, writes a snapshot of the gateway's state after the
-    /// last appended record, and removes all but the newest snapshots.
+    /// last appended record, and removes all but the two newest snapshots and
+    /// the log segments behind the older of them.
     pub fn snapshot(&mut self, gw: &Gateway) -> io::Result<()> {
         self.wal.sync()?;
         let seq = self.wal.next_seq() - 1;
@@ -349,8 +371,13 @@ impl<S: Storage> Durable<S> {
             .collect();
         snaps.sort();
         let old = snaps.len().saturating_sub(SNAPSHOTS_KEPT);
+        let oldest_kept = snaps.get(old).map_or(0, |s| s.0);
+        let covered = snaps.len() - old == SNAPSHOTS_KEPT;
         for (_, name) in snaps.into_iter().take(old) {
             storage.remove(&name)?;
+        }
+        if covered {
+            self.wal.remove_through(oldest_kept)?;
         }
         self.since_snapshot = 0;
         Ok(())

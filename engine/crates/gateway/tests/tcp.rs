@@ -125,7 +125,9 @@ fn model(log: &[(u32, Request)]) -> HashMap<u32, Vec<Report>> {
             }
         };
         match req {
-            Request::Kill { .. } | Request::Resume { .. } => unreachable!("not generated"),
+            Request::Kill { .. } | Request::Resume { .. } | Request::Confirm { .. } => {
+                unreachable!("not generated")
+            }
             Request::NewOrder {
                 cl_ord_id,
                 side,
@@ -472,6 +474,7 @@ fn a_sequence_gap_over_tcp_ends_the_session() {
         Some(ServerMsg::Logout {
             reason: LogoutReason::SequenceGap,
             leader_port: 0,
+            first_report: 0,
         })
     );
     assert!(a.recv(T).is_err(), "connection closed");

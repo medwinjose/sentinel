@@ -6,6 +6,7 @@
 //! consensus_campaign [--nodes N] [--seeds FIRST..LAST] [--requests R]
 //!                    [--policy always|every16|never] [--threads T]
 //!                    [--skew S] [--resend-all P] [--no-history-check]
+//!                    [--confirm-every R]
 //!                    [--deferred-sync]
 //!                    [--subscribers F] [--replicas R] [--hash-every K]
 //!
@@ -39,6 +40,7 @@ struct Args {
     threads: usize,
     skew: f64,
     resend_all: f64,
+    confirm_every: u64,
     check_history: bool,
     deferred_sync: bool,
     subscribers: u32,
@@ -56,6 +58,7 @@ fn parse() -> Result<Args, String> {
         threads: thread::available_parallelism().map_or(1, |n| n.get()),
         skew: 0.0,
         resend_all: 0.0,
+        confirm_every: 0,
         check_history: true,
         deferred_sync: false,
         subscribers: 0,
@@ -91,6 +94,7 @@ fn parse() -> Result<Args, String> {
                     .ok_or(format!("--skew takes a number in [0, 1), not {value}"))?
             }
             "--requests" => a.requests = number(&value)?,
+            "--confirm-every" => a.confirm_every = number(&value)?,
             "--subscribers" => a.subscribers = number(&value)? as u32,
             "--replicas" => a.replicas = number(&value)? as u32,
             "--hash-every" => a.hash_every = number(&value)?.max(1),
@@ -175,6 +179,7 @@ fn main() -> ExitCode {
                 cfg.policy = args.policy;
                 cfg.clock_skew = args.skew;
                 cfg.resend_all = args.resend_all;
+                cfg.confirm_every = args.confirm_every;
                 cfg.check_history = args.check_history;
                 cfg.deferred_sync = args.deferred_sync;
                 cfg.observers.subscribers = args.subscribers;

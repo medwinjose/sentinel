@@ -26,7 +26,7 @@ use crate::snapshot::{
     decode_snapshot_bytes, encode_snapshot, state_bytes_hash, state_hash, Durable,
 };
 use crate::storage::Storage;
-use crate::wal::{crc32, decode_record, encode_record, scan, Record, WalError};
+use crate::wal::{corrupt, crc32, decode_record, encode_record, scan_any, Record, WalError};
 
 pub const FRAME_HEADER: usize = 9;
 /// Largest frame body accepted (a state transfer carries the whole state).
@@ -189,7 +189,7 @@ pub fn encode_records(records: &[Record]) -> Vec<u8> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// Applies record `at` changed: a new order or replace with one more
-    /// lot, a cancel of another order id.
+    /// lot, a cancel of another order id, a confirmation of one report less.
     Misapply { at: u64 },
 }
 
@@ -219,6 +219,9 @@ fn misapplied(request: Request) -> Request {
             new_cl_ord_id,
             price,
             quantity: quantity.saturating_add(1),
+        },
+        Request::Confirm { through } => Request::Confirm {
+            through: through.saturating_sub(1),
         },
         other @ (Request::Kill { .. } | Request::Resume { .. }) => other,
     }
@@ -828,12 +831,18 @@ impl<S: Storage> Sequencer<S> {
     }
 
     /// The log's records from `from` on, in frames of at most
-    /// [`RESEND_CHUNK`] records.
+    /// [`RESEND_CHUNK`] records; an error if some of them are no longer in
+    /// the log.
     pub fn log_from(&self, from: u64) -> Result<Vec<Vec<u8>>, WalError> {
+        let first = self.durable.wal().first_seq();
+        if from < first {
+            let what = format!("records before {first} are in a snapshot, {from} was asked for");
+            return Err(corrupt("log", 0, what));
+        }
         let mut frames = Vec::new();
         let mut chunk = Vec::new();
         let mut count = 0;
-        scan(self.durable.wal().storage(), &mut |rec| {
+        scan_any(self.durable.wal().storage(), &mut |rec| {
             if rec.seq >= from {
                 chunk.extend(encode_record(&rec));
                 count += 1;
@@ -918,7 +927,8 @@ impl<L: ReplicaLink, F: FnMut(u64, &mut Vec<u8>)> ReplicaLink for CorruptingLink
 
 /// Where a replica's missing records come from.
 pub trait Source {
-    /// The records from `from` on, encoded, in frames of a bounded size.
+    /// The records from `from` on, encoded, in frames of a bounded size; an
+    /// error if they are not all there.
     fn log_from(&self, from: u64) -> Result<Vec<Vec<u8>>, WalError>;
 }
 
@@ -1021,7 +1031,13 @@ impl<L: Source> ReplicaSet<L> {
                             self.send_or_down(to, ToReplica::Records(f).encode());
                         }
                     }
-                    Err(_) => self.events.push(Event::NoSource { replica: to }),
+                    // Not in the log any more: another replica's state has
+                    // them. With no other replica, that is reported.
+                    Err(_) => {
+                        let (a, e) = self.monitor.on_up(to, Rejoin::StateTransfer);
+                        self.events.extend(e);
+                        queue.extend(a);
+                    }
                 },
             }
         }

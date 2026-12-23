@@ -14,11 +14,11 @@ handle credentials.
   only processes on the same machine can connect. It has no authentication: any local process can
   log on as any client id, including the operator id that may kill and resume other clients when
   per-client risk limits are configured ([docs/risk.md](docs/risk.md); the limits are off by
-  default). Its per-client records are held in memory without a bound, so a
-  local client can exhaust memory by sending requests for long enough; what one connection can
+  default). It keeps up to 200,000 reports for each client id
+  ever used, so a local client can exhaust memory by using many ids; what one connection can
   have waiting, in either direction, is bounded, and the code that reads bytes from clients,
   peers and files is fuzzed ([docs/fuzzing.md](docs/fuzzing.md)). With `--wal DIR` it writes a log of every applied
-  request and snapshots of its state to DIR, without a bound on their size; the files are
+  request and snapshots of its state to DIR, and removes what two snapshots cover; the files are
   checksummed against accidental corruption but neither encrypted nor authenticated, so anyone
   who can write to DIR can change the state the gateway recovers
   ([docs/durability.md](docs/durability.md)). With `--feed` it opens a second port, under the same

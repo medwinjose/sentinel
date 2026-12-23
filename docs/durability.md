@@ -51,7 +51,7 @@ new segment or snapshot relies on the file system's own metadata journal.
 
 All integers are little-endian. CRC-32 is the IEEE polynomial (reflected 0xEDB88320).
 
-**Segments** `wal-<first sequence number, 20 digits>.log`: a 16-byte header (magic `SNTLWAL2`, the
+**Segments** `wal-<first sequence number, 20 digits>.log`: a 16-byte header (magic `SNTLWAL3`, the
 sequence number of the segment's first record as u64), then records. A new segment starts when the
 current one reaches 64 MiB.
 
@@ -72,16 +72,21 @@ replicated log must replace), remove whole segments whose records a snapshot cov
 (`Wal::remove_through`), and restart an empty log at a given number (`Wal::reset`); each leaves the
 segments durable.
 
-**Snapshots** `snap-<sequence number, 20 digits>.bin`: magic `SNTLSNP2`, the sequence number of the
+**Snapshots** `snap-<sequence number, 20 digits>.bin`: magic `SNTLSNP3`, the sequence number of the
 last record the snapshot covers (u64), the payload length (u64), the payload's CRC-32 (u32), then
 the payload. The payload is a canonical encoding of the gateway's state: the order and match id
 counters and the logical clock; every resting order in priority order (bids from the best price,
-then asks; id, client, client order id, side, price, remaining quantity, timestamp); every client
-order id ever used, in ascending order; the risk state (the request counter, the last trade
+then asks; id, client, client order id, side, price, remaining quantity, timestamp); per client the
+largest 1,024 client order ids used and the lowest one still allowed; the risk state (the request counter, the last trade
 price and, per client with anything to remember, its position, kill mark and rate entries;
 [risk.md](risk.md)); and for each client with any request or report, its next
-expected request number and its report journal. A snapshot is written to a temporary file,
-synced and renamed. The two newest snapshots are kept.
+expected request number, how many of its reports are forgotten and the reports it has not confirmed
+([protocol.md](protocol.md#sessions)). A snapshot is written to a temporary file, synced and
+renamed.
+
+**Removal.** The two newest snapshots are kept, and the log from the older one on: after each
+snapshot, older snapshots are removed and then the segments that hold only records the older one
+covers. If the newest snapshot does not check out, the older one and the log still give the state.
 
 ## Recovery
 
@@ -98,8 +103,8 @@ is an error that names the file and byte offset, and nothing is applied:
 
 - a header or payload checksum that fails on complete bytes, including in the last record;
 - a sequence number out of order, or a segment that does not start where the previous one ended;
-- a missing segment, or a log that does not start at record 1 (a replicated node's log may start
-  later, after records a snapshot covers: `wal::scan_any`);
+- a missing segment, or a log that starts after the record that follows the snapshot used (after
+  record 1 without one): an empty exchange is never made up from a log whose start is gone;
 - a log that ends before the snapshot's sequence number;
 - a request whose client request number is not the next one for its session.
 
@@ -125,8 +130,13 @@ how many of their bytes are durable and can build the files a crash would leave.
 - **Corruption.** One bit is flipped at each of the 8,508 byte positions of a 150-record log in
   5 segments, one position at a time. Every flip is an error that names the file. A missing first
   or middle segment, a skipped sequence number, a wrong client request number, and a log shorter
-  than the snapshot are each an error. A corrupt newest snapshot falls back to the older one, two
-  corrupt snapshots fall back to the log from its start, and with neither the recovery fails.
+  than the snapshot are each an error. A corrupt newest snapshot falls back to the older one, and
+  with two corrupt snapshots and the start of the log removed the recovery fails.
+- **Removal.** Three clients trade and confirm their reports for 600 requests with a snapshot every
+  60 and segments of 1 KiB, and the files are copied after each of the changes made to them
+  (`cargo test -p sentinel-gateway --test bounded`). From every copy, with nothing, one byte or all
+  of what was not synced, the state recovered is that after a whole number of records, and no
+  record whose reports were sent is missing; the same with the newest snapshot damaged as well.
 - **Crashes.** The test runs 20 seeds of 2,000 requests from 4 clients, under each policy
   (`always`, `every:16`, `never`), with snapshots every 150 to 400 records. Each run is cut at a
   seeded point and three crash images are built: everything written (a process crash), only the
@@ -179,13 +189,37 @@ cargo build --release -p sentinel-gateway --bin wal_throughput
 ./target/release/wal_throughput --dir <empty or new directory> --policy always --batch 16 --records 20000
 ```
 
+## A long run
+
+`long_run` sends requests of 8 clients through logged-on sessions of one gateway with its log on
+real files (policy `never`, a snapshot every 100,000 requests); the clients trade with each other,
+keep at most 40 orders each open and confirm every 1,000 reports. It looks at the live heap, the
+newest snapshot and the files 2,000 times and gives the largest values in each tenth. Release build,
+Windows 11, the laptop above:
+
+| Requests | Heap | Newest snapshot | Files on disk |
+| --- | --- | --- | --- |
+| 1st and 2nd million | 0.68 MB | 298 KB | 70.6 MB |
+| 9th and 10th million | 0.68 MB | 316 KB | 71.6 MB |
+| 19th and 20th million | 0.68 MB | 285 KB | 73.1 MB |
+| 1 million, no confirmations | 118 MB | 68.6 MB | 189 MB |
+
+The heap doubles for a moment while a snapshot is written (at most 1.52 MB). The files are one
+segment of 64 MiB, which goes when a snapshot covers all of it, and the records since; how much of a
+segment is left when the older snapshot passes its end moves slowly, and so does the largest value.
+The recovery at the end took 0.09 s.
+
+```
+cargo run --release -p sentinel-gateway --bin long_run -- --dir <empty or new directory> --requests 20000000
+```
+
 ## Limits
 
-- A single gateway does not compact its log: the log grows without bound, and recovery reads it
-  from the first record. Nodes of the replicated sequencer compact theirs after a snapshot
-  (docs/consensus.md).
-- A snapshot holds every report journal and every used client order id, so it grows with the
-  history. It is written by the core thread, which does nothing else meanwhile.
+- A client that never confirms its reports has up to 200,000 of them kept, in memory and in every
+  snapshot. The number of clients is not limited either: a client id that was once used keeps an
+  entry with its last ids and its unconfirmed reports.
+- A snapshot of a gateway that runs alone is written by the core thread, which does nothing else
+  meanwhile.
 - The market-data feed's state is not recovered: a restart closes every connection, and feed
   subscribers start again with a snapshot. The gateway's counters are not recovered.
 - The log files are neither encrypted nor authenticated against deliberate change. The checksums

@@ -65,6 +65,7 @@ fn logout(reason: LogoutReason) -> ServerMsg {
     ServerMsg::Logout {
         reason,
         leader_port: 0,
+        first_report: 0,
     }
 }
 

@@ -449,6 +449,19 @@ fn every_behaviour_keeps_agreement_and_convicts_provable_faults() {
     }
 }
 
+/// The replicas forget confirmed reports at the same request: their states
+/// go on agreeing, through view changes and a wrong state.
+#[test]
+fn replicas_agree_when_clients_confirm_their_reports() {
+    for b in [Behaviour::None, Behaviour::Silent, Behaviour::CorruptState] {
+        let mut cfg = short(12, 4, b);
+        cfg.confirm_every = 5;
+        let r = run(cfg);
+        assert!(r.passed(), "{}: {:?}", b.name(), r.violations);
+        assert_eq!((r.answered, r.requests), (120, 120), "{}", b.name());
+    }
+}
+
 #[test]
 fn seven_replicas_tolerate_two_faulty_ones() {
     for b in [Behaviour::EquivocatingPrimary, Behaviour::CorruptState] {

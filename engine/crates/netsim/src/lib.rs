@@ -295,7 +295,14 @@ impl NetVenue {
         let delay_state = cfg.exchange_delay.as_ref().map_or(0, |d| d.seed);
         let mut v = Self {
             cfg,
-            gateway: Gateway::new(GatewayConfig::default(), Core::new()),
+            // The agents of a simulation do not confirm their reports.
+            gateway: Gateway::new(
+                GatewayConfig {
+                    max_unconfirmed: usize::MAX,
+                    ..GatewayConfig::default()
+                },
+                Core::new(),
+            ),
             publisher: Publisher::new(DEFAULT_RING),
             clients: Vec::with_capacity(CLIENTS),
             queue: BTreeMap::new(),
@@ -862,7 +869,7 @@ impl Client {
                 self.set_left(cl_ord_id, 0);
                 None
             }
-            Report::KillState { .. } => None,
+            Report::KillState { .. } | Report::Confirmed { .. } => None,
         }
     }
 

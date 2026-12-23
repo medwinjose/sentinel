@@ -374,7 +374,8 @@ fn a_leader_that_loses_its_leadership_rolls_back_and_sends_nothing_uncommitted()
         after,
         vec![ServerMsg::Logout {
             reason: LogoutReason::NotLeader,
-            leader_port: 7002
+            leader_port: 7002,
+            first_report: 0
         }],
         "only the redirect leaves the old leader"
     );
@@ -515,7 +516,8 @@ fn a_follower_redirects_a_client_to_the_leader() {
         msgs,
         vec![ServerMsg::Logout {
             reason: LogoutReason::NotLeader,
-            leader_port: 7001
+            leader_port: 7001,
+            first_report: 0
         }]
     );
     assert!(net
@@ -1264,7 +1266,8 @@ fn a_leader_refuses_a_logon_only_once_a_majority_confirms_that_it_leads() {
         sent,
         vec![ServerMsg::Logout {
             reason: LogoutReason::BadLogon,
-            leader_port: 0
+            leader_port: 0,
+            first_report: 0
         }]
     );
     assert_eq!(net.released.len(), before + 2, "then the connection closes");

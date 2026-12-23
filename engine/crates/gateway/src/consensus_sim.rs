@@ -81,6 +81,9 @@ pub struct SimConfig {
     /// the gateway must ignore as duplicates); otherwise it resends from
     /// the number the server expects.
     pub resend_all: f64,
+    /// Reports a client takes before it confirms them, with one of its
+    /// requests; 0: never.
+    pub confirm_every: u64,
     /// The nodes hand their syncs to the simulated disk and go on; each
     /// finishes after a delay drawn from `sync_ms`, or from
     /// `sync_stall_ms` with probability `sync_stall`. Off: a sync takes no
@@ -123,6 +126,7 @@ impl SimConfig {
             check_history: true,
             history_limit: 5_000_000,
             resend_all: 0.0,
+            confirm_every: 0,
             deferred_sync: false,
             sync_ms: (1, 10),
             sync_stall_ms: (200, 600),
@@ -323,6 +327,8 @@ struct Client {
     next_ord: u64,
     acked: Vec<u64>,
     reports: Vec<Report>,
+    /// Reports it has confirmed.
+    confirmed: u64,
     /// Per request number − 1: the request, the event that first sent it
     /// and the event at which its answer arrived.
     ops: Vec<(Request, u64, Option<u64>)>,
@@ -392,6 +398,7 @@ fn is_answer(r: &Report) -> bool {
             | Report::Reject { .. }
             | Report::CancelAck { .. }
             | Report::KillState { .. }
+            | Report::Confirmed { .. }
     )
 }
 
@@ -456,6 +463,7 @@ impl Sim {
                 next_ord: 1,
                 acked: Vec::new(),
                 reports: Vec::new(),
+                confirmed: 0,
                 ops: Vec::new(),
             })
             .collect();
@@ -938,7 +946,15 @@ impl Sim {
             && c.next_seq - 1 < quota
             && c.next_seq - 1 - c.answered < self.cfg.window
         {
-            let request = self.new_request(k);
+            let c = &self.clients[k];
+            let have = c.reports.len() as u64;
+            let every = self.cfg.confirm_every;
+            let request = if every > 0 && have >= c.confirmed + every {
+                self.clients[k].confirmed = have;
+                Request::Confirm { through: have }
+            } else {
+                self.new_request(k)
+            };
             let pace = self.clients[k]
                 .rng
                 .range(self.cfg.pace_ms.0, self.cfg.pace_ms.1);
@@ -1049,6 +1065,7 @@ impl Sim {
             ServerMsg::Logout {
                 reason,
                 leader_port,
+                ..
             } => match reason {
                 LogoutReason::NotLeader => {
                     let c = &mut self.clients[k];
@@ -1505,11 +1522,16 @@ impl Sim {
                     &got[..got.len().min(5)]
                 ));
             }
-            let journal = reference.journal(c.id);
+            // Every report was compared with the model above; here those the
+            // server still has.
+            let last = reference.session(c.id).map_or(0, |s| s.1);
             let n = c.reports.len();
-            if n > journal.len() || c.reports[..] != journal[..n] {
+            let kept = reference.reports_after(c.id, 0);
+            let same =
+                |(i, r): (u64, Report)| c.reports.get(i as usize - 1).is_none_or(|x| *x == r);
+            if n as u64 > last || !kept.into_iter().all(same) {
                 let mut what = format!("client {} received reports not in the log", c.id);
-                let _ = write!(what, " ({} received, {} in the log)", n, journal.len());
+                let _ = write!(what, " ({n} received, {last} in the log)");
                 self.report.violations.push(what);
             }
             if !c.done(self.cfg.requests_per_client) {

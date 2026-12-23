@@ -68,7 +68,7 @@ impl Executor {
                 *quantity += 1;
             }
         }
-        let before = self.gw.journal(r.client).len();
+        let before = self.gw.session(r.client).map_or(0, |(_, last)| last);
         if self
             .gw
             .apply_logged(r.client, r.client_seq, request)
@@ -76,12 +76,10 @@ impl Executor {
         {
             return Applied::Skipped;
         }
-        let result = self
-            .gw
-            .journal(r.client)
-            .get(before..)
-            .map(<[Report]>::to_vec)
-            .unwrap_or_default();
+        // Nobody follows a replica's market data.
+        let _ = self.gw.exchange_mut().take_market_data();
+        let new = self.gw.reports_after(r.client, before);
+        let result: Vec<Report> = new.map(|(_, report)| report).collect();
         let m = self.replies.entry(r.client).or_default();
         m.insert(r.client_seq, result.clone());
         while m.len() > self.keep {

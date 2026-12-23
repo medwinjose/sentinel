@@ -106,9 +106,13 @@ records, one run for the other intervals):
 | 3 | loopback TCP | 13,498 | 95,799 to 97,450 | 203,141 |
 | 5 | loopback TCP | 11,900 | 76,765 to 79,671 | 145,913 |
 
-The checkpoint dominates: each hash encodes the whole state, and the state includes every
-client's report journal, which grows with the log. A checkpoint therefore costs more as the log
-grows, and checking more often lowers throughput in proportion.
+The checkpoint dominates: each hash encodes the whole state, and in these runs the state includes
+every report to every client, because the clients do not confirm them
+([protocol.md](protocol.md#sessions)). A checkpoint therefore costs more as the log grows, and
+checking more often lowers throughput in proportion. With confirmations the state stays small.
+
+A replica that needs records the log no longer holds gets the state of another replica instead of
+the records; if there is no other, that is reported and nothing partial is sent.
 
 **Detection delay.** In the 20 test runs with a faulty replica (a checkpoint every 50 records),
 the fault was flagged 1 to 48 records after the faulty record.

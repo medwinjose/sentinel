@@ -14,6 +14,7 @@ use sentinel_agents::sim::{run as run_here, run_on};
 use sentinel_gateway::exchange::Exchange;
 use sentinel_gateway::feed::book_hash;
 use sentinel_gateway::gateway::{Gateway, GatewayConfig};
+use sentinel_gateway::protocol::Request;
 use sentinel_gateway::replication::{encode_records, Fault, FromReplica, Replica, ToReplica};
 use sentinel_gateway::snapshot::state_hash;
 use sentinel_gateway::storage::DirStorage;
@@ -471,12 +472,15 @@ fn check(stage: &Stage, nodes: &Nodes, o: &Options, seen: &Outcome) -> Result<bo
     );
     let sent = stage.last("trader", "sent").unwrap_or(0);
     let mut next: BTreeMap<u32, u64> = BTreeMap::new();
-    let requests: Vec<&Record> = log.iter().filter(|r| r.request.is_some()).collect();
+    let mut requests: Vec<&Record> = log.iter().filter(|r| r.request.is_some()).collect();
     let in_order = requests.iter().all(|r| {
         let n = next.entry(r.client).or_insert(0);
         *n += 1;
         r.client_seq == *n
     });
+    // Each client confirms its reports from time to time, beside what the
+    // agents ask for.
+    requests.retain(|r| !matches!(r.request, Some(Request::Confirm { .. })));
     c.that(
         in_order && requests.len() as u64 == sent && sent > 0,
         "every request is in the log once",

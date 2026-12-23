@@ -34,15 +34,16 @@ Every message is one frame: a 2-byte length, then the content. All integers are 
 | Field | Size | Value |
 |---|---|---|
 | length | 2 | bytes of content that follow (version, type and body) |
-| version | 1 | 3 |
+| version | 1 | 4 |
 | type | 1 | message type, below |
 | body | fixed per type | fields below, in order |
 
 A length of 0 or 1 or above 128, an unknown version or type, or a body of the wrong size ends the
-connection with a logout giving the reason `Malformed`. Version 3 adds the kill and resume
-requests, the kill-state report and reject reasons 6 to 13 ([risk.md](risk.md)); version 2 added the
-leader's port and reason 8 to the logout. The market-data feed carries the same version number.
-Frames of versions 1 and 2 are rejected. Prices are signed integer ticks;
+connection with a logout giving the reason `Malformed`. Version 4 adds the confirmation of reports,
+its answer, reject reason 14, logout reasons 9 and 10 and the logout's last field; version 3 added
+the kill and resume requests, the kill-state report and reject reasons 6 to 13 ([risk.md](risk.md));
+version 2 added the leader's port and reason 8 to the logout. The market-data feed carries the same
+version number. Frames of earlier versions are rejected. Prices are signed integer ticks;
 quantities are lots. Side is 0 for a bid and 1 for an ask.
 
 ## Client to server
@@ -57,6 +58,7 @@ quantities are lots. Side is 0 for a bid and 1 for an ask.
 | 0x06 | Logout | 0 | |
 | 0x07 | Kill | 12 | sequence u64, target client id u32 |
 | 0x08 | Resume | 12 | sequence u64, target client id u32 |
+| 0x09 | Confirm | 16 | sequence u64, number of the last report stored u64 |
 
 ## Server to client
 
@@ -68,17 +70,18 @@ quantities are lots. Side is 0 for a bid and 1 for an ask.
 | 0x84 | Fill | 58 | report number u64, client order id u64, exchange order id u64, side u8, price i64, quantity u64, leaves u64, liquidity u8, match id u64 |
 | 0x85 | CancelAck | 24 | report number u64, client order id u64, quantity cancelled u64 |
 | 0x86 | Heartbeat | 0 | |
-| 0x87 | Logout | 4 | reason u16, leader port u16 |
+| 0x87 | Logout | 12 | reason u16, leader port u16, oldest report kept u64 |
 | 0x88 | KillState | 29 | report number u64, target client id u32, killed u8 (1 after a kill, 0 after a resume), orders cancelled u64, quantity cancelled u64 |
+| 0x89 | Confirmed | 24 | report number u64, last report forgotten u64, number of the request that confirmed u64 |
 
 Reject reasons: 1 invalid price (below one tick), 2 invalid quantity (zero or above 2^32 − 1),
 3 invalid side, 4 duplicate client order id, 5 unknown client order id, and from the risk checks
 ([risk.md](risk.md)): 6 rate limit, 7 order too large, 8 notional too large, 9 price collar,
-10 position limit, 11 open notional limit, 12 kill switch active, 13 not permitted. Logout reasons: 1 client
-request, 2 sequence gap, 3 timeout, 4 malformed, 5 logon required, 6 already logged on, 7 bad
-logon, 8 not the leader: the server is a node of a replicated cluster that is not its leader, and
+10 position limit, 11 open notional limit, 12 kill switch active, 13 not permitted; and
+14 client order id too old. Logout reasons: 1 client request, 2 sequence gap, 3 timeout, 4 malformed, 5 logon required, 6 already logged on, 7 bad logon, 8 not the leader: the server is a node of a replicated cluster that is not its leader, and
 the leader port is the leader's order port on the same host if the node knows it (0 otherwise; 0
-with every other reason).
+with every other reason), 9 too many reports unconfirmed, 10 reports forgotten: the last field then
+holds the number of the oldest report the server has (0 with every other reason).
 
 ## Requests and reports
 
@@ -95,7 +98,12 @@ with every other reason).
 - **Kill and resume.** A kill cancels the target's resting orders (a CancelAck each, to the target)
   and answers the sender with a KillState; a resume answers with a KillState. See
   [risk.md](risk.md) for who may send them.
-- A client order id is never reused within a client's session, even after its order is gone.
+- **Confirm.** The client has stored its reports up to the number given, and the server forgets
+  them. Its answer, Confirmed, says up to which report they are gone; it also tells the client that
+  its requests up to that one were applied, so it need not keep them to send them again.
+- A client order id is never accepted twice, even after its order is gone. The server keeps the
+  1,024 largest ids each client has used; an id at or below one it no longer keeps is refused as
+  too old, whether it was used or not. A client that counts its ids up is not affected.
 
 ## Sessions
 
@@ -104,7 +112,19 @@ with every other reason).
 - Each client numbers its requests 1, 2, 3, …; the server numbers its reports to each client in
   the same way, across connections. A request numbered below the next expected one is a
   duplicate and is ignored; one above it is a gap and ends the session with `SequenceGap`.
-- The server keeps every report it has sent to a client. On logon, a client gives the number of
+- The server keeps every report to a client until the client confirms it. Confirmations are
+  numbered requests like any other and are in the log, so every replica and every recovery forgets
+  the same reports at the same record.
+- A client with 100,000 reports unconfirmed (`GatewayConfig::max_unconfirmed`) can only confirm:
+  any other request ends its session with `Unconfirmed` and is not applied, so nothing is lost, and
+  it goes on after confirming at its next logon. Its resting orders still trade meanwhile. If its
+  unconfirmed reports reach twice that number, the oldest are forgotten.
+- A logon that asks for a forgotten report is refused with `ReportsForgotten` and the number of the
+  oldest report there is, from which the client may log on; it knows how many it has missed.
+- The clients in `client` and `follow` confirm by themselves, every 1,000 reports, those that
+  earlier calls returned. A program that has to store its reports first switches that off
+  (`confirm_every(0)`) and confirms itself.
+- On logon, a client gives the number of
   the last report it received, and the server sends again every report after it before anything
   new. The LogonAck tells the client which request number the server expects next, so the client
   sends again every request it had not seen confirmed; requests already applied are not applied
@@ -165,8 +185,7 @@ cargo run --release -p sentinel-gateway --bin sentinel-gateway -- --bind 127.0.0
 - A subscriber too slow for the load falls behind again and again: it recovers under load, but
   is in step only part of the time (measured in [observability.md](observability.md#feed-recovery-under-load)).
   There is no authentication on the feed either.
-- The record of reports per client and the set of used client order ids are held in memory and
-  are not bounded. A client that reads its reports too slowly is disconnected and gets the rest
+- A client that reads its reports too slowly is disconnected and gets the rest
   at its next logon ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)). Without a log directory a restart loses every session and
   the book; with one (`--wal`), every applied request is logged before its reports are sent and
   the state is recovered at start ([durability.md](durability.md)). Per-client limits and the kill

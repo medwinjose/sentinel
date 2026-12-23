@@ -576,6 +576,7 @@ fn refuses_logon(o: &Output) -> bool {
     let refusal = ServerMsg::Logout {
         reason: LogoutReason::BadLogon,
         leader_port: 0,
+        first_report: 0,
     };
     matches!(o, Output::Send(_, bytes) if *bytes == refusal.encode())
 }
@@ -1416,6 +1417,7 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
         let msg = ServerMsg::Logout {
             reason: LogoutReason::NotLeader,
             leader_port,
+            first_report: 0,
         };
         out.push(Step::Client {
             index: 0,

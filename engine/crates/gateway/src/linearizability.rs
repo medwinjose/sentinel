@@ -18,7 +18,7 @@
 //! operations, model, positions in the report streams) twice.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 
 use sentinel_core::order::MAX_ORDER_QUANTITY;
@@ -72,10 +72,13 @@ pub struct Model {
     asks: BTreeMap<i64, VecDeque<Resting>>,
     /// (client, client order id) → (side, price) of a resting order.
     live: HashMap<(u32, u64), (u8, i64)>,
-    used: HashSet<(u32, u64)>,
+    /// Every client order id ever used up.
+    used: BTreeSet<(u32, u64)>,
+    /// Per client: requests, reports, and reports it no longer needs.
+    sessions: BTreeMap<u32, [u64; 3]>,
     /// Clients killed and not resumed (no operator is modelled: a client
     /// kills itself, and a resume is never permitted).
-    killed: std::collections::BTreeSet<u32>,
+    killed: BTreeSet<u32>,
 }
 
 fn refused(client: u32, target: u32) -> (u32, Report) {
@@ -95,8 +98,23 @@ impl Model {
 
     /// Applies one request; returns each report with its client, in order.
     pub fn apply(&mut self, client: u32, request: Request) -> Vec<(u32, Report)> {
+        self.sessions.entry(client).or_default()[0] += 1;
+        let out = self.answer(client, request);
+        for (to, _) in &out {
+            self.sessions.entry(*to).or_default()[1] += 1;
+        }
+        out
+    }
+
+    fn answer(&mut self, client: u32, request: Request) -> Vec<(u32, Report)> {
         let mut out = Vec::new();
         match request {
+            Request::Confirm { through } => {
+                let s = self.sessions.entry(client).or_default();
+                s[2] = through.min(s[1]).max(s[2]);
+                let (through, request) = (s[2], s[0]);
+                out.push((client, Report::Confirmed { through, request }));
+            }
             Request::NewOrder {
                 cl_ord_id,
                 side,
@@ -215,9 +233,23 @@ impl Model {
         if quantity == 0 || quantity > MAX_ORDER_QUANTITY {
             return Err(RejectReason::InvalidQuantity);
         }
-        if !self.used.insert((client, cl_ord_id)) {
+        // An id is remembered while fewer than 1,024 larger ones are used;
+        // below that nothing is known and everything is refused.
+        let larger = match cl_ord_id.checked_add(1) {
+            Some(next) => {
+                let above = self.used.range((client, next)..=(client, u64::MAX));
+                above.take(1_025).count()
+            }
+            None => 0,
+        };
+        let known = self.used.contains(&(client, cl_ord_id));
+        if larger > 1_024 || (known && larger == 1_024) {
+            return Err(RejectReason::OrderIdTooOld);
+        }
+        if known {
             return Err(RejectReason::DuplicateClientOrderId);
         }
+        self.used.insert((client, cl_ord_id));
         if self.killed.contains(&client) {
             return Err(RejectReason::KillSwitchActive);
         }
@@ -337,6 +369,7 @@ impl Model {
         self.bids.hash(h);
         self.asks.hash(h);
         self.killed.hash(h);
+        self.sessions.hash(h);
         // `live` follows from the levels; `used` grows with the placed
         // operations, which the caller hashes.
     }

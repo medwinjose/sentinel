@@ -67,7 +67,7 @@ pub struct Input {
 }
 
 fn header(first: u64) -> Vec<u8> {
-    let mut h = b"SNTLWAL2".to_vec();
+    let mut h = b"SNTLWAL3".to_vec();
     h.extend_from_slice(&first.to_le_bytes());
     assert_eq!(h.len(), SEG_HEADER);
     h

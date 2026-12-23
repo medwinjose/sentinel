@@ -17,6 +17,7 @@ struct Args {
     from: u64,
     behaviours: Vec<Behaviour>,
     requests: u64,
+    confirm_every: u64,
     twice: bool,
 }
 
@@ -27,6 +28,7 @@ fn parse() -> Result<Args, String> {
         from: 1,
         behaviours: Behaviour::ALL.to_vec(),
         requests: 150,
+        confirm_every: 0,
         twice: false,
     };
     let mut it = std::env::args().skip(1);
@@ -38,6 +40,11 @@ fn parse() -> Result<Args, String> {
             "--from" => a.from = value()?.parse().map_err(|e| format!("--from: {e}"))?,
             "--requests" => {
                 a.requests = value()?.parse().map_err(|e| format!("--requests: {e}"))?;
+            }
+            "--confirm-every" => {
+                a.confirm_every = value()?
+                    .parse()
+                    .map_err(|e| format!("--confirm-every: {e}"))?;
             }
             "--behaviour" => {
                 let v = value()?;
@@ -78,6 +85,7 @@ fn main() -> ExitCode {
         for seed in args.from..args.from + args.seeds {
             let mut cfg = SimConfig::new(seed, args.n, b);
             cfg.requests_per_client = args.requests;
+            cfg.confirm_every = args.confirm_every;
             let mut r = run(cfg.clone());
             if args.twice {
                 let again = run(cfg);

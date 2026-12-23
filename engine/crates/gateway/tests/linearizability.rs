@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use sentinel_gateway::consensus_sim::{run, SimConfig};
 use sentinel_gateway::exchange::Exchange;
+use sentinel_gateway::gateway::{Gateway, GatewayConfig};
 use sentinel_gateway::linearizability::{check, History, Model, Operation};
 use sentinel_gateway::protocol::{Report, Request, SIDE_ASK, SIDE_BID};
 
@@ -112,6 +113,7 @@ fn model_agrees_with_the_exchange() {
                 Report::CancelAck { .. } => "cancel".to_string(),
                 Report::Reject { reason, .. } => format!("{reason:?}"),
                 Report::KillState { killed, .. } => format!("kill state {killed}"),
+                Report::Confirmed { .. } => "confirmed".to_string(),
             };
             *kinds.entry(kind).or_insert(0u64) += 1;
         }
@@ -126,6 +128,64 @@ fn model_agrees_with_the_exchange() {
             50
         };
         assert!(n >= least, "{kind}: {n} in {kinds:?}");
+    }
+}
+
+/// The model gives the sessions' reports when clients confirm theirs and
+/// use order ids from a wide range around a rising one, so that some are
+/// used, some never were, and some are too old to tell.
+#[test]
+fn model_agrees_on_confirmations_and_old_order_ids() {
+    let mut rng = Rng(82);
+    let mut gw = Gateway::new(GatewayConfig::default(), Exchange::new());
+    let mut model = Model::new();
+    let (mut requests, mut reports) = ([0u64; 3], [0u64; 3]);
+    let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
+    for step in 0..16_000u64 {
+        let client = 1 + rng.below(2) as u32;
+        let k = client as usize;
+        let request = match rng.below(50) {
+            0 => Request::Confirm {
+                // At times more than there are, at times fewer than before.
+                through: rng.below(reports[k] + 100),
+            },
+            1 => Request::Cancel {
+                cl_ord_id: rng.below(step + 1),
+            },
+            _ => {
+                let id = (step / 3 + 100).saturating_sub(rng.below(3_000));
+                let side = if rng.below(2) == 0 {
+                    SIDE_BID
+                } else {
+                    SIDE_ASK
+                };
+                new_order(id, side, 95 + rng.below(11) as i64, 1 + rng.below(5))
+            }
+        };
+        requests[k] += 1;
+        gw.apply_logged(client, requests[k], request).unwrap();
+        let mut got: [Vec<Report>; 3] = Default::default();
+        for (to, r) in model.apply(client, request) {
+            got[to as usize].push(r);
+        }
+        for (c, got) in got.iter().enumerate().skip(1) {
+            let want: Vec<(u64, Report)> = gw.reports_after(c as u32, reports[c]).collect();
+            let numbered: Vec<(u64, Report)> =
+                (reports[c] + 1..).zip(got.iter().copied()).collect();
+            assert_eq!(numbered, want, "request {step}: {request:?}");
+            reports[c] += want.len() as u64;
+            for (_, r) in &want {
+                let kind = match r {
+                    Report::Reject { reason, .. } => format!("{reason:?}"),
+                    Report::Confirmed { .. } => "confirmed".to_string(),
+                    _ => continue,
+                };
+                *kinds.entry(kind).or_default() += 1;
+            }
+        }
+    }
+    for kind in ["confirmed", "OrderIdTooOld", "DuplicateClientOrderId"] {
+        assert!(kinds.get(kind) >= Some(&50), "{kind}: {kinds:?}");
     }
 }
 

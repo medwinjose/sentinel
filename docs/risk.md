@@ -71,7 +71,7 @@ Per client the exchange keeps the net position, the resting quantity on each sid
 notional, the killed mark and the rate window's entries, and globally the request counter and the
 last trade price. Resting quantities and notional are rebuilt from the resting orders when a state
 is decoded; the rest is part of the state encoding (and so of the state hash and of snapshots,
-magic `SNTLSNP2`). A client with nothing to remember has no record.
+magic `SNTLSNP3`). A client with nothing to remember has no record.
 
 ## Cost
 

@@ -99,6 +99,10 @@ pub fn encode_request(e: &mut Enc, r: &Request) {
             e.u8(5);
             e.u32(target);
         }
+        Request::Confirm { through } => {
+            e.u8(6);
+            e.u64(through);
+        }
     }
 }
 

@@ -137,10 +137,10 @@ criteria. The [README](../README.md#limitations) has the short version.
   allocates the vector of trades the book returns. On Windows an insert into a freshly built
   book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's
   previous design, while inserts on a warm book are faster; the cause has not been found.
-- The gateway has no authentication, and its sessions, their reports and the used client order
-  ids grow without a bound, in memory and in its snapshots. Without a log directory a restart
-  loses them; with one, the log grows without bound (a single gateway does not compact it), and
-  a commit synced on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency was
+- The gateway has no authentication. It keeps up to 200,000 reports for a client that never
+  confirms any, and an entry for every client id that was ever used, without a limit on their number
+  ([docs/protocol.md](protocol.md#sessions)). Without a log directory a restart loses its state;
+  with one, a commit synced on every batch took a median of 0.9 to 2.4 ms on one laptop. Its latency was
   measured on one laptop over loopback only, at fixed request rates
   ([docs/observability.md](observability.md#latency-objectives)); its metrics endpoint has no
   authentication and no collector or alerting is included. A client next to one that floods the
@@ -168,6 +168,6 @@ criteria. The [README](../README.md#limitations) has the short version.
   compared only every K records, a strict majority decides (three replicas tolerate one fault,
   and two equal faults outvote a correct replica), the replication port has no authentication,
   and a faulty replica is detected but not proven faulty to a third party. Checkpoints hash the
-  whole state, which grows with the log, so throughput falls as they are taken more often
+  whole state, so throughput falls as they are taken more often
   (16,663 records per second with one replica on its own thread and a checkpoint every 1,000
   records, 438,910 with one every 100,000, on one laptop).

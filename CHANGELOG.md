@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `long_run`: one gateway over millions of requests, with the largest heap, snapshot and files on
+  disk in each tenth of the run (`docs/durability.md`).
+- A client confirms the reports it has stored, and the server forgets them (request `Confirm`,
+  report `Confirmed`); the clients of this repository do it by themselves every 1,000 reports.
 - `consensus_bench flood`: clients that send without waiting for answers, with the elections, the
   longest step of each node's protocol thread and the slowest answer to a client beside them.
 - Which of three venues moves first: lead and lag, component and information shares of bitcoin
@@ -438,6 +442,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - On Windows, a virus scanner that had one of its files open for a moment could stop a gateway or a
   node ("access is denied"); such a file is now waited for, up to two seconds.
+- A replica of the Byzantine-tolerant ordering kept every trade and price change it had ever
+  applied, for a feed that nobody read.
 - A client that sent orders without pause made a cluster elect new leaders with no fault, in every
   run on one laptop. A snapshot is now built from a second copy of the state instead of being
   encoded on the protocol thread, the log is written by the thread that syncs it, and a client's
@@ -543,6 +549,13 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- What the exchange keeps is bounded. A client with 100,000 unconfirmed reports can only confirm
+  them (`GatewayConfig::max_unconfirmed`, logout reason 9); a logon that asks for forgotten reports
+  is told the oldest one kept (reason 10); the used order ids are kept for the largest 1,024 of each
+  client, and lower ones are refused (reject reason 14).
+- A gateway that runs alone removes the log segments its older snapshot covers.
+- Protocol version 4, log magic `SNTLWAL3` and snapshot magic `SNTLSNP3`; earlier frames and files
+  are not read.
 - The prediction result file no longer holds the coefficients of its two fitted regressions; its
   statistics are unchanged.
 - No Python test requests data from Binance any more; the fetch program is tested against answers

@@ -3,7 +3,7 @@
 //! Deterministic and without I/O: the same requests in the same order give
 //! the same reports.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side, MAX_ORDER_QUANTITY};
@@ -32,6 +32,44 @@ struct Live {
     side: u8,
 }
 
+/// Used client order ids kept per client: with older ones forgotten, an id at
+/// or below the largest forgotten one is refused, used or not. An id is never
+/// accepted twice, and ids that go back less than this many used ones may
+/// come in any order.
+pub const USED_IDS_KEPT: usize = 1_024;
+
+/// The client order ids a client has used.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct UsedIds {
+    /// Ids below this one are refused.
+    lowest: u64,
+    /// The largest ids used, all at or above it.
+    kept: BTreeSet<u64>,
+}
+
+impl UsedIds {
+    /// Uses `id` up, if it is not already.
+    fn take(&mut self, id: u64) -> Result<(), RejectReason> {
+        if id < self.lowest {
+            return Err(RejectReason::OrderIdTooOld);
+        }
+        if !self.kept.insert(id) {
+            return Err(RejectReason::DuplicateClientOrderId);
+        }
+        if self.kept.len() > USED_IDS_KEPT {
+            // More than one is kept, so the first is below another id.
+            if let Some(dropped) = self.kept.pop_first() {
+                self.lowest = dropped + 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_used(&self, id: u64) -> bool {
+        id < self.lowest || self.kept.contains(&id)
+    }
+}
+
 #[derive(Default)]
 pub struct Exchange {
     book: OrderBook,
@@ -43,9 +81,8 @@ pub struct Exchange {
     by_client: HashMap<(u32, u64), u64>,
     /// Book order id → owner, for resting orders.
     by_order: HashMap<u64, Live>,
-    /// Every client order id ever accepted or rejected as a duplicate
-    /// check; ids are never reused within a session's lifetime.
-    used: HashSet<(u32, u64)>,
+    /// Per client, the order ids that may not be used (again).
+    used: BTreeMap<u32, UsedIds>,
     /// Requests in the order they were applied, when recording is on.
     log: Option<Vec<(u32, Request)>>,
     /// Trades and touched price levels (side code, price) since the last
@@ -132,8 +169,8 @@ impl Exchange {
 
     /// The canonical encoding of the matching state: counters and clock,
     /// every resting order in priority order (bids from the best price, then
-    /// asks) with its client order id, and the used client order ids in
-    /// ascending order. The request log and undelivered market data are not
+    /// asks) with its client order id, and per client the used client order
+    /// ids in ascending order. The request log and undelivered market data are not
     /// part of it.
     pub(crate) fn encode_state(&self, e: &mut Enc) {
         e.u64(self.next_order_id);
@@ -155,12 +192,14 @@ impl Exchange {
             e.u64(o.quantity);
             e.u64(o.timestamp);
         }
-        let mut used: Vec<(u32, u64)> = self.used.iter().copied().collect();
-        used.sort_unstable();
-        e.u64(used.len() as u64);
-        for (client, id) in used {
-            e.u32(client);
-            e.u64(id);
+        e.u64(self.used.len() as u64);
+        for (client, ids) in &self.used {
+            e.u32(*client);
+            e.u64(ids.lowest);
+            e.u64(ids.kept.len() as u64);
+            for &id in &ids.kept {
+                e.u64(id);
+            }
         }
         self.risk.encode(e);
     }
@@ -217,17 +256,34 @@ impl Exchange {
                 },
             );
         }
-        let n = d.count(12)?;
-        let mut prev = None;
+        // Each client has used at least one id.
+        let n = d.count(28)?;
+        let mut last_client = None;
         for _ in 0..n {
-            let key = (d.u32()?, d.u64()?);
-            if prev.is_some_and(|p| p >= key) {
-                return Err("used ids not in ascending order");
+            let client = d.u32()?;
+            if last_client.is_some_and(|p| p >= client) {
+                return Err("clients of used ids not in ascending order");
             }
-            prev = Some(key);
-            x.used.insert(key);
+            last_client = Some(client);
+            let mut ids = UsedIds {
+                lowest: d.u64()?,
+                kept: BTreeSet::new(),
+            };
+            let kept = d.count(8)?;
+            if kept == 0 || kept > USED_IDS_KEPT || (ids.lowest > 0 && kept < USED_IDS_KEPT) {
+                return Err("wrong number of used ids");
+            }
+            for _ in 0..kept {
+                let id = d.u64()?;
+                if id < ids.lowest || ids.kept.last().is_some_and(|&p| p >= id) {
+                    return Err("used ids not in ascending order");
+                }
+                ids.kept.insert(id);
+            }
+            x.used.insert(client, ids);
         }
-        if x.by_client.keys().any(|k| !x.used.contains(k)) {
+        let used = |(client, id): &(u32, u64)| x.used.get(client).is_some_and(|u| u.is_used(*id));
+        if !x.by_client.keys().all(used) {
             return Err("resting order with an unused client order id");
         }
         x.risk = Risk::decode(d, risk)?;
@@ -364,6 +420,8 @@ impl Exchange {
                     out.push(not_permitted(client, target));
                 }
             }
+            // Between the client and its session: nothing to match.
+            Request::Confirm { .. } => {}
         }
         out
     }
@@ -484,10 +542,7 @@ impl Exchange {
         if quantity == 0 || quantity > MAX_ORDER_QUANTITY {
             return Err(RejectReason::InvalidQuantity);
         }
-        if !self.used.insert((client, cl_ord_id)) {
-            return Err(RejectReason::DuplicateClientOrderId);
-        }
-        Ok(())
+        self.used.entry(client).or_default().take(cl_ord_id)
     }
 
     /// Removes a resting order from the book and the maps; returns the

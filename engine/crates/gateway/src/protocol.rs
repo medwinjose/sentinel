@@ -11,7 +11,7 @@ use std::fmt;
 
 use crate::machine::Wire;
 
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 /// Largest value of the length prefix (version + type + body), in bytes.
 pub const MAX_FRAME: usize = 128;
 
@@ -44,6 +44,9 @@ pub enum RejectReason {
     KillSwitchActive = 12,
     /// The client may not kill or resume the target.
     NotPermitted = 13,
+    /// The client order id is at or below one the server no longer keeps
+    /// among the client's newest ids, so it may have been used before.
+    OrderIdTooOld = 14,
 }
 
 /// Why the server ended a session or refused a logon.
@@ -60,6 +63,12 @@ pub enum LogoutReason {
     /// The server is a node of a replicated cluster that is not its leader;
     /// the logout carries the leader's order port when the node knows it.
     NotLeader = 8,
+    /// The client has as many reports unconfirmed as the server allows. The
+    /// request was not applied; the client logs on again and confirms.
+    Unconfirmed = 9,
+    /// The logon asked for reports that are forgotten; the logout carries
+    /// the number of the oldest one the server still has.
+    ReportsForgotten = 10,
 }
 
 impl RejectReason {
@@ -78,6 +87,7 @@ impl RejectReason {
             11 => Self::OpenNotionalLimit,
             12 => Self::KillSwitchActive,
             13 => Self::NotPermitted,
+            14 => Self::OrderIdTooOld,
             _ => return None,
         })
     }
@@ -94,6 +104,8 @@ impl LogoutReason {
             6 => Self::AlreadyLoggedOn,
             7 => Self::BadLogon,
             8 => Self::NotLeader,
+            9 => Self::Unconfirmed,
+            10 => Self::ReportsForgotten,
             _ => return None,
         })
     }
@@ -129,6 +141,11 @@ pub enum Request {
     /// Lift the kill of `target`; only the operator may.
     Resume {
         target: u32,
+    },
+    /// The client has stored its reports up to number `through`: the server
+    /// may forget them. Handled by the client's session, not the exchange.
+    Confirm {
+        through: u64,
     },
 }
 
@@ -191,6 +208,9 @@ pub enum Report {
         orders: u64,
         quantity: u64,
     },
+    /// Answer to a confirmation, the client's request `request`: the
+    /// reports up to `through` are forgotten.
+    Confirmed { through: u64, request: u64 },
 }
 
 /// Messages the server sends.
@@ -209,10 +229,12 @@ pub enum ServerMessage<R> {
     },
     Heartbeat,
     /// `leader_port`: with reason `NotLeader`, the leader's order port on
-    /// the same host if known; otherwise 0.
+    /// the same host if known; otherwise 0. `first_report`: with reason
+    /// `ReportsForgotten`, the oldest report the server has; otherwise 0.
     Logout {
         reason: LogoutReason,
         leader_port: u16,
+        first_report: u64,
     },
 }
 
@@ -247,6 +269,7 @@ const T_HEARTBEAT: u8 = 0x05;
 const T_LOGOUT: u8 = 0x06;
 const T_KILL: u8 = 0x07;
 const T_RESUME: u8 = 0x08;
+const T_CONFIRM: u8 = 0x09;
 const T_LOGON_ACK: u8 = 0x81;
 const T_ACK: u8 = 0x82;
 const T_REJECT: u8 = 0x83;
@@ -255,6 +278,7 @@ const T_CANCEL_ACK: u8 = 0x85;
 const T_S_HEARTBEAT: u8 = 0x86;
 const T_S_LOGOUT: u8 = 0x87;
 const T_KILL_STATE: u8 = 0x88;
+const T_CONFIRMED: u8 = 0x89;
 
 /// Little-endian writer for one frame.
 pub struct Writer(Vec<u8>);
@@ -331,6 +355,7 @@ impl Wire for Request {
             Request::Replace { .. } => T_REPLACE,
             Request::Kill { .. } => T_KILL,
             Request::Resume { .. } => T_RESUME,
+            Request::Confirm { .. } => T_CONFIRM,
         }
     }
 
@@ -350,13 +375,14 @@ impl Wire for Request {
                 quantity,
             } => w.u64(cl_ord_id).u64(new_cl_ord_id).i64(price).u64(quantity),
             Request::Kill { target } | Request::Resume { target } => w.u32(target),
+            Request::Confirm { through } => w.u64(through),
         }
     }
 
     fn size(code: u8) -> Option<usize> {
         Some(match code {
             T_NEW => 25,
-            T_CANCEL => 8,
+            T_CANCEL | T_CONFIRM => 8,
             T_REPLACE => 32,
             T_KILL | T_RESUME => 4,
             _ => return None,
@@ -380,8 +406,20 @@ impl Wire for Request {
             },
             T_KILL => Request::Kill { target: r.u32() },
             T_RESUME => Request::Resume { target: r.u32() },
+            T_CONFIRM => Request::Confirm { through: r.u64() },
             t => return Err(DecodeError::UnknownType(t)),
         })
+    }
+
+    fn confirm(through: u64) -> Option<Self> {
+        Some(Request::Confirm { through })
+    }
+
+    fn confirms(&self) -> Option<u64> {
+        match *self {
+            Request::Confirm { through } => Some(through),
+            _ => None,
+        }
     }
 }
 
@@ -393,6 +431,7 @@ impl Wire for Report {
             Report::Fill { .. } => T_FILL,
             Report::CancelAck { .. } => T_CANCEL_ACK,
             Report::KillState { .. } => T_KILL_STATE,
+            Report::Confirmed { .. } => T_CONFIRMED,
         }
     }
 
@@ -431,12 +470,13 @@ impl Wire for Report {
                 orders,
                 quantity,
             } => w.u32(target).u8(killed).u64(orders).u64(quantity),
+            Report::Confirmed { through, request } => w.u64(through).u64(request),
         }
     }
 
     fn size(code: u8) -> Option<usize> {
         Some(match code {
-            T_ACK | T_CANCEL_ACK => 16,
+            T_ACK | T_CANCEL_ACK | T_CONFIRMED => 16,
             T_REJECT => 10,
             T_FILL => 50,
             T_KILL_STATE => 21,
@@ -476,8 +516,23 @@ impl Wire for Report {
                 orders: r.u64(),
                 quantity: r.u64(),
             },
+            T_CONFIRMED => Report::Confirmed {
+                through: r.u64(),
+                request: r.u64(),
+            },
             t => return Err(DecodeError::UnknownType(t)),
         })
+    }
+
+    fn confirmed(through: u64, request: u64) -> Option<Self> {
+        Some(Report::Confirmed { through, request })
+    }
+
+    fn as_confirmed(&self) -> Option<(u64, u64)> {
+        match *self {
+            Report::Confirmed { through, request } => Some((through, request)),
+            _ => None,
+        }
     }
 }
 
@@ -554,7 +609,11 @@ impl<R: Wire> ServerMessage<R> {
             ServerMessage::Logout {
                 reason,
                 leader_port,
-            } => Writer::new(T_S_LOGOUT).u16(reason as u16).u16(leader_port),
+                first_report,
+            } => Writer::new(T_S_LOGOUT)
+                .u16(reason as u16)
+                .u16(leader_port)
+                .u64(first_report),
         }
         .finish()
     }
@@ -571,11 +630,12 @@ impl<R: Wire> ServerMessage<R> {
             }
             T_S_HEARTBEAT => sized(msg_type, body, 0).map(|_| ServerMessage::Heartbeat)?,
             T_S_LOGOUT => {
-                let mut r = sized(msg_type, body, 4)?;
+                let mut r = sized(msg_type, body, 12)?;
                 let code = r.u16();
                 ServerMessage::Logout {
                     reason: LogoutReason::from_code(code).ok_or(DecodeError::BadReason(code))?,
                     leader_port: r.u16(),
+                    first_report: r.u64(),
                 }
             }
             t => {

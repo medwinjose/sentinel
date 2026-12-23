@@ -217,6 +217,7 @@ fn a_client_goes_straight_to_the_leader_a_node_names() {
             &FromServer::Logout {
                 reason,
                 leader_port,
+                first_report: 0,
             }
             .encode(),
         )
@@ -283,6 +284,7 @@ fn a_session_learns_its_numbers_and_resends_what_was_not_applied() {
     let gone = FromServer::Logout {
         reason: LogoutReason::NotLeader,
         leader_port: 7_202,
+        first_report: 0,
     };
     assert_eq!(s.on_data(&gone.encode(), 4).0, [Event::Down(Some(7_202))]);
     assert_eq!(s.send(JobRequest::Renew, 5), []);
@@ -305,6 +307,97 @@ fn a_session_learns_its_numbers_and_resends_what_was_not_applied() {
     assert!(s.on_tick(2_007).is_some());
     assert_eq!(s.on_tick(2_008), None);
     assert!(!s.up());
+}
+
+/// The exchange's client that follows the leader: it confirms what earlier
+/// calls returned, and when the server stops it for confirming too little,
+/// the confirmation goes ahead of the refused request, which would be
+/// refused again before it.
+#[test]
+fn a_session_confirms_ahead_of_what_was_refused() {
+    use sentinel_gateway::protocol::{ClientMsg, Report, Request, ServerMsg};
+    let read = |bytes: &[u8]| -> Vec<ClientMsg> {
+        let mut fb = sentinel_gateway::protocol::FrameBuffer::default();
+        fb.push(bytes);
+        std::iter::from_fn(|| fb.next_frame().unwrap())
+            .map(|f| ClientMsg::decode(&f).unwrap())
+            .collect()
+    };
+    let app = |seq, request| ClientMsg::App { seq, request };
+    let ack = |seq| ServerMsg::App {
+        seq,
+        report: Report::Ack {
+            cl_ord_id: seq,
+            order_id: seq,
+        },
+    };
+    let welcome = |next_expected, next_seq| ServerMsg::LogonAck {
+        next_expected,
+        next_seq,
+    };
+    let cancel = |cl_ord_id| Request::Cancel { cl_ord_id };
+    let mut s = sentinel_gateway::follow::Session::<Request, Report>::new(5, 1_000);
+    s.confirm_every = 3;
+    s.open(0);
+    s.on_data(&welcome(1, 1).encode(), 0);
+    for i in 1..=5 {
+        s.send(cancel(i), 0);
+    }
+    let three: Vec<u8> = (1..=3).flat_map(|n| ack(n).encode()).collect();
+    let (_, out) = s.on_data(&three, 1);
+    assert_eq!(read(&out), [], "they are returned only now");
+    let (_, out) = s.on_data(&ServerMsg::Heartbeat.encode(), 2);
+    let confirm = |through| Request::Confirm { through };
+    assert_eq!(read(&out), [app(6, confirm(3))]);
+    // Requests 1 to 3 were applied; 4 is refused, and 5 and 6 after it.
+    let stop = ServerMsg::Logout {
+        reason: LogoutReason::Unconfirmed,
+        leader_port: 0,
+        first_report: 0,
+    };
+    s.on_data(&stop.encode(), 3);
+    s.closed();
+    s.open(4);
+    let (_, out) = s.on_data(&welcome(4, 4).encode(), 5);
+    let want = [
+        app(4, confirm(3)),
+        app(5, cancel(4)),
+        app(6, cancel(5)),
+        app(7, confirm(3)),
+    ];
+    assert_eq!(read(&out), want);
+    assert_eq!(read(&s.send(cancel(9), 6)), [app(8, cancel(9))]);
+    // The answer says that everything up to request 4 is applied: after a
+    // lost connection only the rest goes out again.
+    let confirmed = ServerMsg::App {
+        seq: 4,
+        report: Report::Confirmed {
+            through: 3,
+            request: 4,
+        },
+    };
+    let (events, _) = s.on_data(&confirmed.encode(), 7);
+    assert!(events.is_empty(), "{events:?}");
+    s.closed();
+    s.open(8);
+    let (_, out) = s.on_data(&welcome(1, 5).encode(), 9);
+    assert_eq!(read(&out)[0], app(5, cancel(4)));
+    // A server that has forgotten more than this client has seen says so.
+    let gone = ServerMsg::Logout {
+        reason: LogoutReason::ReportsForgotten,
+        leader_port: 0,
+        first_report: 11,
+    };
+    s.on_data(&gone.encode(), 10);
+    assert_eq!(s.missed, 6);
+    let hello = read(&s.open(11));
+    assert!(matches!(
+        hello[..],
+        [ClientMsg::Logon {
+            last_received: 10,
+            ..
+        }]
+    ));
 }
 
 #[test]

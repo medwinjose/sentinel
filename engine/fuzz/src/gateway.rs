@@ -9,6 +9,8 @@ use sentinel_gateway::protocol::{ClientMsg, FrameBuffer, Request, ServerMsg};
 use sentinel_gateway::risk::RiskConfig;
 
 const CLIENTS: u32 = 4;
+/// Reports a client may leave unconfirmed when there are limits.
+const MOST: usize = 12;
 
 #[derive(Arbitrary, Debug, Clone, Copy)]
 pub enum Num {
@@ -57,6 +59,9 @@ pub enum Req {
     Resume {
         target: u8,
     },
+    Confirm {
+        through: Num,
+    },
 }
 
 impl Req {
@@ -103,6 +108,9 @@ impl Req {
             },
             Req::Resume { target } => Request::Resume {
                 target: u32::from(target) % 6,
+            },
+            Req::Confirm { through } => Request::Confirm {
+                through: through.get(),
             },
         }
     }
@@ -219,6 +227,7 @@ fn check(gw: &Gateway, limited: bool) {
     }
     if limited {
         for c in 0..CLIENTS {
+            assert!(gw.journal(c).len() <= 2 * MOST, "reports without end");
             let position = i128::from(gw.exchange().position(c));
             let (buy, sell) = gw.exchange().open_quantity(c);
             assert!(position + i128::from(buy) <= 150 && position - i128::from(sell) >= -150);
@@ -238,6 +247,7 @@ pub fn run(input: Input) {
         } else {
             RiskConfig::default()
         },
+        max_unconfirmed: if input.limits { MOST } else { 100_000 },
         ..GatewayConfig::default()
     };
     let mut gw = Gateway::new(cfg, Default::default());
@@ -337,9 +347,14 @@ pub fn run(input: Input) {
                     (n, _) => n.get(),
                 };
                 let request = req.request();
+                // A client with too many unconfirmed reports may do nothing
+                // but confirm.
+                let confirms = matches!(request, Request::Confirm { .. });
+                let kept = seen.who.get(&conn).map_or(0, |c| gw.journal(*c).len());
+                let stopped = input.limits && !confirms && kept >= MOST;
                 let out = send(&mut gw, conn, ClientMsg::App { seq, request });
                 if let Some(n) = before.filter(|_| !raw.contains(&conn)) {
-                    let applied = u64::from(seq == n);
+                    let applied = u64::from(seq == n && !stopped);
                     assert_eq!(expected(&gw), Some(n + applied), "request {seq}");
                 }
                 out
@@ -398,7 +413,7 @@ fn logon(
             if matches!(ServerMsg::decode(&b[2..]), Ok(ServerMsg::LogonAck { .. })))
     });
     if accepted {
-        let sent = gw.session(client_id).map_or(0, |s| s.1 as u64);
+        let sent = gw.session(client_id).map_or(0, |s| s.1);
         assert!(
             last_received <= sent,
             "has {last_received} of {sent} reports"

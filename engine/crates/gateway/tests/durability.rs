@@ -271,7 +271,7 @@ proptest! {
         let mut s = MemStorage::new();
         let mut seg = Vec::new();
         if prefix {
-            seg.extend_from_slice(b"SNTLWAL2");
+            seg.extend_from_slice(b"SNTLWAL3");
             seg.extend_from_slice(&1u64.to_le_bytes());
         }
         seg.extend_from_slice(&bytes);
@@ -554,7 +554,7 @@ fn missing_or_misnumbered_records_are_errors() {
     // Records numbered 1, 2, 4.
     let all = records(&full);
     let mut seg = Vec::new();
-    seg.extend_from_slice(b"SNTLWAL2");
+    seg.extend_from_slice(b"SNTLWAL3");
     seg.extend_from_slice(&1u64.to_le_bytes());
     for (seq, r) in [(1, all[0]), (2, all[1]), (4, all[2])] {
         seg.extend(encode_record(&Record { seq, ..r }));
@@ -567,7 +567,7 @@ fn missing_or_misnumbered_records_are_errors() {
     ));
     // A request number that is not its session's next.
     let mut seg = Vec::new();
-    seg.extend_from_slice(b"SNTLWAL2");
+    seg.extend_from_slice(b"SNTLWAL3");
     seg.extend_from_slice(&1u64.to_le_bytes());
     seg.extend(encode_record(&Record {
         client_seq: all[0].client_seq + 1,
@@ -621,16 +621,23 @@ fn snapshots_fall_back_and_a_log_shorter_than_the_snapshot_is_an_error() {
     let mut s = full.clone();
     corrupt(&mut s, &snaps[0]);
     corrupt(&mut s, &snaps[1]);
-    let (gw, r) = recover_mem(s.clone()).unwrap();
-    assert_eq!(r.snapshot, None);
-    assert_eq!(r.skipped_snapshots.len(), 2);
-    assert_eq!(r.replayed, 400);
-    assert_eq!(gw.encode_state(), want);
+    // The log behind the older snapshot is gone: without either there is no
+    // state, and an empty exchange is not made up.
+    let refused = recover_mem(s).map(drop).unwrap_err().to_string();
+    assert!(refused.contains("snapshot covers 0"), "{refused}");
 
-    // No usable snapshot and no start of the log.
+    // The segment after the older snapshot is needed with it, and not
+    // without.
+    let mut s = full.clone();
     let first = segments(&s)[0].clone();
     s.remove(&first).unwrap();
-    assert!(recover_mem(s).is_err());
+    assert_eq!(recover_mem(s.clone()).unwrap().0.encode_state(), want);
+    corrupt(&mut s, &snaps[1]);
+    let refused = recover_mem(s).map(drop).unwrap_err().to_string();
+    assert!(
+        refused.contains(&seq_of(&snaps[0]).to_string()),
+        "{refused}"
+    );
 
     // A log that ends before the snapshot: only the first segment is left.
     let mut s = full.clone();
@@ -638,8 +645,24 @@ fn snapshots_fall_back_and_a_log_shorter_than_the_snapshot_is_an_error() {
     for n in &segs[1..] {
         s.remove(n).unwrap();
     }
-    assert!(records(&s).len() < seq_of(&snaps[1]) as usize);
     assert!(matches!(recover_mem(s), Err(WalError::Corrupt { .. })));
+
+    // Neither records nor a snapshot: the segment's number still says that
+    // there were some.
+    let mut s = full.clone();
+    let last = segs.last().unwrap();
+    for n in s.list().unwrap() {
+        if n != *last {
+            s.remove(&n).unwrap();
+        }
+    }
+    s.truncate(last, 16).unwrap();
+    assert!(matches!(recover_mem(s), Err(WalError::Corrupt { .. })));
+
+    // Without snapshots nothing is removed.
+    let all = cfg(SyncPolicy::Always, 2_048, 0);
+    let (_, d) = run_logged(MemStorage::new(), all, &msgs, &mut rng);
+    assert_eq!(records(&d.into_storage()).len(), 400);
 }
 
 // ---------------------------------------------------------------- truncation and compaction
@@ -920,7 +943,9 @@ fn send_and_wait(c: &mut Client, r: Request) -> Vec<Report> {
     let id = match r {
         Request::NewOrder { cl_ord_id, .. } | Request::Cancel { cl_ord_id } => cl_ord_id,
         Request::Replace { new_cl_ord_id, .. } => new_cl_ord_id,
-        Request::Kill { .. } | Request::Resume { .. } => unreachable!("not sent here"),
+        Request::Kill { .. } | Request::Resume { .. } | Request::Confirm { .. } => {
+            unreachable!("not sent here")
+        }
     };
     c.send(r).unwrap();
     let mut got = Vec::new();
@@ -935,7 +960,9 @@ fn send_and_wait(c: &mut Client, r: Request) -> Vec<Report> {
                     Report::CancelAck { cl_ord_id, .. } => {
                         matches!(r, Request::Cancel { .. }) && cl_ord_id == id
                     }
-                    Report::Fill { .. } | Report::KillState { .. } => false,
+                    Report::Fill { .. } | Report::KillState { .. } | Report::Confirmed { .. } => {
+                        false
+                    }
                 };
                 if done {
                     return got;

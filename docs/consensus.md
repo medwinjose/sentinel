@@ -34,7 +34,7 @@ simulation of a whole cluster) and `consensus_net.rs` (threads and loopback TCP)
   only the real leader can do.
 - **Client redirection.** A node that is not the leader answers a logon with a logout whose
   reason is "not the leader" and whose body carries the leader's order port when it knows it
-  (protocol version 3, [protocol.md](protocol.md)). The client logs on there and resends what was
+  (protocol version 4, [protocol.md](protocol.md)). The client logs on there and resends what was
   not acknowledged; the session's request numbers make a resent request a duplicate, not a new
   order.
 - **Snapshots and compaction.** Every 10,000 committed records (configurable), a node writes a
@@ -321,8 +321,6 @@ The time to answer at a fixed request rate is in
 - A disk stall no longer holds up the protocol, but no request commits while a majority's disks
   are stalled. The file with the term and the vote is still written on the protocol thread: an
   election on a stalled disk took it up to 0.27 s.
-- The tables of used order ids and of reports kept per client are moved when they outgrow their
-  memory, on the protocol thread. After a million requests one move took 50 to 120 ms.
 - All nodes run on one machine on loopback addresses; the measurements are of one laptop.
 - A node serves at most 64 clients at once. Its port for other nodes accepts any number of
   connections. With the disk work on the protocol thread, a client that sends without pause can
