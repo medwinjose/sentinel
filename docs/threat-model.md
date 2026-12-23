@@ -61,6 +61,10 @@ no real attacker sees, so it is a worst case. And against a defence that weights
 part of its state is the mean weight that the defence gives its own resting orders instead of its
 trust score: the anonymous weights follow from a public feed, so an attacker can compute them.
 
+**Attacker who knows the defence.** [robustness.md](robustness.md) looks for the attack that is
+worst for each way of reading depth: the scripted spoofer with every combination of five settings,
+and the adaptive spoofer trained against each defence.
+
 **Informed trader.** At each arrival it cancels what is left of its previous order and observes
 V plus an error drawn uniformly from the integers −2 to 2. If another agent's best ask is at least
 2 ticks below its observation, it buys with a limit price 2 ticks below the observation, taking

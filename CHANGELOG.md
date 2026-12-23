@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The plan of the test of the depth weights in 56 settings and against a spoofer that adapts, fixed
+  before its seeds are run: scripted attacks found by a search and learning spoofers trained against
+  each way of reading depth (`docs/robustness.md`, `docs/evidence/robustness-plan.json`,
+  `docs/evidence/robustness-tables.csv`, `sentinel_analysis.robustness`).
 - `depth-trust --settings`, `--train` and `--tables`: many settings in one call, and the adaptive
   spoofer trained against each way of reading depth; runs of a fixed time (`SimConfig::lasting`,
   `--seconds`) and options for the traders' rates, lifetimes and distances.
