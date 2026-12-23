@@ -1,6 +1,7 @@
 //! Trust weights for displayed depth inside the simulation.
 
 use sentinel_agents::action::AgentAction;
+use sentinel_agents::adaptive_spoofer::Reward;
 use sentinel_agents::depth_trust::{
     DepthTrust, DepthTrustSetup, DepthWeights, MEMORY_SECONDS, PRIOR_SECONDS,
 };
@@ -177,4 +178,96 @@ fn the_market_maker_reads_what_it_is_given() {
     assert_eq!(quotes(Some(0.0)), level);
     let up: Vec<i64> = level.iter().map(|p| p + 4).collect();
     assert_eq!(quotes(Some(1.0)), up);
+}
+
+/// The mean weight of one owner's orders at rest: none without orders, and
+/// after its orders were cancelled fast while another's stayed, lower than the
+/// other's.
+#[test]
+fn an_owner_can_ask_for_the_weight_of_its_orders() {
+    for weights in [DepthWeights::Anonymous, DepthWeights::Owner] {
+        let mut d = DepthTrust::new(setup(weights, false));
+        assert!(d.weights_depth());
+        let order = |agent: AgentId, seq: u64, quantity: u64| Order {
+            id: order_id(agent, seq),
+            agent_id: agent,
+            side: Side::Bid,
+            price: 100,
+            quantity,
+            timestamp: 0,
+        };
+        assert_eq!(d.mean_weight(1), None);
+        // Three orders that stay, so that staying is the usual case.
+        for seq in 0..3 {
+            d.resting(&order(1, seq, 20), 0);
+        }
+        let mut now = 0;
+        for i in 1..60 {
+            d.resting(&order(4, i, 500), now);
+            now += 300_000;
+            d.cancelled(order_id(4, i), now);
+        }
+        assert_eq!(d.mean_weight(4), None);
+        d.resting(&order(4, 99, 500), now);
+        d.imbalance(now);
+        let (honest, spoofer) = (d.mean_weight(1).unwrap(), d.mean_weight(4).unwrap());
+        if weights == DepthWeights::Anonymous {
+            assert!(honest > 0.99, "{honest}");
+            assert!(spoofer < 0.1, "{spoofer}");
+        } else {
+            // Nobody has traded: no usual share, everyone counts in full.
+            assert_eq!((honest, spoofer), (1.0, 1.0));
+        }
+    }
+    assert!(!DepthTrust::new(setup(DepthWeights::None, false)).weights_depth());
+}
+
+/// Against weighted depth the learning spoofer is told the weight of its own
+/// orders: once its layers are recognised it reaches the states of low trust,
+/// which its toxicity score never takes it to in the same runs.
+#[test]
+fn the_learner_is_told_the_weight_of_its_layers() {
+    use sentinel_agents::adaptive_spoofer::TrustBucket;
+    let low = |weights: Option<DepthWeights>| {
+        let mut cfg = SimConfig::adaptive(3, 3000);
+        cfg.depth_trust = weights.map(|w| setup(w, false));
+        let table = run(&cfg).adaptive_q_table.unwrap();
+        table.keys().filter(|s| s.trust == TrustBucket::Low).count()
+    };
+    assert_eq!(low(None), 0);
+    assert_eq!(low(Some(DepthWeights::None)), 0);
+    assert!(low(Some(DepthWeights::Anonymous)) > 2);
+}
+
+/// Without a layer at rest the learner still knows how it was last trusted.
+#[test]
+fn the_learner_remembers_the_weight_of_its_last_layer() {
+    use sentinel_agents::adaptive_spoofer::{LayerState, TrustBucket};
+    let mut cfg = SimConfig::adaptive(3, 3000);
+    cfg.depth_trust = Some(setup(DepthWeights::Anonymous, false));
+    let table = run(&cfg).adaptive_q_table.unwrap();
+    assert!(table
+        .keys()
+        .any(|s| s.trust == TrustBucket::Low && s.layers == LayerState::None));
+}
+
+/// Rewarded for displacement, the learner earns how far the quotes stand from
+/// the value: with a learning rate of 1 and no discount its values are single
+/// rewards, never negative.
+#[test]
+fn the_learner_is_rewarded_for_the_distance_of_the_quotes() {
+    let mut cfg = SimConfig::adaptive(3, 3000);
+    let learner = cfg.adaptive.as_mut().unwrap();
+    learner.reward = Reward::Displacement;
+    learner.learning_rate = 1.0;
+    learner.discount_factor = 0.0;
+    let r = run(&cfg);
+    let values: Vec<f64> = r
+        .adaptive_q_table
+        .unwrap()
+        .into_values()
+        .flatten()
+        .collect();
+    assert!(values.iter().all(|v| *v >= 0.0));
+    assert!(values.iter().any(|v| *v > 0.0));
 }

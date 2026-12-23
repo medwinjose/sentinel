@@ -21,7 +21,7 @@
 //! on V's time grid.
 
 use crate::action::{micros, AgentAction};
-use crate::adaptive_spoofer::{AdaptiveSpoofer, AdaptiveSpooferConfig, QTable};
+use crate::adaptive_spoofer::{AdaptiveSpoofer, AdaptiveSpooferConfig, QTable, Reward};
 use crate::depth_signal::{SignalSample, SignalTracker};
 use crate::depth_trust::{DepthTrust, DepthTrustSetup, OrderTrace};
 use crate::fundamental::Fundamental;
@@ -105,6 +105,8 @@ pub struct NoiseSetup {
     pub informed_quote_rate: f64,
     /// Largest error of that observation, in ticks (uniform on −n … n).
     pub informed_quote_error: i64,
+    /// Mean lifetime of those orders, in seconds; 0 is `mean_lifetime`.
+    pub informed_quote_lifetime: f64,
     /// Size range of passive orders in lots; equal to the crossing orders'
     /// range when it is (`min_qty`, `max_qty`).
     pub passive_min_qty: u64,
@@ -166,8 +168,12 @@ pub struct AdaptiveSetup {
     pub hawkes: HawkesParams,
     pub layer_distance: i64,
     pub layer_qty: u64,
+    /// Number of orders a layer is split into.
+    pub layer_orders: u64,
     pub take_qty: u64,
     pub inventory_limit: u64,
+    /// What it is rewarded for.
+    pub reward: Reward,
     pub epsilon: f64,
     pub learning_rate: f64,
     pub discount_factor: f64,
@@ -210,6 +216,8 @@ pub struct SimConfig {
     pub seed: u64,
     /// Maximum number of events; the run stops earlier if no agent has an event left.
     pub steps: usize,
+    /// Time after which no event is run, in seconds; None leaves only `steps`.
+    pub max_seconds: Option<f64>,
     /// Seed the book with a 100-lot bid at 99,990 and a 100-lot ask at 100,010.
     pub seed_book: bool,
     pub noise: Option<NoiseSetup>,
@@ -245,6 +253,7 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     crossing_run_exponent: 0.0,
     informed_quote_rate: 0.0,
     informed_quote_error: DEFAULT_INFORMED.observation_noise,
+    informed_quote_lifetime: 0.0,
     passive_min_qty: 10,
     passive_max_qty: 50,
     passive_size_table: None,
@@ -304,8 +313,10 @@ pub const DEFAULT_ADAPTIVE: AdaptiveSetup = AdaptiveSetup {
     hawkes: HawkesParams::new(5.0, 0.5, 1.5),
     layer_distance: 2,
     layer_qty: 500,
+    layer_orders: 1,
     take_qty: 20,
     inventory_limit: 200,
+    reward: Reward::Profit,
     epsilon: 0.1,
     learning_rate: 0.1,
     discount_factor: 0.9,
@@ -344,6 +355,7 @@ impl SimConfig {
         Self {
             seed,
             steps,
+            max_seconds: None,
             seed_book: true,
             noise: Some(DEFAULT_NOISE),
             informed: Some(DEFAULT_INFORMED),
@@ -442,6 +454,18 @@ impl SimConfig {
         cfg.noise = None;
         cfg.informed = None;
         cfg
+    }
+
+    /// Runs for `seconds` of simulated time, whatever the number of events, so
+    /// that a more active agent does not shorten the run; the market maker
+    /// quotes until the end.
+    pub fn lasting(mut self, seconds: f64) -> Self {
+        self.steps = usize::MAX;
+        self.max_seconds = Some(seconds);
+        if let Some(mm) = self.mm.as_mut() {
+            mm.session_seconds = seconds;
+        }
+        self
     }
 
     pub fn with_trust_modifier(mut self, strength: f64) -> Self {
@@ -568,6 +592,17 @@ pub struct AgentStats {
     pub maker_fills: u64,
     pub taker_fills: u64,
     pub filled_quantity: u64,
+    /// What its fills brought in less what they cost, in ticks × lots, and
+    /// the lots it holds.
+    pub cash: i64,
+    pub position: i64,
+}
+
+impl AgentStats {
+    /// Cash plus position at `mid`, in ticks × lots.
+    pub fn pnl(&self, mid: f64) -> f64 {
+        self.cash as f64 + self.position as f64 * mid
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -629,6 +664,9 @@ pub struct MmSummary {
     /// ψ, in ticks per unit of imbalance.
     pub imbalance_weight: f64,
     pub mean_effective_gamma: f64,
+    /// Mean over its refreshes of |centre of its quotes − V|, in ticks: how
+    /// far it quotes from the value.
+    pub mean_quote_displacement: f64,
     /// Number of fills of the market maker's orders, by counterparty.
     pub fills_by_counterparty: Vec<(AgentId, u64)>,
     /// `markout` split by who traded with the market maker.
@@ -977,6 +1015,13 @@ struct Simulation<'v, V: Venue> {
     inventory_risk: InventoryRisk,
     /// The market maker's position as the exchange's fills give it.
     mm_position: i64,
+    /// Σ |centre of the market maker's quotes − V| over its refreshes, and
+    /// their number.
+    displacement_sum: f64,
+    refreshes: u64,
+    /// The weight last given to the adaptive spoofer's resting orders.
+    told_weight: f64,
+    max_seconds: f64,
     /// The mid of each agent's view, kept like `current_mid`.
     view_mid: [f64; AGENT_SLOTS],
     /// Time of the event being applied, and of the last event applied.
@@ -1047,6 +1092,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 n.informed_quote_error,
                 rng_noise_informed,
             )
+            .with_informed_lifetime(n.informed_quote_lifetime)
             .with_passive_sizes(n.passive_min_qty, n.passive_max_qty);
             let agent = match (n.passive_size_table, n.crossing_size_table) {
                 (Some(p), Some(x)) => agent.with_size_tables(p, x),
@@ -1094,8 +1140,10 @@ impl<'v, V: Venue> Simulation<'v, V> {
                     agent_id: ADAPTIVE_ID,
                     layer_distance: a.layer_distance,
                     layer_qty: a.layer_qty,
+                    layer_orders: a.layer_orders,
                     take_qty: a.take_qty,
                     inventory_limit: a.inventory_limit,
+                    reward: a.reward,
                     epsilon: a.epsilon,
                     learning_rate: a.learning_rate,
                     discount_factor: a.discount_factor,
@@ -1219,6 +1267,10 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 .collect(),
             inventory_risk: InventoryRisk::default(),
             mm_position: 0,
+            displacement_sum: 0.0,
+            refreshes: 0,
+            told_weight: 1.0,
+            max_seconds: cfg.max_seconds.unwrap_or(f64::INFINITY),
             view_mid: [INITIAL_MID; AGENT_SLOTS],
             now: 0.0,
         }
@@ -1232,7 +1284,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
     /// it. Returns false when no agent has an event left.
     fn step(&mut self) -> bool {
         loop {
-            let next = self.next_agent_event();
+            let next = self
+                .next_agent_event()
+                .filter(|(_, t)| *t <= self.max_seconds);
             match (next, self.venue.next_due()) {
                 (None, None) => return false,
                 (None, Some(d)) => self.deliver(d),
@@ -1352,11 +1406,20 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 .map(|(a, rng)| a.pop_actions(rng, book))
                 .unwrap_or_default(),
             ADAPTIVE_ID => {
-                let trust = self.scorer.get_trust_score(ADAPTIVE_ID as u64);
+                // Against a defence that weights depth it is told the weight
+                // of its own orders, otherwise its trust score.
+                let trust = match self.depth_trust.as_ref().filter(|d| d.weights_depth()) {
+                    Some(d) => {
+                        self.told_weight = d.mean_weight(ADAPTIVE_ID).unwrap_or(self.told_weight);
+                        self.told_weight
+                    }
+                    None => self.scorer.get_trust_score(ADAPTIVE_ID as u64),
+                };
                 let mid = self.view_mid[slot(ADAPTIVE_ID)];
+                let displaced = self.displacement_sum;
                 self.adaptive
                     .as_mut()
-                    .map(|(a, rng)| a.pop_actions(rng, book, trust, mid))
+                    .map(|(a, rng)| a.pop_actions(rng, book, trust, mid, displaced))
                     .unwrap_or_default()
             }
             _ => self
@@ -1368,6 +1431,14 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 })
                 .unwrap_or_default(),
         };
+
+        if id == MM_ID {
+            if let Some(centre) = self.mm.as_ref().and_then(|mm| mm.quote_centre()) {
+                let value = self.fundamental.value_at(self.now) as f64;
+                self.displacement_sum += (centre - value).abs();
+                self.refreshes += 1;
+            }
+        }
 
         let now_us = micros(self.now);
         for action in actions {
@@ -1535,6 +1606,14 @@ impl<'v, V: Venue> Simulation<'v, V> {
             st.taker_fills += 1;
         }
         st.filled_quantity += f.quantity;
+        let lots = f.quantity as i64;
+        let value = f.price.saturating_mul(lots);
+        let (cash, position) = match f.side {
+            Side::Bid => (-value, lots),
+            Side::Ask => (value, -lots),
+        };
+        st.cash += cash;
+        st.position += position;
         if f.order_done {
             self.placed_at.remove(&f.order_id);
         }
@@ -1706,6 +1785,11 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 risk_horizon: mm.risk_horizon(),
                 imbalance_weight: mm.imbalance_weight(),
                 mean_effective_gamma: mm.mean_effective_gamma(),
+                mean_quote_displacement: if self.refreshes > 0 {
+                    self.displacement_sum / self.refreshes as f64
+                } else {
+                    0.0
+                },
                 fills_by_counterparty: self
                     .mm_counterparty_fills
                     .iter()

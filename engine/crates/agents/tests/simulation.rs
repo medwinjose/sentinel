@@ -683,3 +683,57 @@ fn the_markout_by_counterparty_sums_to_the_market_makers() {
         assert!(by.len() >= 2);
     }
 }
+
+/// A run by time ends at the last event before it, however active the spoofer,
+/// and the market maker quotes to the end.
+#[test]
+fn a_run_by_time_does_not_shorten_with_activity() {
+    let refreshes = |rate: f64| {
+        let mut cfg = SimConfig::standard(5, 10).lasting(60.0);
+        cfg.spoofer.as_mut().unwrap().hawkes.mu = rate;
+        let r = run(&cfg);
+        (r.stats.agent(MM_ID).unwrap().events, r.stats.events)
+    };
+    let (quiet, few) = refreshes(0.25);
+    let (busy, many) = refreshes(8.0);
+    // One refresh every 0.1 s, the first at 0.
+    assert!((599..=601).contains(&quiet), "{quiet}");
+    assert_eq!(quiet, busy);
+    assert!(many > few + 300, "{few} {many}");
+    // With the same limit by events the run is the usual one.
+    let mut both = SimConfig::standard(42, 2000);
+    both.max_seconds = Some(1e9);
+    assert_eq!(run(&both), run(&SimConfig::standard(42, 2000)));
+}
+
+/// The agents' cash and positions, kept from the fills: they add up to
+/// nothing over all agents, and the market maker's and the adaptive
+/// spoofer's agree with the books they keep themselves.
+#[test]
+fn cash_and_positions_add_up() {
+    let r = run(&SimConfig::adaptive(42, 4000));
+    let agents = &r.stats.agents;
+    assert_eq!(agents.iter().map(|a| a.cash).sum::<i64>(), 0);
+    assert_eq!(agents.iter().map(|a| a.position).sum::<i64>(), 0);
+    let mm = r.mm.as_ref().unwrap();
+    let kept = r.stats.agent(MM_ID).unwrap();
+    assert!(kept.position != 0 || kept.cash != 0);
+    assert_eq!(kept.position, mm.inventory);
+    assert_eq!(kept.pnl(r.final_mid), mm.pnl);
+}
+
+/// A lone market maker quotes around the seed book's mid of 100,000 while the
+/// value is 100,007 and stands still: 7 ticks away at every refresh.
+#[test]
+fn quote_displacement_is_the_distance_from_the_value() {
+    let mut cfg = SimConfig::standard(1, 50);
+    cfg.noise = None;
+    cfg.informed = None;
+    cfg.spoofer = None;
+    cfg.fundamental.initial = 100_007;
+    cfg.fundamental.sigma_sq = 0.0;
+    assert_eq!(run(&cfg).mm.unwrap().mean_quote_displacement, 7.0);
+    // Below the value or above it, the distance counts.
+    cfg.fundamental.initial = 99_995;
+    assert_eq!(run(&cfg).mm.unwrap().mean_quote_displacement, 5.0);
+}

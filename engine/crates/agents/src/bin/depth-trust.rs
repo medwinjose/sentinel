@@ -7,7 +7,12 @@
 //!     [--prior K] [--memory TAU] [--following]
 //!     [--layer-orders N] [--layer-size X] [--layer-distance D] [--spoofer-rate X]
 //!     [--theta X] [--psi X] [--no-spoofer] [--signal SIGNAL.csv]
-//!     [--informed-quotes X]
+//!     [--informed-quotes X] [--informed-lifetime S] [--layer-seconds S]
+//!     [--informed-edge N] [--informed-rate X] [--noise-rate X] [--lifetime S]
+//!     [--touch-join Q] [--follow-rate X] [--seconds S] [--only-spoofer]
+//!     [--adaptive profit|displacement] [--discount X] [--explore X] [--learn X]
+//!     [--settings SETTINGS.txt] [--tables TABLES.csv]
+//! depth-trust --train RUNS --settings SETTINGS.txt --out TABLES.csv ...
 //! ```
 //!
 //! Arms: `ignore` (ψ = 0), `unweighted`, `widening` (unweighted depth, the
@@ -28,11 +33,35 @@
 //! whole second, the order imbalance and the direction of the mid's next change
 //! ([`sentinel_agents::depth_signal`]). Money is in ticks × lots. Simulated; no
 //! test statistic is computed here.
+//!
+//! `--layer-seconds` is the longest time a layer rests; `--informed-edge` the
+//! informed trader's; `--informed-rate` and `--noise-rate` multiply the base
+//! arrival rates of the informed and the noise trader, `--lifetime` is the
+//! mean lifetime of the noise trader's orders and `--informed-lifetime` that of
+//! the informed resting orders. `--seconds` runs for a time instead of a
+//! number of events, `--only-spoofer` leaves out the runs without the spoofer.
+//!
+//! `--adaptive` puts the learning spoofer in the scripted one's place, with
+//! the reward named and layers as the layer options say (`--layer-size` of 500
+//! lots); `--discount`, `--explore` and `--learn` are its discount factor, its
+//! share of random actions and its learning rate.
+//!
+//! `--settings` runs several settings at once. Each line of the file is a name
+//! and options that are added to those of the command line; the rows then start
+//! with the name and end with the distance of the market maker's quotes from
+//! the value and the spoofer's profit. `--train` trains the learning spoofer
+//! against every arm of every setting on RUNS seeds and writes the tables;
+//! `--tables` gives them back to the settings and arms of the same names.
 
+use sentinel_agents::adaptive_spoofer::{QTable, Reward};
+use sentinel_agents::adaptive_training::{read_line, to_text, train};
 use sentinel_agents::depth_trust::{
     DepthTrustSetup, DepthWeights, MEMORY_SECONDS, PRIOR_SECONDS, SCORES,
 };
-use sentinel_agents::sim::{run, SimConfig, SimResult, DEFAULT_MARKOUT_HORIZON};
+use sentinel_agents::sim::{
+    run, SimConfig, SimResult, ADAPTIVE_ID, DEFAULT_ADAPTIVE, DEFAULT_MARKOUT_HORIZON, SPOOFER_ID,
+};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::process::ExitCode;
@@ -46,7 +75,9 @@ const ARMS: [&str; 6] = [
     "owner",
 ];
 
+#[derive(Clone)]
 struct Options {
+    name: String,
     out: String,
     orders: Option<String>,
     arms: Vec<String>,
@@ -66,10 +97,28 @@ struct Options {
     no_spoofer: bool,
     signal: Option<String>,
     informed_quotes: Option<f64>,
+    informed_lifetime: f64,
+    layer_seconds: Option<f64>,
+    informed_edge: Option<i64>,
+    informed_rate: f64,
+    noise_rate: f64,
+    lifetime: Option<f64>,
+    touch_join: f64,
+    follow_rate: f64,
+    seconds: Option<f64>,
+    only_spoofer: bool,
+    adaptive: Option<Reward>,
+    discount: f64,
+    explore: f64,
+    learn: f64,
+    settings: Option<String>,
+    tables: Option<String>,
+    train: Option<u64>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
+        name: String::new(),
         out: String::new(),
         orders: None,
         arms: ARMS.iter().map(|a| a.to_string()).collect(),
@@ -89,6 +138,23 @@ fn parse(args: &[String]) -> Result<Options, String> {
         no_spoofer: false,
         signal: None,
         informed_quotes: None,
+        informed_lifetime: 0.0,
+        layer_seconds: None,
+        informed_edge: None,
+        informed_rate: 1.0,
+        noise_rate: 1.0,
+        lifetime: None,
+        touch_join: 0.0,
+        follow_rate: 0.0,
+        seconds: None,
+        only_spoofer: false,
+        adaptive: None,
+        discount: DEFAULT_ADAPTIVE.discount_factor,
+        explore: DEFAULT_ADAPTIVE.epsilon,
+        learn: DEFAULT_ADAPTIVE.learning_rate,
+        settings: None,
+        tables: None,
+        train: None,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -98,6 +164,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
         }
         if flag == "--no-spoofer" {
             o.no_spoofer = true;
+            continue;
+        }
+        if flag == "--only-spoofer" {
+            o.only_spoofer = true;
             continue;
         }
         let v = it
@@ -121,6 +191,28 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--spoofer-rate" => o.spoofer_rate = v.parse().map_err(|e| bad(&e))?,
             "--theta" => o.theta = Some(v.parse().map_err(|e| bad(&e))?),
             "--informed-quotes" => o.informed_quotes = Some(v.parse().map_err(|e| bad(&e))?),
+            "--informed-lifetime" => o.informed_lifetime = v.parse().map_err(|e| bad(&e))?,
+            "--layer-seconds" => o.layer_seconds = Some(v.parse().map_err(|e| bad(&e))?),
+            "--informed-edge" => o.informed_edge = Some(v.parse().map_err(|e| bad(&e))?),
+            "--informed-rate" => o.informed_rate = v.parse().map_err(|e| bad(&e))?,
+            "--noise-rate" => o.noise_rate = v.parse().map_err(|e| bad(&e))?,
+            "--lifetime" => o.lifetime = Some(v.parse().map_err(|e| bad(&e))?),
+            "--touch-join" => o.touch_join = v.parse().map_err(|e| bad(&e))?,
+            "--follow-rate" => o.follow_rate = v.parse().map_err(|e| bad(&e))?,
+            "--seconds" => o.seconds = Some(v.parse().map_err(|e| bad(&e))?),
+            "--adaptive" => {
+                o.adaptive = Some(match v.as_str() {
+                    "profit" => Reward::Profit,
+                    "displacement" => Reward::Displacement,
+                    _ => return Err(bad(&"profit or displacement")),
+                })
+            }
+            "--discount" => o.discount = v.parse().map_err(|e| bad(&e))?,
+            "--explore" => o.explore = v.parse().map_err(|e| bad(&e))?,
+            "--learn" => o.learn = v.parse().map_err(|e| bad(&e))?,
+            "--settings" => o.settings = Some(v.clone()),
+            "--tables" => o.tables = Some(v.clone()),
+            "--train" => o.train = Some(v.parse().map_err(|e| bad(&e))?),
             "--psi" => o.psi = Some(v.parse().map_err(|e| bad(&e))?),
             _ => return Err(format!("unknown option {flag}")),
         }
@@ -136,6 +228,11 @@ fn parse(args: &[String]) -> Result<Options, String> {
         ("--memory", o.memory),
         ("--layer-size", o.layer_size),
         ("--spoofer-rate", o.spoofer_rate),
+        ("--informed-rate", o.informed_rate),
+        ("--noise-rate", o.noise_rate),
+        ("--lifetime", o.lifetime.unwrap_or(1.0)),
+        ("--layer-seconds", o.layer_seconds.unwrap_or(1.0)),
+        ("--seconds", o.seconds.unwrap_or(1.0)),
     ] {
         if !(x.is_finite() && x > 0.0) {
             return Err(format!("{name} must be positive"));
@@ -143,6 +240,33 @@ fn parse(args: &[String]) -> Result<Options, String> {
     }
     if o.layer_distance.is_some_and(|d| d < 0) {
         return Err("--layer-distance must be 0 or more".to_string());
+    }
+    for (name, x) in [
+        ("--touch-join", o.touch_join),
+        ("--discount", o.discount),
+        ("--explore", o.explore),
+        ("--learn", o.learn),
+    ] {
+        if !(0.0..=1.0).contains(&x) {
+            return Err(format!("{name} must be between 0 and 1"));
+        }
+    }
+    for (name, x) in [
+        ("--informed-lifetime", o.informed_lifetime),
+        ("--follow-rate", o.follow_rate),
+    ] {
+        if !(x.is_finite() && x >= 0.0) {
+            return Err(format!("{name} must be 0 or more"));
+        }
+    }
+    if o.informed_edge.is_some_and(|x| x < 0) {
+        return Err("--informed-edge must be 0 or more".to_string());
+    }
+    if o.no_spoofer && o.only_spoofer {
+        return Err("--no-spoofer and --only-spoofer leave nothing to run".to_string());
+    }
+    if o.train.is_some() && o.adaptive.is_none() && o.settings.is_none() {
+        return Err("--train needs --adaptive".to_string());
     }
     if o.theta.is_some_and(|x| !(0.0..=1.0).contains(&x)) {
         return Err("--theta must be between 0 and 1".to_string());
@@ -175,14 +299,28 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
     } else {
         SimConfig::standard(seed, o.steps)
     };
+    let scaled = |q: u64| ((q as f64 * o.layer_size).round() as u64).max(1);
     match cfg.spoofer.as_mut() {
+        Some(_) if spoofer && o.adaptive.is_some() => {
+            cfg.spoofer = None;
+            let mut a = DEFAULT_ADAPTIVE;
+            a.reward = o.adaptive.unwrap_or(a.reward);
+            a.layer_orders = o.layer_orders;
+            a.layer_qty = scaled(a.layer_qty);
+            a.layer_distance = o.layer_distance.unwrap_or(a.layer_distance);
+            a.hawkes.mu *= o.spoofer_rate;
+            a.discount_factor = o.discount;
+            a.epsilon = o.explore;
+            a.learning_rate = o.learn;
+            cfg.adaptive = Some(a);
+        }
         Some(s) if spoofer => {
-            let scaled = |q: u64| ((q as f64 * o.layer_size).round() as u64).max(1);
             s.layer_orders = o.layer_orders;
             s.layer_min_qty = scaled(s.layer_min_qty);
             s.layer_max_qty = scaled(s.layer_max_qty);
             s.layer_distance = o.layer_distance.unwrap_or(s.layer_distance);
             s.hawkes.mu *= o.spoofer_rate;
+            s.max_layer_seconds = o.layer_seconds.unwrap_or(s.max_layer_seconds);
         }
         _ => cfg.spoofer = None,
     }
@@ -200,6 +338,22 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
     if let (Some(noise), Some(rate)) = (cfg.noise.as_mut(), o.informed_quotes) {
         noise.informed_quote_rate = rate;
     }
+    if let Some(noise) = cfg.noise.as_mut() {
+        noise.hawkes.mu *= o.noise_rate;
+        noise.mean_lifetime = o.lifetime.unwrap_or(noise.mean_lifetime);
+        noise.informed_quote_lifetime = o.informed_lifetime;
+        if o.touch_join > 0.0 {
+            noise.touch_join = o.touch_join;
+        }
+        if o.follow_rate > 0.0 {
+            noise.follow_rate = o.follow_rate;
+            noise.follow_fraction = 0.5;
+        }
+    }
+    if let Some(informed) = cfg.informed.as_mut() {
+        informed.hawkes.mu *= o.informed_rate;
+        informed.edge = o.informed_edge.unwrap_or(informed.edge);
+    }
     if let Some(mm) = cfg.mm.as_mut() {
         mm.imbalance_weight = o.psi.unwrap_or(mm.imbalance_weight);
         match arm {
@@ -208,21 +362,30 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
             _ => {}
         }
     }
-    cfg
+    match o.seconds {
+        Some(seconds) => cfg.lasting(seconds),
+        None => cfg,
+    }
 }
 
 struct Job {
+    /// Its setting's place among the settings.
+    setting: usize,
     seed: u64,
     spoofer: bool,
     arm: String,
     record: bool,
 }
 
-/// Runs every job, results in the order of the jobs.
-fn run_all(o: &Options, jobs: &[Job]) -> Result<Vec<SimResult>, String> {
+/// What `work` makes of every job, on `threads` threads, in the order of the jobs.
+fn in_parallel<J: Sync, T: Send>(
+    threads: usize,
+    jobs: &[J],
+    work: impl Fn(&J) -> T + Sync,
+) -> Result<Vec<T>, String> {
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut done: Vec<(usize, SimResult)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..o.threads.min(jobs.len().max(1)))
+    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(jobs.len().max(1)))
             .map(|_| {
                 scope.spawn(|| {
                     let mut out = Vec::new();
@@ -231,7 +394,7 @@ fn run_all(o: &Options, jobs: &[Job]) -> Result<Vec<SimResult>, String> {
                         let Some(j) = jobs.get(i) else {
                             return out;
                         };
-                        out.push((i, run(&config(o, &j.arm, j.seed, j.spoofer, j.record))));
+                        out.push((i, work(j)));
                     }
                 })
             })
@@ -252,35 +415,39 @@ fn create(path: &str) -> Result<BufWriter<File>, String> {
         .map_err(|e| format!("cannot create {path}: {e}"))
 }
 
-fn write_runs(path: &str, jobs: &[Job], results: &[SimResult]) -> Result<(), String> {
+const RUN_COLUMNS: &str = "seed,spoofer,arm,adverse_selection,effective_spread,realised_spread,pnl,fills,matured_fills,inventory_variance,max_abs_inventory,mean_abs_mid_value_gap,events";
+
+fn run_row(j: &Job, r: &SimResult) -> Result<String, String> {
+    let mm = r.mm.as_ref().ok_or("configuration has no market maker")?;
+    let k = &mm.markout;
+    Ok(format!(
+        "{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        j.seed,
+        u8::from(j.spoofer),
+        j.arm,
+        k.adverse_selection,
+        k.effective_spread,
+        k.realised_spread,
+        mm.pnl,
+        k.fills,
+        k.matured_fills,
+        mm.inventory_risk.variance,
+        mm.inventory_risk.max_abs,
+        r.price_discovery.mean_abs_gap,
+        r.stats.events
+    ))
+}
+
+fn write_lines(
+    path: &str,
+    header: &str,
+    rows: impl IntoIterator<Item = Result<String, String>>,
+) -> Result<(), String> {
     let io = |e: std::io::Error| format!("write failed: {e}");
     let mut w = create(path)?;
-    writeln!(
-        w,
-        "seed,spoofer,arm,adverse_selection,effective_spread,realised_spread,pnl,fills,matured_fills,inventory_variance,max_abs_inventory,mean_abs_mid_value_gap,events"
-    )
-    .map_err(io)?;
-    for (j, r) in jobs.iter().zip(results) {
-        let mm = r.mm.as_ref().ok_or("configuration has no market maker")?;
-        let k = &mm.markout;
-        writeln!(
-            w,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
-            j.seed,
-            u8::from(j.spoofer),
-            j.arm,
-            k.adverse_selection,
-            k.effective_spread,
-            k.realised_spread,
-            mm.pnl,
-            k.fills,
-            k.matured_fills,
-            mm.inventory_risk.variance,
-            mm.inventory_risk.max_abs,
-            r.price_discovery.mean_abs_gap,
-            r.stats.events
-        )
-        .map_err(io)?;
+    writeln!(w, "{header}").map_err(io)?;
+    for row in rows {
+        writeln!(w, "{}", row?).map_err(io)?;
     }
     w.flush().map_err(io)
 }
@@ -359,20 +526,41 @@ fn write_signal(path: &str, jobs: &[Job], results: &[SimResult]) -> Result<(), S
     w.flush().map_err(io)
 }
 
-fn main_with(args: &[String]) -> Result<(), String> {
-    let o = parse(args)?;
-    let recorded = o.arms.iter().find(|a| weights(a).is_some());
-    if o.orders.is_some() && recorded.is_none() {
-        return Err("--orders needs an arm that uses a score".to_string());
+/// The settings of a file: on each line a name and options added to `args`.
+/// Empty lines and lines that start with # are skipped.
+fn settings(args: &[String], text: &str) -> Result<Vec<Options>, String> {
+    let mut out: Vec<Options> = Vec::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace().map(str::to_string);
+        let Some(name) = words.next().filter(|n| !n.starts_with('#')) else {
+            continue;
+        };
+        if name.contains(',') || out.iter().any(|o| o.name == name) {
+            return Err(format!("the name {name} is used twice or has a comma"));
+        }
+        let all: Vec<String> = args.iter().cloned().chain(words).collect();
+        let mut o = parse(&all).map_err(|e| format!("{name}: {e}"))?;
+        o.name = name;
+        out.push(o);
     }
+    if out.is_empty() {
+        return Err("no settings in the file".to_string());
+    }
+    Ok(out)
+}
+
+/// The runs of one setting.
+fn jobs(o: &Options, setting: usize) -> Vec<Job> {
+    let recorded = o.arms.iter().find(|a| weights(a).is_some());
     let mut jobs = Vec::new();
     for seed in o.first_seed..o.first_seed + o.seeds {
         for spoofer in [true, false] {
-            if spoofer && o.no_spoofer {
+            if (spoofer && o.no_spoofer) || (!spoofer && o.only_spoofer) {
                 continue;
             }
             for arm in &o.arms {
                 jobs.push(Job {
+                    setting,
                     seed,
                     spoofer,
                     arm: arm.clone(),
@@ -381,8 +569,121 @@ fn main_with(args: &[String]) -> Result<(), String> {
             }
         }
     }
-    let results = run_all(&o, &jobs)?;
-    write_runs(&o.out, &jobs, &results)?;
+    jobs
+}
+
+type Tables = HashMap<(String, String), QTable>;
+
+const TABLE_COLUMNS: &str =
+    "setting,arm,state,layer_bid,layer_ask,sell_at_bid,buy_at_ask,cancel_layers,hold";
+
+/// Reads lines of setting, arm and a line of a table ([`to_text`]).
+fn read_tables(text: &str) -> Result<Tables, String> {
+    let mut tables = Tables::new();
+    let mut lines = text.lines();
+    if lines.next() != Some(TABLE_COLUMNS) {
+        return Err("not a file of tables".to_string());
+    }
+    for line in lines {
+        let mut parts = line.splitn(3, ',');
+        let (Some(setting), Some(arm), Some(rest)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(format!("not a line of a table: {line}"));
+        };
+        let key = (setting.to_string(), arm.to_string());
+        read_line(tables.entry(key).or_default(), rest)?;
+    }
+    Ok(tables)
+}
+
+fn read(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))
+}
+
+/// Trains the learning spoofer against every arm of every setting.
+fn train_all(all: &[Options], runs: u64) -> Result<Vec<String>, String> {
+    if let Some(o) = all.iter().find(|o| o.adaptive.is_none()) {
+        return Err(format!("{}: --train needs --adaptive", o.name));
+    }
+    let cells: Vec<(&Options, &String)> = all
+        .iter()
+        .flat_map(|o| o.arms.iter().map(move |a| (o, a)))
+        .collect();
+    let threads = all.first().map_or(1, |o| o.threads);
+    let tables = in_parallel(threads, &cells, |(o, arm)| {
+        let table = train(|s| config(o, arm, s, true, false), o.first_seed, runs);
+        to_text(&table)
+    })?;
+    let mut rows = Vec::new();
+    for ((o, arm), text) in cells.iter().zip(&tables) {
+        rows.extend(text.lines().map(|l| format!("{},{arm},{l}", o.name)));
+    }
+    Ok(rows)
+}
+
+fn run_settings(all: &[Options], tables: &Tables, path: &str) -> Result<(), String> {
+    let jobs: Vec<Job> = all
+        .iter()
+        .enumerate()
+        .flat_map(|(i, o)| jobs(o, i))
+        .collect();
+    let threads = all.first().map_or(1, |o| o.threads);
+    let rows = in_parallel(threads, &jobs, |j| {
+        let o = &all[j.setting];
+        let mut cfg = config(o, &j.arm, j.seed, j.spoofer, false);
+        if cfg.adaptive.is_some() {
+            cfg.adaptive_q_table = tables.get(&(o.name.clone(), j.arm.clone())).cloned();
+        }
+        let r = run(&cfg);
+        let spoofer = r
+            .stats
+            .agents
+            .iter()
+            .find(|a| [SPOOFER_ID, ADAPTIVE_ID].contains(&a.agent_id));
+        Ok(format!(
+            "{},{},{},{}",
+            o.name,
+            run_row(j, &r)?,
+            r.mm.as_ref().map_or(0.0, |mm| mm.mean_quote_displacement),
+            spoofer.map_or(0.0, |a| a.pnl(r.final_mid))
+        ))
+    })?;
+    let header = format!("setting,{RUN_COLUMNS},quote_displacement,spoofer_pnl");
+    write_lines(path, &header, rows)
+}
+
+fn main_with(args: &[String]) -> Result<(), String> {
+    let o = parse(args)?;
+    if o.settings.is_some() || o.train.is_some() {
+        if o.orders.is_some() || o.signal.is_some() {
+            return Err("--orders and --signal are for one setting".to_string());
+        }
+        let all = match &o.settings {
+            Some(path) => settings(args, &read(path)?)?,
+            None => vec![o.clone()],
+        };
+        if let Some(runs) = o.train {
+            let rows = train_all(&all, runs)?;
+            return write_lines(&o.out, TABLE_COLUMNS, rows.into_iter().map(Ok));
+        }
+        let tables = match &o.tables {
+            Some(path) => read_tables(&read(path)?)?,
+            None => Tables::new(),
+        };
+        return run_settings(&all, &tables, &o.out);
+    }
+    if o.tables.is_some() {
+        return Err("--tables needs --settings".to_string());
+    }
+    if o.orders.is_some() && !o.arms.iter().any(|a| weights(a).is_some()) {
+        return Err("--orders needs an arm that uses a score".to_string());
+    }
+    let jobs = jobs(&o, 0);
+    let results = in_parallel(o.threads, &jobs, |j| {
+        run(&config(&o, &j.arm, j.seed, j.spoofer, j.record))
+    })?;
+    let rows = jobs.iter().zip(&results).map(|(j, r)| run_row(j, r));
+    write_lines(&o.out, RUN_COLUMNS, rows)?;
     if let Some(path) = &o.orders {
         write_orders(path, &jobs, &results)?;
     }
@@ -457,5 +758,176 @@ mod tests {
         for bad in ["--theta 1.5", "--theta NaN", "--psi -1", "--psi inf"] {
             assert!(cfg("anonymous", bad).is_err(), "{bad}");
         }
+    }
+
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(String::from).collect()
+    }
+
+    fn cfg(options: &str) -> Result<SimConfig, String> {
+        parse(&words(&format!("--out x {options}")))
+            .map(|o| config(&o, "anonymous", 1, true, false))
+    }
+
+    #[test]
+    fn the_market_options_change_what_they_name() {
+        let standard = cfg("").unwrap();
+        let mut want = standard.clone();
+        let noise = want.noise.as_mut().unwrap();
+        noise.hawkes.mu *= 2.0;
+        noise.mean_lifetime = 2.5;
+        noise.touch_join = 0.25;
+        noise.follow_rate = 10.0;
+        noise.follow_fraction = 0.5;
+        noise.informed_quote_rate = 7.18;
+        noise.informed_quote_lifetime = 1.0;
+        let informed = want.informed.as_mut().unwrap();
+        informed.hawkes.mu *= 0.5;
+        informed.edge = 4;
+        want.spoofer.as_mut().unwrap().max_layer_seconds = 5.0;
+        let got = cfg(
+            "--noise-rate 2 --lifetime 2.5 --touch-join 0.25 --follow-rate 10 \
+             --informed-quotes 7.18 --informed-lifetime 1 --informed-rate 0.5 --informed-edge 4 \
+             --layer-seconds 5",
+        );
+        assert_eq!(got.unwrap(), want);
+        assert_eq!(cfg("--seconds 300").unwrap(), standard.lasting(300.0));
+        for bad in [
+            "--noise-rate 0",
+            "--lifetime 0",
+            "--touch-join 2",
+            "--follow-rate -1",
+            "--informed-lifetime -1",
+            "--informed-edge -1",
+            "--layer-seconds 0",
+            "--seconds 0",
+            "--explore 2",
+            "--adaptive fame",
+            "--only-spoofer --no-spoofer",
+            "--train 5",
+        ] {
+            assert!(cfg(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_learner_takes_the_place_of_the_spoofer() {
+        let got = cfg(
+            "--adaptive displacement --layer-orders 25 --layer-distance 0 --layer-size 2 \
+             --spoofer-rate 0.5 --discount 0.99 --explore 0 --learn 0",
+        )
+        .unwrap();
+        assert!(got.spoofer.is_none());
+        let mut want = DEFAULT_ADAPTIVE;
+        want.reward = Reward::Displacement;
+        want.layer_orders = 25;
+        want.layer_distance = 0;
+        want.layer_qty = 1000;
+        want.hawkes.mu = 2.5;
+        want.discount_factor = 0.99;
+        want.epsilon = 0.0;
+        want.learning_rate = 0.0;
+        assert_eq!(got.adaptive, Some(want));
+        assert_eq!(
+            cfg("--adaptive profit").unwrap().adaptive,
+            Some(DEFAULT_ADAPTIVE)
+        );
+        // Without the spoofer the learner is not there either.
+        let o = parse(&words("--out x --adaptive profit")).unwrap();
+        let none = config(&o, "ignore", 1, false, false);
+        assert!(none.adaptive.is_none() && none.spoofer.is_none());
+    }
+
+    #[test]
+    fn a_line_of_settings_adds_to_the_command_line() {
+        let args = words("--out x --seeds 7 --psi 1");
+        let text = "# a comment\n\na --psi 4\nb --arms owner --first-seed 3\n";
+        let got = settings(&args, text).unwrap();
+        let seen: Vec<_> = got
+            .iter()
+            .map(|o| (o.name.as_str(), o.seeds, o.first_seed, o.psi, o.arms.len()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("a", 7, 100, Some(4.0), 6), ("b", 7, 3, Some(1.0), 1)]
+        );
+        for bad in ["", "a\na", "a,b", "a --psi", "a --nothing 1"] {
+            assert!(settings(&args, bad).is_err(), "{bad}");
+        }
+        let all = jobs(&got[1], 1);
+        assert_eq!(all.len(), 14);
+        assert!(all.iter().all(|j| j.setting == 1 && j.arm == "owner"));
+        let only = parse(&words("--out x --only-spoofer --seeds 2 --arms ignore")).unwrap();
+        assert!(jobs(&only, 0).iter().all(|j| j.spoofer) && jobs(&only, 0).len() == 2);
+    }
+
+    /// Tables written by training come back to the setting and arm they were
+    /// trained for.
+    #[test]
+    fn tables_come_back_to_their_setting_and_arm() {
+        let args =
+            words("--out x --adaptive profit --seconds 60 --threads 2 --arms ignore,anonymous");
+        let all = settings(&args, "one\ntwo --layer-orders 25").unwrap();
+        let rows = train_all(&all, 2).unwrap();
+        let text = format!("{TABLE_COLUMNS}\n{}\n", rows.join("\n"));
+        let tables = read_tables(&text).unwrap();
+        assert_eq!(tables.len(), 4);
+        for o in &all {
+            for arm in &o.arms {
+                let want = train(|s| config(o, arm, s, true, false), 100, 2);
+                assert_eq!(tables[&(o.name.clone(), arm.clone())], want);
+            }
+        }
+        for bad in ["", "setting\n", &format!("{TABLE_COLUMNS}\na,b\n")] {
+            assert!(read_tables(bad).is_err(), "{bad}");
+        }
+        let scripted = settings(&words("--out x"), "one").unwrap();
+        assert!(train_all(&scripted, 1).is_err());
+    }
+
+    /// The file of a run holds, under each name, what the run itself gives when
+    /// the learner starts from its table.
+    #[test]
+    fn a_row_holds_the_run_with_its_table() {
+        let args = words(
+            "--out x --adaptive profit --seconds 60 --threads 1 --arms anonymous --seeds 1 \
+             --only-spoofer --explore 0 --learn 0",
+        );
+        let all = settings(&args, "one").unwrap();
+        let train_args = words("--out x --adaptive profit --seconds 60 --arms anonymous");
+        let learning = settings(&train_args, "one").unwrap();
+        let table = train(
+            |s| config(&learning[0], "anonymous", s, true, false),
+            200,
+            5,
+        );
+        let key = ("one".to_string(), "anonymous".to_string());
+        let path = std::env::temp_dir().join(format!("depth-trust-row-{}.csv", std::process::id()));
+        let name = path.to_str().unwrap();
+        let mut seen = Vec::new();
+        for tables in [Tables::new(), Tables::from([(key, table.clone())])] {
+            run_settings(&all, &tables, name).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<Vec<&str>> = text.lines().map(|l| l.split(',').collect()).collect();
+            assert_eq!(lines.len(), 2);
+            let under = |column: &str| -> f64 {
+                let i = lines[0].iter().position(|c| *c == column).unwrap();
+                lines[1][i].parse().unwrap()
+            };
+            seen.push((under("quote_displacement"), under("spoofer_pnl")));
+        }
+        std::fs::remove_file(&path).unwrap();
+        for (start, got) in [None, Some(table)].into_iter().zip(&seen) {
+            let mut cfg = config(&all[0], "anonymous", all[0].first_seed, true, false);
+            cfg.adaptive_q_table = start;
+            let r = run(&cfg);
+            let learner = r.stats.agents.iter().find(|a| a.agent_id == ADAPTIVE_ID);
+            let want = (
+                r.mm.as_ref().unwrap().mean_quote_displacement,
+                learner.unwrap().pnl(r.final_mid),
+            );
+            assert_eq!(*got, want);
+        }
+        assert_ne!(seen[0], seen[1]);
     }
 }

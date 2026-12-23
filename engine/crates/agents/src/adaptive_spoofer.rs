@@ -54,27 +54,39 @@ pub const ACTIONS: [RLAction; 6] = [
     RLAction::Hold,
 ];
 
+/// What the spoofer is rewarded for, credited at its next arrival.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reward {
+    /// The change in its mark-to-market P&L, cash plus inventory at the mid,
+    /// in ticks × lots.
+    Profit,
+    /// How far the market maker's quotes stood from the fundamental value:
+    /// |centre of its quotes − V| summed over its refreshes since, in ticks. It
+    /// needs V, which no real attacker sees: a worst case.
+    Displacement,
+}
+
 /// Q-values per state, one entry per action in `ACTIONS` order.
 pub type QTable = HashMap<RLState, [f64; 6]>;
 
 /// Most layers it keeps resting at once; a further layer action is a hold.
 pub const MAX_LAYERS: usize = 3;
 
-/// Tabular Q-learning spoofer whose reward is its trading profit.
+/// Tabular Q-learning spoofer, rewarded for its trading profit or for moving
+/// the market maker's quotes ([`Reward`]).
 ///
-/// Actions: place a layer (`layer_qty` lots, `layer_distance` ticks behind the
-/// other agents' best price) on the bid or the ask side; sell at the best bid
+/// Actions: place a layer (`layer_qty` lots in `layer_orders` orders of nearly
+/// equal size, `layer_distance` ticks behind the other agents' best price) on
+/// the bid or the ask side; sell at the best bid
 /// or buy at the best ask, taking at most `take_qty` lots and at most what
 /// rests at that one price, after cancelling its own layers on the side it
 /// trades against (so it cannot trade with itself); cancel all its layers; or
 /// wait. A trade that would take |inventory| past `inventory_limit` is not
-/// sent. State: its trust score in three bands, the sides its layers are on,
-/// and the sign of its inventory.
+/// sent. State: how far it is trusted in three bands, the sides its layers are
+/// on, and the sign of its inventory.
 ///
-/// Reward for the action taken at one arrival, credited at its next arrival:
-/// the change in its mark-to-market P&L, cash plus inventory at the mid, in
-/// ticks × lots. Spoofing pays only if the layers move the price it then
-/// trades at.
+/// With [`Reward::Profit`] spoofing pays only if the layers move the price it
+/// then trades at.
 pub struct AdaptiveSpoofer {
     pub q_table: QTable,
     epsilon: f64,
@@ -86,11 +98,14 @@ pub struct AdaptiveSpoofer {
     next_seq: u64,
     layer_distance: i64,
     layer_qty: u64,
+    layer_orders: u64,
     take_qty: u64,
     inventory_limit: u64,
+    reward: Reward,
 
-    /// Resting layers: id and side.
-    layers: Vec<(u64, Side)>,
+    /// The orders of its resting layers.
+    layers: Vec<LayerOrder>,
+    layers_placed: u64,
     next_arrival_time: Option<f64>,
 
     last_state: Option<RLState>,
@@ -98,18 +113,28 @@ pub struct AdaptiveSpoofer {
 
     cash: f64,
     inventory: i64,
-    /// Mark-to-market P&L at the previous arrival.
+    /// What its reward is the change of, at the previous arrival.
     last_value: f64,
     q_updates: u64,
     action_counts: [u64; 6],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LayerOrder {
+    id: u64,
+    side: Side,
+    /// The layer it belongs to.
+    layer: u64,
 }
 
 pub struct AdaptiveSpooferConfig {
     pub agent_id: AgentId,
     pub layer_distance: i64,
     pub layer_qty: u64,
+    pub layer_orders: u64,
     pub take_qty: u64,
     pub inventory_limit: u64,
+    pub reward: Reward,
     pub epsilon: f64,
     pub learning_rate: f64,
     pub discount_factor: f64,
@@ -127,9 +152,12 @@ impl AdaptiveSpoofer {
             next_seq: 0,
             layer_distance: cfg.layer_distance,
             layer_qty: cfg.layer_qty,
+            layer_orders: cfg.layer_orders,
             take_qty: cfg.take_qty,
             inventory_limit: cfg.inventory_limit,
+            reward: cfg.reward,
             layers: Vec::new(),
+            layers_placed: 0,
             next_arrival_time: None,
             last_state: None,
             last_action: None,
@@ -183,13 +211,21 @@ impl AdaptiveSpoofer {
             }
         }
         if done {
-            self.layers.retain(|&(id, _)| id != order_id);
+            self.layers.retain(|o| o.id != order_id);
         }
     }
 
     /// Forget an order the book rejected.
     pub fn on_reject(&mut self, order_id: u64) {
-        self.layers.retain(|&(id, _)| id != order_id);
+        self.layers.retain(|o| o.id != order_id);
+    }
+
+    /// Layers with at least one order still at rest.
+    fn layers_at_rest(&self) -> usize {
+        // Orders are kept in the order of their placing, a layer's together.
+        let mut layers: Vec<u64> = self.layers.iter().map(|o| o.layer).collect();
+        layers.dedup();
+        layers.len()
     }
 
     fn state(&self, trust_score: f64) -> RLState {
@@ -200,8 +236,8 @@ impl AdaptiveSpoofer {
         } else {
             TrustBucket::High
         };
-        let bid = self.layers.iter().any(|&(_, s)| s == Side::Bid);
-        let ask = self.layers.iter().any(|&(_, s)| s == Side::Ask);
+        let bid = self.layers.iter().any(|o| o.side == Side::Bid);
+        let ask = self.layers.iter().any(|o| o.side == Side::Ask);
         let layers = match (bid, ask) {
             (false, false) => LayerState::None,
             (true, false) => LayerState::Bid,
@@ -266,12 +302,12 @@ impl AdaptiveSpoofer {
 
     fn cancel_side(&mut self, side: Option<Side>, timestamp: u64) -> Vec<AgentAction> {
         let mut out = Vec::new();
-        self.layers.retain(|&(id, s)| {
-            let cancel = side.is_none_or(|x| x == s);
+        self.layers.retain(|o| {
+            let cancel = side.is_none_or(|x| x == o.side);
             if cancel {
                 out.push(AgentAction::CancelOrder {
                     timestamp,
-                    order_id: id,
+                    order_id: o.id,
                 });
             }
             !cancel
@@ -279,14 +315,17 @@ impl AdaptiveSpoofer {
         out
     }
 
-    /// The actions of one arrival. `mid` is the mid-price now, used for its
-    /// mark-to-market P&L.
+    /// The actions of one arrival. `trust_score` is how far it is trusted, from
+    /// 0 to 1; `mid` is the mid-price now, used for its mark-to-market P&L;
+    /// `displaced` is |centre of the market maker's quotes − V| summed over the
+    /// refreshes so far.
     pub fn pop_actions<R: RngExt>(
         &mut self,
         rng: &mut R,
         book: &OrderBook,
         trust_score: f64,
         mid: f64,
+        displaced: f64,
     ) -> Vec<AgentAction> {
         let current_time = self.next_event_time(rng);
         self.next_arrival_time = None;
@@ -294,7 +333,10 @@ impl AdaptiveSpoofer {
         let me = self.agent_id;
 
         let state = self.state(trust_score);
-        let value = self.pnl(mid);
+        let value = match self.reward {
+            Reward::Profit => self.pnl(mid),
+            Reward::Displacement => displaced,
+        };
         self.update_q(state, value - self.last_value);
         self.last_value = value;
 
@@ -307,7 +349,7 @@ impl AdaptiveSpoofer {
 
         match action {
             RLAction::LayerBid | RLAction::LayerAsk => {
-                if self.layers.len() >= MAX_LAYERS {
+                if self.layers_at_rest() >= MAX_LAYERS {
                     return Vec::new();
                 }
                 let (side, price) = if action == RLAction::LayerBid {
@@ -324,16 +366,24 @@ impl AdaptiveSpoofer {
                 if price < 1 {
                     return Vec::new();
                 }
-                let id = self.next_id();
-                self.layers.push((id, side));
-                vec![AgentAction::PlaceOrder(Order {
-                    id,
-                    agent_id: me,
-                    side,
-                    price,
-                    quantity: self.layer_qty,
-                    timestamp,
-                })]
+                let layer = self.layers_placed;
+                self.layers_placed += 1;
+                let n = self.layer_orders.clamp(1, self.layer_qty.max(1));
+                (0..n)
+                    .map(|i| {
+                        let id = self.next_id();
+                        self.layers.push(LayerOrder { id, side, layer });
+                        AgentAction::PlaceOrder(Order {
+                            id,
+                            agent_id: me,
+                            side,
+                            price,
+                            // The first `layer_qty % n` orders are one lot larger.
+                            quantity: self.layer_qty / n + u64::from(i < self.layer_qty % n),
+                            timestamp,
+                        })
+                    })
+                    .collect()
             }
             RLAction::SellAtBid | RLAction::BuyAtAsk => {
                 let side = if action == RLAction::SellAtBid {
@@ -386,8 +436,10 @@ mod tests {
             agent_id: 4,
             layer_distance: 2,
             layer_qty: 500,
+            layer_orders: 1,
             take_qty: 20,
             inventory_limit: 200,
+            reward: Reward::Profit,
             epsilon,
             learning_rate,
             discount_factor: discount,
@@ -418,7 +470,7 @@ mod tests {
         let mut checked = 0;
         for _ in 0..200 {
             let t = agent.next_event_time(&mut rng);
-            for action in agent.pop_actions(&mut rng, &book, 1.0, 100_000.0) {
+            for action in agent.pop_actions(&mut rng, &book, 1.0, 100_000.0, 0.0) {
                 assert_eq!(action.timestamp(), micros(t));
                 checked += 1;
             }
@@ -435,11 +487,11 @@ mod tests {
         let mut agent =
             AdaptiveSpoofer::new(HawkesSimulator::new(5.0, 0.5, 1.5), config(0.0, 1.0, 0.0));
         let book = seeded_book();
-        let _ = agent.pop_actions(&mut rng, &book, 1.0, 100_000.0);
+        let _ = agent.pop_actions(&mut rng, &book, 1.0, 100_000.0, 0.0);
         let state = agent.last_state.expect("state recorded");
         let action = agent.last_action.expect("action recorded");
         agent.on_fill(99, Side::Bid, 100_010, 20, true);
-        let _ = agent.pop_actions(&mut rng, &book, 1.0, 100_013.0);
+        let _ = agent.pop_actions(&mut rng, &book, 1.0, 100_013.0, 0.0);
         let idx = ACTIONS
             .iter()
             .position(|a| *a == action)
@@ -455,15 +507,20 @@ mod tests {
     fn take_cancels_own_layers_and_is_capped() {
         let mut agent =
             AdaptiveSpoofer::new(HawkesSimulator::new(5.0, 0.5, 1.5), config(0.0, 0.1, 0.9));
-        agent.layers.push((order_id(4, 77), Side::Bid));
-        agent.layers.push((order_id(4, 78), Side::Ask));
+        for (seq, side) in [(77, Side::Bid), (78, Side::Ask)] {
+            agent.layers.push(LayerOrder {
+                id: order_id(4, seq),
+                side,
+                layer: seq,
+            });
+        }
         let state = agent.state(1.0);
         // Make SellAtBid the greedy choice in this state.
         let mut qs = [0.0; 6];
         qs[2] = 1.0;
         agent.q_table.insert(state, qs);
         let mut rng = StdRng::seed_from_u64(1);
-        let actions = agent.pop_actions(&mut rng, &seeded_book(), 1.0, 100_000.0);
+        let actions = agent.pop_actions(&mut rng, &seeded_book(), 1.0, 100_000.0, 0.0);
         assert_eq!(actions.len(), 2);
         assert!(
             matches!(actions[0], AgentAction::CancelOrder { order_id, .. } if order_id == order_id_of(77))
@@ -474,16 +531,85 @@ mod tests {
             }
             _ => panic!("expected an order"),
         }
-        assert_eq!(agent.layers, vec![(order_id(4, 78), Side::Ask)]);
+        assert_eq!(agent.layers.len(), 1);
+        assert_eq!(agent.layers[0].id, order_id(4, 78));
 
         // At the limit, no sell is sent.
         agent.inventory = -200;
         let state = agent.state(1.0);
         agent.q_table.insert(state, qs);
-        let actions = agent.pop_actions(&mut rng, &seeded_book(), 1.0, 100_000.0);
+        let actions = agent.pop_actions(&mut rng, &seeded_book(), 1.0, 100_000.0, 0.0);
         assert!(actions
             .iter()
             .all(|a| !matches!(a, AgentAction::PlaceOrder(_))));
+    }
+
+    /// Makes `action` the greedy choice in the agent's present state.
+    fn prefer(agent: &mut AdaptiveSpoofer, trust: f64, action: RLAction) {
+        let mut qs = [0.0; 6];
+        qs[ACTIONS.iter().position(|a| *a == action).unwrap()] = 1.0;
+        agent.q_table.insert(agent.state(trust), qs);
+    }
+
+    /// A layer of 500 lots in 7 orders: three of 72 lots, four of 71, at one
+    /// price; it counts as one layer, and still does when all but one order of
+    /// it are gone.
+    #[test]
+    fn a_split_layer_is_one_layer() {
+        let mut cfg = config(0.0, 0.0, 0.9);
+        cfg.layer_orders = 7;
+        let mut agent = AdaptiveSpoofer::new(HawkesSimulator::new(5.0, 0.5, 1.5), cfg);
+        let mut rng = StdRng::seed_from_u64(1);
+        let book = seeded_book();
+        for layer in 1..=MAX_LAYERS {
+            prefer(&mut agent, 1.0, RLAction::LayerAsk);
+            let orders: Vec<Order> = agent
+                .pop_actions(&mut rng, &book, 1.0, 100_000.0, 0.0)
+                .into_iter()
+                .map(|a| match a {
+                    AgentAction::PlaceOrder(o) => o,
+                    _ => panic!("expected an order"),
+                })
+                .collect();
+            let sizes: Vec<u64> = orders.iter().map(|o| o.quantity).collect();
+            assert_eq!(sizes, [72, 72, 72, 71, 71, 71, 71]);
+            assert!(orders
+                .iter()
+                .all(|o| (o.side, o.price) == (Side::Ask, 100_012)));
+            assert_eq!(agent.layers_at_rest(), layer);
+        }
+        assert!(agent
+            .pop_actions(&mut rng, &book, 1.0, 100_000.0, 0.0)
+            .is_empty());
+        for seq in 0..6 {
+            agent.on_fill(order_id_of(seq), Side::Ask, 100_012, 72, true);
+        }
+        assert_eq!(agent.layers_at_rest(), MAX_LAYERS);
+        agent.on_reject(order_id_of(6));
+        assert_eq!(agent.layers_at_rest(), MAX_LAYERS - 1);
+        let state = agent.state(1.0);
+        assert_eq!(state.layers, LayerState::Ask);
+        prefer(&mut agent, 1.0, RLAction::CancelLayers);
+        let cancels = agent.pop_actions(&mut rng, &book, 1.0, 100_000.0, 0.0);
+        assert_eq!(cancels.len(), 14);
+        assert_eq!(agent.layers_at_rest(), 0);
+    }
+
+    /// Rewarded for displacement, an action earns what the sum grew by until
+    /// the next arrival, and its profit does not matter.
+    #[test]
+    fn the_other_reward_is_the_growth_of_the_displacement() {
+        let mut cfg = config(0.0, 1.0, 0.0);
+        cfg.reward = Reward::Displacement;
+        let mut agent = AdaptiveSpoofer::new(HawkesSimulator::new(5.0, 0.5, 1.5), cfg);
+        let mut rng = StdRng::seed_from_u64(5);
+        let book = seeded_book();
+        let _ = agent.pop_actions(&mut rng, &book, 1.0, 100_000.0, 12.5);
+        let state = agent.last_state.unwrap();
+        agent.on_fill(99, Side::Bid, 100_010, 20, true);
+        let _ = agent.pop_actions(&mut rng, &book, 1.0, 90_000.0, 20.0);
+        // The first action was the first of the table, all values being equal.
+        assert_eq!(agent.q_table[&state][0], 7.5);
     }
 
     fn order_id_of(seq: u64) -> u64 {

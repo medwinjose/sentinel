@@ -82,6 +82,8 @@ struct InformedQuotes {
     /// Mean number per second.
     rate: f64,
     error: i64,
+    /// Mean lifetime in seconds; `None`: that of the other orders.
+    mean_lifetime: Option<f64>,
     next_time: f64,
     rng: StdRng,
 }
@@ -242,12 +244,23 @@ impl NoiseTrader {
             let mut q = InformedQuotes {
                 rate,
                 error: error.max(0),
+                mean_lifetime: None,
                 next_time: 0.0,
                 rng,
             };
             q.draw_next();
             q
         });
+        self
+    }
+
+    /// Give those orders lifetimes with a mean of their own, in seconds. 0 or
+    /// below keeps the mean of the other orders. Needs
+    /// [`with_cancellation`](Self::with_cancellation) as well.
+    pub fn with_informed_lifetime(mut self, mean: f64) -> Self {
+        if let Some(q) = self.informed.as_mut() {
+            q.mean_lifetime = (mean > 0.0 && mean.is_finite()).then_some(mean);
+        }
         self
     }
 
@@ -442,6 +455,7 @@ impl NoiseTrader {
             None => 0,
         };
         let u: f64 = q.rng.random();
+        let own_mean = q.mean_lifetime;
         let order = Order {
             id: order_id(self.agent_id, self.next_seq),
             agent_id: self.agent_id,
@@ -452,6 +466,7 @@ impl NoiseTrader {
         };
         self.next_seq += 1;
         if let Some((mean, _)) = self.cancellation {
+            let mean = own_mean.unwrap_or(mean);
             self.expire(order.id, time - mean * (1.0 - u).ln());
         }
         Some(AgentAction::PlaceOrder(order))
@@ -1306,6 +1321,33 @@ mod tests {
         assert!((bids(0, 200, &even) - 0.5).abs() < 0.025);
         rest(&mut even, 2, 0, Side::Ask, 102, 1);
         assert!((bids(0, 101, &even) - 0.5).abs() < 0.025);
+    }
+
+    /// Informed orders can have a mean lifetime of their own, 0.5 s here
+    /// beside 5 s: a tenth of the lifetime for the same draws.
+    #[test]
+    fn informed_quotes_can_live_shorter() {
+        let lifetimes = |own: f64| {
+            let (agent, _) = setup_agent();
+            let mut a = agent
+                .with_cancellation(5.0, StdRng::seed_from_u64(9))
+                .with_informed_quotes(2.0, 2, StdRng::seed_from_u64(3))
+                .with_informed_lifetime(own);
+            let book = OrderBook::new();
+            let mut out = Vec::new();
+            for _ in 0..500 {
+                let placed = a.informed.as_ref().unwrap().next_time;
+                a.place_informed(&book, 100_000).unwrap();
+                let id = order_id(1, a.next_seq - 1);
+                out.push(f64::from_bits(a.resting[&id]) - placed);
+            }
+            out
+        };
+        let (same, own, short) = (lifetimes(0.0), lifetimes(5.0), lifetimes(0.5));
+        assert_eq!(same, own);
+        for (a, b) in same.iter().zip(&short) {
+            assert!((a - 10.0 * b).abs() < 1e-9, "{a} {b}");
+        }
     }
 
     /// Sizes, distances and lifetimes follow the laws of the other passive

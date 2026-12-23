@@ -139,6 +139,13 @@ fn distance_cell(ticks: i64) -> usize {
     }
 }
 
+fn side_index(side: Side) -> usize {
+    match side {
+        Side::Bid => 0,
+        Side::Ask => 1,
+    }
+}
+
 fn age_cell(age_us: u64) -> usize {
     AGE_ENDS.iter().filter(|&&end| age_us >= end).count()
 }
@@ -166,6 +173,8 @@ struct Cell {
 pub struct AnonymousTrust {
     setup: AnonymousSetup,
     resting: BTreeMap<Reference, Resting>,
+    /// Number of resting orders at each price, bids and asks.
+    prices: [BTreeMap<i64, usize>; 2],
     cells: [Cell; CELLS],
     now_us: u64,
     /// H and whether enough has been seen to score at all; set by `advance`.
@@ -177,6 +186,7 @@ impl AnonymousTrust {
         Self {
             setup,
             resting: BTreeMap::new(),
+            prices: Default::default(),
             cells: [Cell::default(); CELLS],
             now_us: 0,
             usual_rate: None,
@@ -204,6 +214,7 @@ impl AnonymousTrust {
                 } else {
                     0
                 };
+                *self.prices[side_index(side)].entry(price).or_default() += 1;
                 self.resting.insert(
                     reference,
                     Resting {
@@ -228,11 +239,11 @@ impl AnonymousTrust {
                     None => false,
                 };
                 if done {
-                    self.resting.remove(&reference);
+                    self.remove(reference);
                 }
             }
             FeedMessage::Delete { reference } => {
-                if let Some(o) = self.resting.remove(&reference) {
+                if let Some(o) = self.remove(reference) {
                     let age = now_us.saturating_sub(o.placed_us);
                     // Deleted in the instant it was added: never displayed.
                     if age > 0 {
@@ -243,17 +254,26 @@ impl AnonymousTrust {
         }
     }
 
+    fn remove(&mut self, reference: Reference) -> Option<Resting> {
+        let o = self.resting.remove(&reference)?;
+        let prices = &mut self.prices[side_index(o.side)];
+        if let Some(n) = prices.get_mut(&o.price) {
+            *n -= 1;
+            if *n == 0 {
+                prices.remove(&o.price);
+            }
+        }
+        Some(o)
+    }
+
     /// The best price among the orders it knows of.
     pub fn best(&self, side: Side) -> Option<i64> {
-        let prices = self
-            .resting
-            .values()
-            .filter(|o| o.side == side)
-            .map(|o| o.price);
+        let prices = &self.prices[side_index(side)];
         match side {
-            Side::Bid => prices.max(),
-            Side::Ask => prices.min(),
+            Side::Bid => prices.last_key_value(),
+            Side::Ask => prices.first_key_value(),
         }
+        .map(|(&price, _)| price)
     }
 
     /// Adds the time since the last call to the cells of the resting orders,
@@ -485,11 +505,18 @@ impl DepthTrust {
         }
     }
 
+    /// The score without quantities is kept only when something reads it.
+    fn keeps_no_quantity(&self) -> bool {
+        self.setup.record || self.setup.weights == DepthWeights::AnonymousNoQuantity
+    }
+
     fn send(&mut self, message: FeedMessage, owner: AgentId, now_us: u64) {
         // The reader is the market maker: it leaves out its own orders.
         if owner != MM_ID {
             self.anonymous.on_message(message, now_us);
-            self.no_quantity.on_message(message, now_us);
+            if self.keeps_no_quantity() {
+                self.no_quantity.on_message(message, now_us);
+            }
         }
     }
 
@@ -545,10 +572,35 @@ impl DepthTrust {
             .map_or(1.0, |&o| self.owner.weight(o))
     }
 
+    /// Whether the market maker's depth is weighted by one of the scores.
+    pub fn weights_depth(&self) -> bool {
+        self.setup.weights != DepthWeights::None
+    }
+
+    /// The mean weight, by the score in use, of the orders of `owner` at rest.
+    /// None when it has none.
+    pub fn mean_weight(&self, owner: AgentId) -> Option<f64> {
+        let (mut sum, mut n) = (0.0, 0u64);
+        for &r in self.anonymous.resting.keys() {
+            if self.owner_of.get(&r) == Some(&owner) {
+                sum += match self.setup.weights {
+                    DepthWeights::None => 1.0,
+                    DepthWeights::Anonymous => self.anonymous.weight(r),
+                    DepthWeights::AnonymousNoQuantity => self.no_quantity.weight(r),
+                    DepthWeights::Owner => self.owner.weight(owner),
+                };
+                n += 1;
+            }
+        }
+        (n > 0).then(|| sum / n as f64)
+    }
+
     /// The imbalance the market maker reads at its refresh at `now_us`.
     pub fn imbalance(&mut self, now_us: u64) -> Option<f64> {
         self.anonymous.advance(now_us);
-        self.no_quantity.advance(now_us);
+        if self.keeps_no_quantity() {
+            self.no_quantity.advance(now_us);
+        }
         self.owner.advance();
         if self.setup.record {
             self.sample(now_us);

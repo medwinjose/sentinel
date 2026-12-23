@@ -93,6 +93,8 @@ pub struct AvellanedaStoikovMM {
     last_other_trade: Option<f64>,
     other_trade_average: Option<f64>,
     last_micro_price: Option<f64>,
+    /// See [`quote_centre`](Self::quote_centre).
+    quote_centre: Option<f64>,
 
     agent_id: AgentId,
     next_seq: u64,
@@ -153,6 +155,7 @@ impl AvellanedaStoikovMM {
             last_other_trade: None,
             other_trade_average: None,
             last_micro_price: None,
+            quote_centre: None,
             agent_id,
             next_seq: 0,
             last_bid_id: None,
@@ -345,6 +348,13 @@ impl AvellanedaStoikovMM {
         self.cash + (self.inventory as f64 * current_mid)
     }
 
+    /// Centre of the quotes of its last refresh, before rounding and before
+    /// they are kept from trading on arrival: its fair value less the inventory
+    /// shift. `None` before the first.
+    pub fn quote_centre(&self) -> Option<f64> {
+        self.quote_centre
+    }
+
     pub fn quotes_placed(&self) -> u64 {
         self.quotes_placed
     }
@@ -453,6 +463,7 @@ impl AvellanedaStoikovMM {
             self.shift_clamped += 1;
         }
         let r = fair - inventory_shift;
+        self.quote_centre = Some(r);
 
         let ln_term = (1.0 + effective_gamma / self.kappa).ln();
         let raw_delta = risk + (2.0 / effective_gamma) * ln_term;
@@ -822,6 +833,13 @@ mod tests {
         let flat = quote_prices(0);
         assert!(quote_prices(10) < flat, "long inventory lowers the bid");
         assert!(quote_prices(-10) > flat, "short inventory raises the bid");
+
+        // The centre of the quotes moves by γσ²H = 0.1 tick per lot.
+        let mut mm = quoting_mm();
+        assert_eq!(mm.quote_centre(), None);
+        mm.inventory = 10;
+        mm.pop_actions(&book);
+        assert_eq!(mm.quote_centre(), Some(99_999.0));
     }
 
     #[test]

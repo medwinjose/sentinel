@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `depth-trust --settings`, `--train` and `--tables`: many settings in one call, and the adaptive
+  spoofer trained against each way of reading depth; runs of a fixed time (`SimConfig::lasting`,
+  `--seconds`) and options for the traders' rates, lifetimes and distances.
+- The adaptive spoofer can split its layers, be rewarded for moving the market maker's quotes
+  (`Reward::Displacement`) and, against weighted depth, be told the weight of its own orders. Off by
+  default. Runs also report how far the market maker quotes from the value and every agent's P&L.
 - The comparisons of the depth weights in the market whose honest depth is informative, carried out
   once as planned on 1,000 seeds: the weights lower the market maker's adverse selection against
   reading depth in full and against ignoring it (`docs/informative-depth.md`,

@@ -54,7 +54,12 @@ to 20 lots and no more than rests at that price, after cancelling its own layers
 trades against), cancel its layers, or wait. Its inventory is limited to 200 lots. The reward for
 an action, credited at its next arrival, is the change in its mark-to-market P&L (cash plus
 inventory at the mid-price), in ticks × lots. It runs in the standard market in place of the
-spoofer.
+spoofer. Three things can be changed, all off by default. Its layers can be split into several
+orders. It can be rewarded for moving the market maker's quotes instead: the distance of their
+centre from V, summed over the market maker's refreshes since its last arrival. That needs V, which
+no real attacker sees, so it is a worst case. And against a defence that weights depth, the first
+part of its state is the mean weight that the defence gives its own resting orders instead of its
+trust score: the anonymous weights follow from a public feed, so an attacker can compute them.
 
 **Informed trader.** At each arrival it cancels what is left of its previous order and observes
 V plus an error drawn uniformly from the integers −2 to 2. If another agent's best ask is at least
