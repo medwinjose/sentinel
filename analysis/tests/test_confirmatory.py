@@ -13,6 +13,7 @@ from scipy import stats
 
 from sentinel_analysis import confirmatory as c
 from sentinel_analysis.depth_trust import find_binary
+from sentinel_analysis.informative_depth import RATE
 
 
 def runs_with(shift: dict, seeds: int = 300, noise: float = 20.0) -> pd.DataFrame:
@@ -268,3 +269,57 @@ def test_simulated_runs_do_not_depend_on_the_chunks_and_settings_differ():
     def quiet(s):
         return by[s].xs(0, level="spoofer").sort_index()
     assert quiet("split_layer").equals(quiet("standard").loc[quiet("split_layer").index])
+
+
+def test_the_informative_market_keeps_the_rules_and_changes_every_setting():
+    m = c.MARKETS["informative"]
+    assert m.primary == c.PRIMARY
+    assert set(m.settings) == {"standard", "split_layer"}
+    assert set(m.secondary) == {
+        "widening_against_full_depth", "owner_against_full_depth", "owner_against_weights",
+        "split_layer_against_full_depth", "split_layer_against_no_depth"}
+    for name, (options, arms) in m.settings.items():
+        plain, same_arms = c.SETTINGS[name]
+        assert options == [*plain, "--informed-quotes", str(RATE)]
+        assert arms == same_arms
+
+
+def test_a_plan_names_its_market_and_is_judged_by_its_comparisons():
+    names = ("standard", "split_layer")
+    runs = runs_with({("standard", 1, "unweighted"): 50.0})
+    runs = runs[runs.setting.isin(names)]
+    plan = c.make_plan(runs, costs_of(), 7_000, market="informative")
+    assert plan["market"] == "informative"
+    families = c.MARKETS["informative"]
+    assert set(plan["pilot"]["secondary"]) == set(families.secondary)
+    result = c.judge(runs, costs_of(), {**plan, "approved": "a date"})
+    assert result["market"] == "informative"
+    assert set(result["secondary"]) == set(families.secondary)
+    assert result["primary"]["weights_against_full_depth"]["finding"] == "lower"
+    # The correction is over these five, not over the standard market's thirteen.
+    assert "market" not in c.judge(runs_with({}), costs_of(), PLAN)
+
+
+def test_a_result_of_the_informative_market_is_drawn_with_its_settings(tmp_path):
+    names = ("standard", "split_layer")
+    runs = runs_with({})
+    result = c.judge(runs[runs.setting.isin(names)], costs_of(), {**PLAN, "market": "informative"})
+    c.plot(result, tmp_path / "a.svg")
+    text = (tmp_path / "a.svg").read_text(encoding="utf-8")
+    assert "honest depth informative" in text and "layer in 25 orders" in text
+    assert "noise trader leans" not in text
+
+
+def test_the_informative_market_is_the_one_run():
+    try:
+        binary = find_binary()
+    except FileNotFoundError:
+        if os.environ.get("SENTINEL_REQUIRE_ENGINE") == "1":
+            raise
+        pytest.skip("depth-trust is not built")
+    plain, _ = c.simulate(binary, 40, 2)
+    told, costs = c.simulate(binary, 40, 2, market="informative")
+    assert set(told.setting) == {"standard", "split_layer"} and len(costs) == 2
+    key = ["setting", "seed", "spoofer", "arm"]
+    a, b = (x.set_index(key)["adverse_selection"] for x in (plain, told))
+    assert not b.equals(a.loc[b.index])

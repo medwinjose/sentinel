@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The plan of the comparisons of the depth weights in the market whose honest depth is informative,
+  fixed before its seeds are run (`docs/informative-depth.md`,
+  `docs/evidence/preregistration-informative.json`, `confirmatory pilot --market informative`).
 - A simulated market whose honest depth is as informative as in the exchange data: resting orders of
   people who observe the value with an error (`NoiseSetup::informed_quote_rate`, off by default),
   their rate set by a rule fixed beforehand, and the measure it rests on, how well the order

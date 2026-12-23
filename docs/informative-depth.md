@@ -5,8 +5,8 @@ In the standard simulated market a market maker does best by ignoring the depth 
 depth if honest depth there has nothing to say. This page measures how much it says, in the
 simulation and in exchange data, and sets up a market in which it says as much as in the data.
 
-**This market was fixed on 2026-12-23, before any spoofer or any defence was run in it.** The
-comparisons of the defence in it are planned.
+**This market was fixed and published on 2026-12-23, before any spoofer or any defence was run in
+it.** The plan of the comparisons below was published after a pilot and before their seeds were run.
 
 ## How much depth says
 
@@ -61,6 +61,39 @@ below zero). Ticks × lots per run of 5,000 events, simulated:
 
 **Yes:** here a market maker that ignores depth gives something up, and a defence has something to
 save.
+
+## The plan for the defence
+
+Fixed on 2026-12-23, before any of its seeds was run
+([evidence/preregistration-informative.json](evidence/preregistration-informative.json)). It is the
+plan of [preregistration.md](preregistration.md) carried over: the same question, the same score with
+the same settings, the same tests, Holm's correction and rules, one run and one judgement.
+
+- **Seeds 33000 to 33999.** The rule gives 200; 1,000 are taken, as before.
+- **Main comparisons** of the market maker's adverse selection at 5 s: the weights less full depth and
+  the weights less no depth, each with the spoofer and reported whichever way it comes out; and the
+  weights less full depth without it, which must not be worse by 3 or more (10 % of the 38.1 of full
+  depth in the pilot, rounded down).
+- **Five secondary ones,** corrected by themselves: widening the spread less full depth; owner-id
+  weights less full depth and less the anonymous weights; and, with the layer split into 25 orders,
+  the weights less full depth and less no depth. The settings of the first plan that change how
+  strongly traders react to depth are left out.
+- **Cost to honest depth,** upper end of the interval within: 12 % of its quantity discounted with the
+  spoofer, 11 % without, 14 s from the first layer to one recognised at sight.
+
+What is known before the run, from a pilot on seeds 32500 to 32599 (ticks × lots per run):
+
+| The market maker | Spoofer on | Spoofer off |
+|---|---|---|
+| widens its spread by the market-wide trust score | 101.7 | 40.1 |
+| ignores depth | 99.2 | 63.3 |
+| reads depth in full | 92.7 | 38.1 |
+| **weights depth, anonymous** | **62.2** | **38.5** |
+| weights depth, owner ids | 61.7 | 37.9 |
+
+So the expected answer is that the weights do better than both, unlike in the standard market. At
+1,000 seeds every comparison has more than 99 % power for half the pilot's difference, except owner ids
+against anonymous weights (2 %): "no difference shown" there will not mean that they are equal.
 
 ## Limits
 

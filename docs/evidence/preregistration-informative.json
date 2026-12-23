@@ -1,0 +1,105 @@
+{
+ "simulation": true,
+ "market": "informative",
+ "approved": "2026-12-23",
+ "pilot": {
+  "first_seed": 32500,
+  "seeds": 100,
+  "mean_adverse_selection": {
+   "split_layer": {
+    "without_spoofer": {
+     "anonymous": 38.54,
+     "ignore": 63.32,
+     "unweighted": 38.055
+    },
+    "with_spoofer": {
+     "anonymous": 66.135,
+     "ignore": 99.245,
+     "unweighted": 92.665
+    }
+   },
+   "standard": {
+    "without_spoofer": {
+     "anonymous": 38.54,
+     "ignore": 63.32,
+     "owner": 37.935,
+     "unweighted": 38.055,
+     "widening": 40.12
+    },
+    "with_spoofer": {
+     "anonymous": 62.23,
+     "ignore": 99.245,
+     "owner": 61.68,
+     "unweighted": 92.665,
+     "widening": 101.72
+    }
+   }
+  },
+  "honest_depth": {
+   "honest_discounted_with_spoofer": 0.0854626,
+   "honest_discounted_without_spoofer": 0.0801071,
+   "seconds_to_recognise": 10.3698
+  },
+  "primary": {
+   "weights_against_full_depth": {
+    "pilot_mean": -30.435,
+    "pilot_sd": 22.441,
+    "powered_for": 15.2175,
+    "seeds_needed": 200,
+    "power_reached": true,
+    "power_at_n": 1.0,
+    "false_alarm_rate": 0.0497
+   },
+   "weights_against_no_depth": {
+    "pilot_mean": -37.015,
+    "pilot_sd": 28.0743,
+    "powered_for": 18.5075,
+    "seeds_needed": 200,
+    "power_reached": true,
+    "power_at_n": 1.0,
+    "false_alarm_rate": 0.0537
+   },
+   "no_worse_without_spoofer": {
+    "pilot_mean": 0.485,
+    "pilot_sd": 7.65528,
+    "powered_for": 3.0,
+    "seeds_needed": 200,
+    "power_reached": true,
+    "power_at_n": 1.0,
+    "false_alarm_rate": 0.0549
+   }
+  },
+  "secondary": {
+   "widening_against_full_depth": {
+    "pilot_mean": 9.055,
+    "pilot_sd": 25.9257
+   },
+   "owner_against_full_depth": {
+    "pilot_mean": -30.985,
+    "pilot_sd": 24.2453
+   },
+   "owner_against_weights": {
+    "pilot_mean": -0.55,
+    "pilot_sd": 20.8801
+   },
+   "split_layer_against_full_depth": {
+    "pilot_mean": -26.53,
+    "pilot_sd": 25.3656
+   },
+   "split_layer_against_no_depth": {
+    "pilot_mean": -33.11,
+    "pilot_sd": 32.913
+   }
+  }
+ },
+ "first_seed": 33000,
+ "seeds": 1000,
+ "seeds_by_rule": 200,
+ "margin": 3,
+ "limits": {
+  "honest_discounted_with_spoofer": 0.12,
+  "honest_discounted_without_spoofer": 0.11,
+  "seconds_to_recognise": 14.0
+ },
+ "t_test_holds": true
+}

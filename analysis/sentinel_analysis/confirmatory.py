@@ -13,6 +13,10 @@ own seeds and judges it. It refuses a plan that has not been approved. `plot` dr
     python -m sentinel_analysis.confirmatory run --plan PLAN.json --runs RUNS.csv --out RESULT.json
     python -m sentinel_analysis.confirmatory plot --json RESULT.json --out FIGURE.svg
 
+`--market informative` asks the same in the market whose honest depth is worth reading
+(docs/informative-depth.md): the same comparisons and rules, without the settings that change how
+strongly traders react to depth.
+
 Needs the engine's `depth-trust` binary (`cargo build --release -p sentinel-agents`).
 """
 
@@ -23,6 +27,7 @@ import json
 import math
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -60,6 +65,27 @@ SECONDARY = {
     **{f"{s}_against_{name}": (s, 1, "anonymous", other) for s in SENSITIVITY
        for name, other in (("full_depth", "unweighted"), ("no_depth", "ignore"))},
 }
+
+
+@dataclass(frozen=True)
+class Market:
+    """The settings run in one market and the two families of comparisons."""
+
+    settings: dict
+    primary: dict
+    secondary: dict
+
+
+# Informed resting orders per second in the market of docs/informative-depth.md.
+INFORMED_QUOTES = 3.59
+KEPT_THERE = ("standard", "split_layer")
+MARKETS = {
+    "standard": Market(SETTINGS, PRIMARY, SECONDARY),
+    "informative": Market(
+        {s: ([*SETTINGS[s][0], "--informed-quotes", str(INFORMED_QUOTES)], SETTINGS[s][1])
+         for s in KEPT_THERE},
+        PRIMARY, {name: key for name, key in SECONDARY.items() if key[0] in KEPT_THERE}),
+}
 COSTS = ("honest_discounted_with_spoofer", "honest_discounted_without_spoofer",
          "seconds_to_recognise")
 
@@ -91,14 +117,14 @@ def order_costs(orders: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def simulate(binary: Path, first_seed: int, seeds: int,
-             chunk: int = CHUNK) -> tuple[pd.DataFrame, pd.DataFrame]:
+def simulate(binary: Path, first_seed: int, seeds: int, chunk: int = CHUNK,
+             market: str = "standard") -> tuple[pd.DataFrame, pd.DataFrame]:
     """Every run of every setting, and the costs to honest depth in the standard one."""
     runs, costs = [], []
     with tempfile.TemporaryDirectory() as tmp:
         for start in range(first_seed, first_seed + seeds, chunk):
             n = min(chunk, first_seed + seeds - start)
-            for name, (options, arms) in SETTINGS.items():
+            for name, (options, arms) in MARKETS[market].settings.items():
                 out, orders = Path(tmp) / "runs.csv", Path(tmp) / "orders.csv"
                 kept = ["--orders", str(orders)] if name == "standard" else []
                 subprocess.run([str(binary), "--out", str(out), "--arms", ",".join(arms),
@@ -190,15 +216,16 @@ def means(runs: pd.DataFrame) -> dict:
 
 
 def make_plan(runs: pd.DataFrame, costs: pd.DataFrame, first_seed: int,
-              seeds: int | None = None) -> dict:
+              seeds: int | None = None, market: str = "standard") -> dict:
     """The plan the pilot's numbers give under the rules fixed before it. `seeds` asks for more
     seeds than the rule gives; power and error rate are then those at that number."""
     rng = np.random.default_rng(23)
+    families = MARKETS[market]
     base = means(runs)["standard"]["without_spoofer"]["unweighted"]
     margin = math.floor(0.1 * base)
-    strictest = ALPHA / len(PRIMARY)
+    strictest = ALPHA / len(families.primary)
     planned, n = {}, 0
-    for name, key in PRIMARY.items():
+    for name, key in families.primary.items():
         d = difference(runs, *key)
         # Half of what the pilot shows; for "no worse", a true difference of nothing.
         effect = float(margin) if name == NOT_WORSE else abs(float(d.mean())) / 2
@@ -211,12 +238,12 @@ def make_plan(runs: pd.DataFrame, costs: pd.DataFrame, first_seed: int,
         if seeds < by_rule:
             raise ValueError(f"{seeds} seeds are fewer than the {by_rule} the rule gives")
         n = seeds
-    for name, key in PRIMARY.items():
+    for name, key in families.primary.items():
         d, p = difference(runs, *key), planned[name]
         p["power_at_n"] = power(p["powered_for"], p["pilot_sd"], n, strictest)
         p["false_alarm_rate"] = false_alarms(d, n, rng)
     secondary = {}
-    for name, key in SECONDARY.items():
+    for name, key in families.secondary.items():
         d = difference(runs, *key)
         secondary[name] = {"pilot_mean": float(d.mean()), "pilot_sd": float(d.std(ddof=1))}
     limits, seen = {}, {}
@@ -228,6 +255,7 @@ def make_plan(runs: pd.DataFrame, costs: pd.DataFrame, first_seed: int,
         limits[c] = math.ceil(value * 4 / 3 * unit) / unit
     return {
         "simulation": True,
+        **named(market),
         "approved": None,
         "pilot": {"first_seed": int(runs.seed.min()), "seeds": int(runs.seed.nunique()),
                   "mean_adverse_selection": means(runs), "honest_depth": seen,
@@ -239,6 +267,11 @@ def make_plan(runs: pd.DataFrame, costs: pd.DataFrame, first_seed: int,
         "limits": limits,
         "t_test_holds": all(p["false_alarm_rate"] <= 0.06 for p in planned.values()),
     }
+
+
+def named(market: str) -> dict:
+    """The market's name in a file; the standard one goes without."""
+    return {} if market == "standard" else {"market": market}
 
 
 # --- the experiment -----------------------------------------------------------------------
@@ -271,6 +304,8 @@ def compare(runs: pd.DataFrame, family: dict, margin: float, rng: np.random.Gene
 
 def judge(runs: pd.DataFrame, costs: pd.DataFrame, plan: dict) -> dict:
     rng = np.random.default_rng(24)
+    market = plan.get("market", "standard")
+    families = MARKETS[market]
     honest = {}
     for c in COSTS:
         x = costs[c].dropna().to_numpy()
@@ -279,12 +314,12 @@ def judge(runs: pd.DataFrame, costs: pd.DataFrame, plan: dict) -> dict:
         honest[c] = {"value": float(f(x[None])[0]), "interval": interval,
                      "limit": plan["limits"][c], "within": interval[1] <= plan["limits"][c]}
     return {
-        "simulation": True, "first_seed": plan["first_seed"], "seeds": plan["seeds"],
+        "simulation": True, **named(market), "first_seed": plan["first_seed"], "seeds": plan["seeds"],
         "margin": plan["margin"], "unit": "ticks x lots per run",
         "recognised_below_weight": RECOGNISED,
         "mean_adverse_selection": means(runs),
-        "primary": compare(runs, PRIMARY, plan["margin"], rng),
-        "secondary": compare(runs, SECONDARY, plan["margin"], rng),
+        "primary": compare(runs, families.primary, plan["margin"], rng),
+        "secondary": compare(runs, families.secondary, plan["margin"], rng),
         "honest_depth": honest,
     }
 
@@ -332,6 +367,7 @@ def plot(result: dict, out: Path) -> None:
                          "axes.labelcolor": "#666666", "xtick.color": "#666666",
                          "axes.edgecolor": "#cccccc"})
     fig, (left, right) = plt.subplots(1, 2, figsize=(12, 4.6), width_ratios=[1, 1.15])
+    market = result.get("market", "standard")
     means_ = result["mean_adverse_selection"]["standard"]
     for i, arm in enumerate(reversed(ARM_NAMES)):
         on, off = means_["with_spoofer"][arm], means_["without_spoofer"][arm]
@@ -347,8 +383,9 @@ def plot(result: dict, out: Path) -> None:
     left.set(xlim=(0, 1.1 * max(means_["with_spoofer"].values())),
              ylim=(-0.6, len(ARM_NAMES) - 0.4),
              xlabel="mean adverse selection at 5 s, ticks × lots per run")
-    left.set_title("Standard market, by what the market maker does", fontsize=10, loc="left")
-    names = list(reversed(SETTING_NAMES))
+    left.set_title(f"{market.capitalize()} market, by what the market maker does", fontsize=10,
+                   loc="left")
+    names = [n for n in reversed(SETTING_NAMES) if n in MARKETS[market].settings]
     for other, label, colour, up in (
             ("unweighted", "against reading depth in full", "#257de0", 0.13),
             ("ignore", "against ignoring depth", "#f47230", -0.13)):
@@ -369,8 +406,9 @@ def plot(result: dict, out: Path) -> None:
         ax.set_axisbelow(True)
         ax.legend(frameon=False, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.16),
                   ncols=2)
+    where = "" if market == "standard" else ", honest depth informative"
     fig.suptitle(f"What the depth weights do for the market maker (simulation, {result['seeds']:,} "
-                 "seeds)", fontsize=12)
+                 f"seeds{where})", fontsize=12)
     fig.tight_layout()
     fig.savefig(out, metadata={"Date": None})
     plt.close(fig)
@@ -384,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--first-seed", type=int, default=900)
     p.add_argument("--seeds", type=int, default=100)
     p.add_argument("--confirm-from", type=int, default=30_000)
+    p.add_argument("--market", choices=MARKETS, default="standard")
     p.add_argument("--confirm-seeds", type=int, help="more seeds than the rule gives")
     r = sub.add_parser("run", help="carry out an approved plan")
     r.add_argument("--plan", type=Path, required=True)
@@ -397,15 +436,17 @@ def main(argv: list[str] | None = None) -> int:
         plot(json.loads(a.json.read_text(encoding="utf-8")), a.out)
         return 0
     if a.command == "pilot":
-        runs, costs = simulate(find_binary(), a.first_seed, a.seeds)
-        write(a.plan, make_plan(runs, costs, a.confirm_from, a.confirm_seeds))
+        runs, costs = simulate(find_binary(), a.first_seed, a.seeds, market=a.market)
+        write(a.plan, make_plan(runs, costs, a.confirm_from, a.confirm_seeds,
+                                a.market))
         return 0
     plan = json.loads(a.plan.read_text(encoding="utf-8"))
     if not plan.get("approved"):
         raise SystemExit(f"{a.plan} has not been approved: its seeds stay unused")
     if not plan["t_test_holds"]:
         raise SystemExit("the plan's test does not keep its error rate in the pilot")
-    runs, costs = simulate(find_binary(), plan["first_seed"], plan["seeds"])
+    runs, costs = simulate(find_binary(), plan["first_seed"], plan["seeds"],
+                           market=plan.get("market", "standard"))
     runs.to_csv(a.runs, index=False, lineterminator="\n")
     write(a.out, judge(runs, costs, plan))
     return 0
