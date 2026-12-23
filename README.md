@@ -234,7 +234,7 @@ Tardis.dev does not allow redistribution, so fetch the free first-of-month files
 
 ## Research status and roadmap
 
-SENTINEL is in development. There is no paper, and no venue has been chosen.
+SENTINEL is in development. There is no paper yet; a preprint is planned.
 
 The research question: in a simulated limit order book whose market maker reads displayed depth,
 does discounting each resting order by a trust score computed from an anonymous order-level feed
@@ -251,7 +251,14 @@ Planned:
 2. A spoofer that adapts to the defence, and a wider grid of settings. As a detector the anonymous
    score flags 92 % of the standard spoofer's orders and 4.5 % of honest ones, but 14 % of a layer
    split into 25 orders and 21 % of a patient spoofer's ([details](docs/depth-trust.md)).
-3. A page that collects every quantitative result. Pre-trade risk limits and a kill switch exist
+3. The score on real orders: how long displayed orders live, how often they are cancelled, and how
+   much of them the score would discount, on a public order-level dataset.
+4. Which of four exchanges moves first, on the same days.
+5. The Byzantine-fault-tolerant ordering as processes over the network, with replicas that recover
+   from their own disk. Today it runs in simulation only ([docs/bft.md](docs/bft.md)).
+6. An exchange that runs for long in bounded memory and disk: reports a client has confirmed are
+   forgotten, a single gateway's log is compacted, and a snapshot no longer holds up a leader.
+7. A page that collects every quantitative result. Pre-trade risk limits and a kill switch exist
    in the gateway ([docs/risk.md](docs/risk.md)) and are off until switched on.
 
 ## Limitations
