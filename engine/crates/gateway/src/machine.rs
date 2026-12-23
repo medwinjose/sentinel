@@ -12,7 +12,7 @@ use crate::snapshot::{Dec, DecResult, Enc};
 
 /// A request or a report as it travels in a frame: a message type of its
 /// own and a body of a size fixed by the type.
-pub trait Wire: Copy + Debug + PartialEq + Eq + Send + 'static {
+pub trait Wire: Copy + Debug + PartialEq + Eq + Send + Sync + 'static {
     /// The frame's message type. Requests use 0x10 to 0x7F or the
     /// exchange's, reports 0x90 to 0xFF or the exchange's; the session
     /// messages have the others.

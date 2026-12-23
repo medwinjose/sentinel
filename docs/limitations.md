@@ -164,8 +164,7 @@ criteria. The [README](../README.md#limitations) has the short version.
   repeats, and trusts its nodes ([docs/scheduler.md](scheduler.md#limits)).
 - The replication library runs behind a single sequencer, which is a single point of failure;
   the replicated sequencer removes it but tolerates only nodes that stop, not nodes that lie,
-  has fixed members, its leader may not compact its log under a steady stream of requests, and
-  a stall of a majority's disks holds up every commit. Replicas are
+  has fixed members, and a stall of a majority's disks holds up every commit. Replicas are
   compared only every K records, a strict majority decides (three replicas tolerate one fault,
   and two equal faults outvote a correct replica), the replication port has no authentication,
   and a faulty replica is detected but not proven faulty to a third party. Checkpoints hash the

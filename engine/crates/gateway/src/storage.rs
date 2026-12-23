@@ -51,6 +51,11 @@ impl DirStorage {
         &self.dir
     }
 
+    /// Closes the file; the next use opens it again.
+    pub fn close(&mut self, name: &str) {
+        self.open.remove(name);
+    }
+
     fn handle(&mut self, name: &str) -> io::Result<&mut File> {
         if !self.open.contains_key(name) {
             let path = self.dir.join(name);

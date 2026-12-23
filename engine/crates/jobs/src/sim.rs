@@ -425,7 +425,7 @@ impl Sim {
                         self.at(at, Ev::ToProc { conn, output });
                     }
                 }
-                Step::Sync(_) | Step::Snapshot(_) => {}
+                Step::Sync(_) | Step::Snapshot(_) | Step::Compact(_) => {}
             }
         }
         self.collect(node);

@@ -165,7 +165,11 @@ fn what_cannot_be_served_closes_the_connection() {
     let mut link = Link::new(1, 1_000, c.clients.clone());
     trade(&mut link, 1, 100);
     std::thread::sleep(Duration::from_millis(300));
+    // What arrives together shares a segment; the next one starts here, and
+    // the first goes with the snapshot after that.
     trade(&mut link, 101, 1);
+    trade(&mut link, 102, 60);
+    std::thread::sleep(Duration::from_millis(300));
     let closed = |hello: &[u8]| {
         let mut s = TcpStream::connect(c.tails[0]).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();

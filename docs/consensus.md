@@ -37,21 +37,32 @@ simulation of a whole cluster) and `consensus_net.rs` (threads and loopback TCP)
   (protocol version 3, [protocol.md](protocol.md)). The client logs on there and resends what was
   not acknowledged; the session's request numbers make a resent request a duplicate, not a new
   order.
-- **Snapshots and compaction.** Every 10,000 committed records (configurable), a node whose
-  applied state equals the committed state writes a snapshot with the term of the record it
-  covers, and the log segments the snapshot covers are removed. A follower so far behind that the
-  leader no longer holds the records it needs is sent the leader's newest snapshot.
-- **Disk work off the protocol thread.** On TCP, one thread per node syncs the log and another
-  writes the snapshot files (`NodeConfig::deferred_sync`; off, the node does both itself). The
-  node hands over one sync at a time, naming the bytes it covers, and goes on handling messages;
-  records that arrive meanwhile stay in memory and are written and synced together by the next
-  one, because Windows holds up a write to a file while that file is being flushed. A record
+- **Snapshots and compaction.** Every 10,000 committed records (configurable), a node writes a
+  snapshot of the committed state with the term of the record it covers, and the log segments the
+  snapshot covers are removed. A follower so far behind that the leader no longer holds the
+  records it needs is sent the leader's newest snapshot.
+- **Disk work off the protocol thread.** On TCP, one thread per node writes and syncs the log
+  and another builds and writes the snapshots and removes the files they cover
+  (`NodeConfig::deferred_sync`; off, the node does all of it itself). The
+  node hands over one batch of records at a time and goes on handling messages; records that
+  arrive meanwhile stay in memory and go into the next batch. A write is held up while the disk
+  flushes, on Windows also when it is another file that is flushed. A record
   counts as durable, for the leader's own vote and for a follower's acknowledgement, only when a
   sync that covers it is reported done, and a report about records that were replaced since is
   ignored. The log is compacted only when the snapshot that covers it is reported written. A node whose own thread
   was held for more than 25 ms handles the messages that were waiting before it runs its timers,
   so that it does not judge its leader dead while heartbeats lie unread. The file with the term
-  and the vote, and the sync of a full 64 MiB segment, stay on the protocol thread.
+  and the vote, written in an election, and the cut of records that a new leader replaces stay on
+  the protocol thread.
+- **Snapshots from a second copy.** The snapshot thread keeps a copy of the state of its own. A
+  snapshot job carries the records committed since the last snapshot (at most 250,000), and the
+  thread applies them to its copy and encodes that, so the node never encodes its state and a
+  leader can take snapshots while requests wait for their commit. It costs the memory of a second
+  state and the work of applying each record twice.
+- **Clients at the pace of the commits.** What a client sent keeps its place in the queue in front
+  of the node ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)) until the
+  requests in it are committed, so a client that never pauses fills its own socket and not the
+  leader's memory.
 
 Each record carries its term in the log ([durability.md](durability.md)), and the term, the vote
 and the index where the log starts are kept in one file written atomically.
@@ -130,12 +141,19 @@ These and seeds 10001 to 10200 with 3 nodes and 10201 to 10300 with 5, each also
 failed two of the first 600: a leader cut off by a partition refused a client's logon from an
 outdated state. That is the refusal that now waits for a commit.
 
+With the snapshots built from a second copy of the state (above), 600 further runs (seeds 11001 to
+11200 with 3 nodes, 11201 to 11300 with 5, each with both sync policies, with a feed and replicas)
+pass as well, and each of the 9,761 snapshots written in them is byte for byte the state of a
+gateway that applied the same committed records.
+
 **Planted bugs.** Each of six bugs planted in the node made a test fail and made runs of the
 campaign fail (seeds 1 to 30): a vote granted twice in one term (6 of 30 runs failed with 3 nodes,
 20 of 30 with 5); a commit without a majority (21, 25); a committed record truncated (30, 30); an
 output sent before its commit (30, 30); a message of an older term accepted (8, 7); a vote for a
 candidate whose log is not up to date (26, 23). Each of 14 more planted in the disk hand-over
-and the refusal of a logon made a unit test fail.
+and the refusal of a logon made a unit test fail, and so did 23 of 24 planted in the second copy,
+the hand-over of the log's writes and the pacing of clients, five of them only after a further
+test was written; the last removes a condition that always holds.
 
 **Client histories.** The checks above compare the nodes with one gateway applying the committed
 log, so they cannot see a bug in the matching code that every node shares. Each run therefore
@@ -265,6 +283,24 @@ is being flushed, which Windows held up for as long as 217 ms in a run with a co
 With only the first moved, 9 of 20 runs still had an election; with the first two, 4 of 20. The
 lowest rates are runs in which the disk itself stalled, which every arrangement pays for.
 
+**A flood** (two clients that send new orders without waiting for answers, each cancelled 200
+orders later, for 10 s, and a third client that sends an order every 20 ms; usual timeouts):
+
+```
+cargo run --release -p sentinel-gateway --bin consensus_bench -- flood --clients 2 --seconds 10 --runs 20
+```
+
+| Build and processors | Runs | Runs with an election | Longest step of the protocol thread |
+|---|---|---|---|
+| Release, Windows, 12 | 20 | 0 | 9 to 72 ms |
+| Release, Linux, 2 | 7 | 0 | 82 to 216 ms |
+| Unoptimised, Linux, 2 | 6 | 0 | 97 to 144 ms |
+| Before the second copy: release, Windows, 12 | 3 | 3 | 407 to 2,146 ms |
+
+The nodes committed up to 4.5 million requests in a run. Throughput as in the table above did not
+change measurably (14,358 requests per second against 14,132 before, medians of four alternating
+runs of 5 s each with every record synced).
+
 The table was measured before a thread per client took over the writing of answers; with 3 nodes
 that version answers 5 to 8 % more requests per second ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
 The time to answer at a fixed request rate is in
@@ -277,20 +313,21 @@ The time to answer at a fixed request rate is in
   Byzantine-fault-tolerant ordering of [bft.md](bft.md) tolerates such nodes, so far in a
   simulation only. Messages between nodes carry checksums but are not
   authenticated, and the ports have no authentication.
-- A node writes a snapshot only when its applied state equals its committed state. The leader
-  applies requests before they commit, so under a steady stream of requests it may not snapshot,
-  and its log is then not compacted until the stream pauses.
+- With the disk work on the protocol thread, a node writes a snapshot only when its applied state
+  equals its committed state. Its leader applies requests before they commit, so under a steady
+  stream of requests it may not snapshot, and its log is then not compacted until the stream
+  pauses.
 - A follower's snapshot is sent whole in one message.
 - A disk stall no longer holds up the protocol, but no request commits while a majority's disks
-  are stalled. The file with the term and the vote and the sync of a full log segment are still
-  written on the protocol thread, and encoding a snapshot's state takes that thread 20 to 40 ms
-  at a median (84 ms at most) for the 5 to 13 MB states of the throughput runs.
+  are stalled. The file with the term and the vote is still written on the protocol thread: an
+  election on a stalled disk took it up to 0.27 s.
+- The tables of used order ids and of reports kept per client are moved when they outgrow their
+  memory, on the protocol thread. After a million requests one move took 50 to 120 ms.
 - All nodes run on one machine on loopback addresses; the measurements are of one laptop.
 - A node serves at most 64 clients at once. Its port for other nodes accepts any number of
-  connections. A client that sends without pause can load the nodes so much that they elect a new
-  leader: when the disk work runs on the protocol thread, and otherwise when encoding a snapshot
-  of the growing state takes as long as the election timeout, seen with an unoptimised build on
-  two processors ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
+  connections. With the disk work on the protocol thread, a client that sends without pause can
+  load the nodes so much that they elect a new leader
+  ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
 - The simulation covers the sequencer cluster, its clients, and a feed publisher and replicas
   that follow the committed log. The publisher and replicas are not members of the cluster: they
   are fed what the simulation sees committed, not by a node over the network, and the replicas'

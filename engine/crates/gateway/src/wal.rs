@@ -21,6 +21,7 @@
 
 use std::fmt;
 use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::machine::Wire;
 use crate::protocol::{content, ClientMessage, Request, MAX_FRAME};
@@ -438,18 +439,66 @@ pub fn scan_log<S: Storage + ?Sized, Q: Wire>(
     })
 }
 
-/// A sync of the log to be carried out by the caller (deferred mode): make
-/// the first `bytes` bytes of `file` durable, then report it with
-/// [`Wal::synced`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A batch of the log to be written and synced by the caller (deferred
+/// mode): [`write`](Self::write) it, make the first `bytes` bytes of `file`
+/// durable, then report it with [`Wal::synced`].
+#[derive(Clone)]
 pub struct SyncJob {
     pub file: String,
     pub bytes: u64,
     /// The last record those bytes hold.
     pub through: u64,
+    /// The end of those bytes, not in the file yet.
+    data: Arc<Vec<u8>>,
     /// Raised whenever records are removed from the end of the log: a job
     /// issued before says nothing about the records written after.
     generation: u64,
+    gate: Arc<Mutex<Gate>>,
+}
+
+/// What a log and the job it has out both need to know, since either may
+/// have to write the job's bytes.
+#[derive(Default)]
+struct Gate {
+    generation: u64,
+    /// The last record a job's bytes were written of.
+    written: u64,
+}
+
+impl SyncJob {
+    /// Appends the batch to its file, unless that was done or the log was
+    /// cut since; returns whether it did. A log that is being cut waits for
+    /// this, not for the sync.
+    pub fn write<S: Storage>(&self, storage: &mut S) -> io::Result<bool> {
+        let mut gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let due = gate.generation == self.generation && gate.written < self.through;
+        if due {
+            storage.append(&self.file, &self.data)?;
+            gate.written = self.through;
+        }
+        Ok(due)
+    }
+
+    /// Whether this batch goes to the same file as `earlier` with the log not
+    /// cut in between, so that a handle of the file is still good.
+    pub fn same_file(&self, earlier: &SyncJob) -> bool {
+        self.file == earlier.file && self.generation == earlier.generation
+    }
+}
+
+impl PartialEq for SyncJob {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.file, self.bytes, self.through, self.generation)
+            == (&other.file, other.bytes, other.through, other.generation)
+    }
+}
+
+impl Eq for SyncJob {}
+
+impl std::fmt::Debug for SyncJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SyncJob({} to {})", self.file, self.through)
+    }
 }
 
 /// Appends records to the log.
@@ -466,6 +515,11 @@ pub struct Wal<S: Storage> {
     next_seq: u64,
     /// Encoded records not yet handed to the storage.
     pending: Vec<u8>,
+    /// Highest sequence number handed to the storage, or to a job.
+    written: u64,
+    /// The job that is out.
+    in_flight: Option<SyncJob>,
+    gate: Arc<Mutex<Gate>>,
     /// Records handed to the storage but not synced.
     unsynced: u64,
     /// Highest sequence number known durable.
@@ -519,6 +573,9 @@ impl<S: Storage> Wal<S> {
             current_len,
             next_seq: scan.next_seq,
             pending: Vec::new(),
+            written: scan.next_seq - 1,
+            in_flight: None,
+            gate: Arc::default(),
             unsynced: 0,
             durable_seq: scan.next_seq - 1,
             deferred: false,
@@ -529,25 +586,57 @@ impl<S: Storage> Wal<S> {
     }
 
     /// Leaves the writes and syncs of [`commit`](Self::commit) to be done
-    /// with [`sync_job`](Self::sync_job). A full segment is still
-    /// synced here before the next one starts, and so are truncations.
+    /// with a [`sync_job`](Self::sync_job). A segment then ends at the first
+    /// batch after it is full, once all it holds is durable, so the next one
+    /// starts without a sync here; it can exceed its size by a batch.
+    /// Truncations are still synced here.
     pub fn set_deferred(&mut self, on: bool) {
         self.deferred = on;
     }
 
-    /// Writes what is still in memory and names the sync that would make
-    /// every record durable; none if every record is.
-    pub fn sync_job(&mut self) -> io::Result<Option<SyncJob>> {
-        self.flush()?;
-        if self.unsynced == 0 {
-            return Ok(None);
+    /// The job that would make every record durable; none if every record
+    /// is, or while another job is out. Nothing is written here.
+    pub fn sync_job(&mut self) -> Option<SyncJob> {
+        if self.unsynced == 0 || self.in_flight.is_some() {
+            return None;
         }
-        Ok(self.current.clone().map(|file| SyncJob {
-            file,
+        let batch = self.pending.len() as u64;
+        let full = self.current_len - batch >= self.segment_bytes;
+        let mut data = Vec::new();
+        if batch > 0 && (self.current.is_none() || (full && self.durable_seq == self.written)) {
+            data = self.start_segment(self.written + 1);
+            self.current_len += batch;
+        }
+        data.append(&mut self.pending);
+        self.written = self.next_seq - 1;
+        let job = SyncJob {
+            file: self.current.clone()?,
             bytes: self.current_len,
-            through: self.next_seq - 1,
+            through: self.written,
+            data: Arc::new(data),
             generation: self.generation,
-        }))
+            gate: Arc::clone(&self.gate),
+        };
+        self.in_flight = Some(job.clone());
+        Some(job)
+    }
+
+    /// Makes sure the bytes of a job that is out are in its file, waiting
+    /// for their write if it has begun.
+    fn settle(&mut self) -> io::Result<()> {
+        match self.in_flight.take() {
+            Some(job) => job.write(&mut self.storage).map(drop),
+            None => Ok(()),
+        }
+    }
+
+    /// From here on a job issued before writes nothing and proves nothing.
+    fn next_generation(&mut self) {
+        self.generation += 1;
+        self.in_flight = None;
+        let mut gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        gate.generation = self.generation;
+        gate.written = 0;
     }
 
     /// Whether the job still says something new about this log: no record
@@ -564,6 +653,7 @@ impl<S: Storage> Wal<S> {
         if !self.is_current(job) {
             return false;
         }
+        self.in_flight = None;
         self.durable_seq = job.through;
         self.unsynced = self.next_seq - 1 - job.through;
         true
@@ -620,18 +710,15 @@ impl<S: Storage> Wal<S> {
         }
         let bytes = encode_record(rec);
         let full = self.current_len >= self.segment_bytes;
-        if self.current.is_none() || full {
+        if !self.deferred && (self.current.is_none() || full) {
             self.flush()?;
             if let Some(old) = self.current.clone() {
                 // A full segment is made durable before the next one starts.
                 self.storage.sync(&old)?;
                 self.mark_synced();
             }
-            let name = segment_name(seq);
-            self.storage.append(&name, &segment_header(seq))?;
-            self.segments.push((seq, name.clone()));
-            self.current = Some(name);
-            self.current_len = SEG_HEADER as u64;
+            let header = self.start_segment(seq);
+            self.storage.append(&segment_name(seq), &header)?;
         }
         self.current_len += bytes.len() as u64;
         self.pending.extend_from_slice(&bytes);
@@ -641,14 +728,32 @@ impl<S: Storage> Wal<S> {
         Ok(seq)
     }
 
+    /// Starts the segment whose first record is `seq`; returns its header,
+    /// to be written.
+    fn start_segment(&mut self, seq: u64) -> Vec<u8> {
+        let name = segment_name(seq);
+        self.segments.push((seq, name.clone()));
+        self.current = Some(name);
+        self.current_len = SEG_HEADER as u64;
+        segment_header(seq).to_vec()
+    }
+
     fn flush(&mut self) -> io::Result<()> {
+        self.settle()?;
         if self.pending.is_empty() {
             return Ok(());
+        }
+        if self.current.is_none() {
+            let first = self.written + 1;
+            let header = self.start_segment(first);
+            self.storage.append(&segment_name(first), &header)?;
+            self.current_len += self.pending.len() as u64;
         }
         if let Some(name) = &self.current {
             self.storage.append(name, &self.pending)?;
         }
         self.pending.clear();
+        self.written = self.next_seq - 1;
         Ok(())
     }
 
@@ -713,8 +818,8 @@ impl<S: Storage> Wal<S> {
         if seq + 1 >= self.next_seq {
             return self.sync();
         }
-        self.generation += 1;
         self.flush()?;
+        self.next_generation();
         // Segments that start after `seq` go whole.
         while let Some((first, name)) = self.segments.last().cloned() {
             if first <= seq {
@@ -740,6 +845,7 @@ impl<S: Storage> Wal<S> {
             self.current_len = at as u64;
         }
         self.next_seq = seq + 1;
+        self.written = seq;
         self.sync()
     }
 
@@ -758,17 +864,26 @@ impl<S: Storage> Wal<S> {
     /// Removes the segments whose records all have sequence numbers up to
     /// `seq` (covered by a snapshot), never the current one.
     pub fn remove_through(&mut self, seq: u64) -> io::Result<()> {
-        while self.segments.len() > 1 && self.segments[1].0 <= seq + 1 {
-            let (_, name) = self.segments.remove(0);
+        for name in self.drop_through(seq) {
             self.storage.remove(&name)?;
         }
         Ok(())
     }
 
+    /// As [`remove_through`](Self::remove_through), with the files left to
+    /// be removed by the caller; returns their names, oldest first.
+    pub fn drop_through(&mut self, seq: u64) -> Vec<String> {
+        let mut files = Vec::new();
+        while self.segments.len() > 1 && self.segments[1].0 <= seq + 1 {
+            files.push(self.segments.remove(0).1);
+        }
+        files
+    }
+
     /// Removes every segment; the next record gets `next_seq` (for a log
     /// replaced by a snapshot).
     pub fn reset(&mut self, next_seq: u64) -> io::Result<()> {
-        self.generation += 1;
+        self.next_generation();
         self.pending.clear();
         for (_, name) in std::mem::take(&mut self.segments) {
             self.storage.remove(&name)?;
@@ -776,6 +891,7 @@ impl<S: Storage> Wal<S> {
         self.current = None;
         self.current_len = 0;
         self.next_seq = next_seq.max(1);
+        self.written = self.next_seq - 1;
         self.unsynced = 0;
         self.durable_seq = self.next_seq - 1;
         Ok(())

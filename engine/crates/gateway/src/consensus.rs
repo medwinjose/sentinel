@@ -46,6 +46,10 @@ use crate::wal::{
 
 /// The file that holds the term, the vote and the log's base.
 pub const STATE_FILE: &str = "raft-state.bin";
+/// A later base, if there is one: written, without the term and the vote, by
+/// whoever carries out a [`CompactJob`].
+pub const BASE_FILE: &str = "raft-base.bin";
+const BASE_MAGIC: [u8; 8] = *b"SNTLBAS1";
 const STATE_MAGIC: [u8; 8] = *b"SNTLRFT1";
 const STATE_LEN: usize = 8 + 8 + 4 + 8 + 8 + 4;
 const NO_VOTE: u32 = u32::MAX;
@@ -158,7 +162,7 @@ pub enum PeerMsg<Q> {
         term: u64,
         index: u64,
         index_term: u64,
-        state: Vec<u8>,
+        state: Arc<Vec<u8>>,
     },
     InstallReply {
         term: u64,
@@ -318,7 +322,7 @@ impl<Q: Wire> PeerMsg<Q> {
                 term: get64(body, 0).ok_or(BAD)?,
                 index: get64(body, 8).ok_or(BAD)?,
                 index_term: get64(body, 16).ok_or(BAD)?,
-                state: body[24..].to_vec(),
+                state: Arc::new(body[24..].to_vec()),
             },
             (K_INSTALL_REPLY, 16) => PeerMsg::InstallReply {
                 term: get64(body, 0).ok_or(BAD)?,
@@ -342,34 +346,174 @@ pub enum Step<Q> {
     /// the state the output shows; the node returns an output only once that
     /// index is committed (0: the output shows no state).
     Client { index: u64, output: Output },
-    /// Sync the log as the job says, then call [`Replicated::on_synced`]. The
+    /// Write and sync the log as the job says, then call
+    /// [`Replicated::on_synced`]. The
     /// node has at most one job out; records written meanwhile go into the
     /// next one.
     Sync(SyncJob),
-    /// Write the snapshot's file, then call
-    /// [`Replicated::on_snapshot_written`]. At most one is out.
-    Snapshot(SnapshotJob),
+    /// Build the snapshot and write its file with a [`SnapshotWriter`],
+    /// then call [`Replicated::on_snapshot_written`]. At most one is out.
+    Snapshot(SnapshotJob<Q>),
+    /// Remove log files a snapshot covers, after every job given before
+    /// it; a failure goes to [`Replicated::on_compact_failed`].
+    Compact(CompactJob),
 }
 
-/// A snapshot file to be written by the caller.
-#[derive(Clone, PartialEq, Eq)]
-pub struct SnapshotJob(Arc<Snap>);
+/// Log files to be removed by the caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompactJob {
+    base: u64,
+    base_term: u64,
+    files: Vec<String>,
+}
 
-impl SnapshotJob {
+impl CompactJob {
+    /// Writes the log's new base, then removes the files before it. After a
+    /// crash at any point the node recovers.
+    pub fn run<S: Storage>(&self, storage: &mut S) -> io::Result<()> {
+        storage.write_atomic(BASE_FILE, &encode_base(self.base, self.base_term))?;
+        for f in &self.files {
+            storage.remove(f)?;
+        }
+        Ok(())
+    }
+}
+
+fn encode_base(base: u64, term: u64) -> Vec<u8> {
+    let mut b = BASE_MAGIC.to_vec();
+    put64(&mut b, base);
+    put64(&mut b, term);
+    let crc = crc32(&b);
+    b.extend_from_slice(&crc.to_le_bytes());
+    b
+}
+
+fn decode_base(b: &[u8]) -> Result<(u64, u64), &'static str> {
+    if b.len() != 28 || b[..8] != BASE_MAGIC {
+        return Err("bad log base header");
+    }
+    if get32(b, 24) != Some(crc32(&b[..24])) {
+        return Err("log base checksum mismatch");
+    }
+    get64(b, 8).zip(get64(b, 16)).ok_or("log base out of range")
+}
+
+/// The most records one snapshot job carries, so that handing it over takes
+/// the node a bounded time.
+const MAX_JOB_RECORDS: u64 = 250_000;
+
+/// A snapshot to be built and written by the caller: the snapshot before it
+/// and the committed records since. The node copies the records, never its
+/// state, so the job takes it the same time however large the state is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SnapshotJob<Q>(Arc<Job<Q>>);
+
+#[derive(PartialEq, Eq)]
+struct Job<Q> {
+    index: u64,
+    term: u64,
+    /// The node's newest snapshot; none: the empty state before record 1.
+    prev: Option<Arc<Snap>>,
+    /// Every record after it, up to `index`.
+    records: Vec<LogRecord<Q>>,
+}
+
+impl<Q> SnapshotJob<Q> {
     /// The record the snapshot covers.
     pub fn index(&self) -> u64 {
         self.0.index
     }
+}
 
-    /// Writes the file as a whole; when this returns it is durable.
-    pub fn write<S: Storage>(&self, storage: &mut S) -> io::Result<()> {
-        storage.write_atomic(&snapshot_name(self.0.index), &snap_file(&self.0))
+impl<Q> std::fmt::Debug for SnapshotJob<Q> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SnapshotJob({})", self.0.index)
     }
 }
 
-impl std::fmt::Debug for SnapshotJob {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "SnapshotJob({})", self.0.index)
+/// A snapshot whose file is durable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written(Arc<Snap>);
+
+impl Written {
+    /// The encoded state the file holds.
+    pub fn state(&self) -> &[u8] {
+        &self.0.state
+    }
+}
+
+/// Builds a node's snapshots away from the thread that runs the protocol.
+/// It keeps a copy of the committed state and applies each job's records to
+/// it; a job that does not continue from there (the first one, or one after
+/// a snapshot from the leader) starts from the snapshot it names.
+pub struct SnapshotWriter<M: Machine> {
+    gw_cfg: GatewayConfig,
+    /// The record the copy covers and its term; none after a failure.
+    at: Option<(u64, u64)>,
+    copy: Sessions<M>,
+    decoded: u64,
+}
+
+impl<M: Machine> SnapshotWriter<M> {
+    /// For a node with the same gateway settings.
+    pub fn new(gw_cfg: GatewayConfig) -> Self {
+        Self {
+            gw_cfg,
+            at: Some((0, 0)),
+            copy: Sessions::start(gw_cfg),
+            decoded: 0,
+        }
+    }
+
+    /// How often it had to start from a job's own snapshot: each time costs
+    /// as much as reading the whole state.
+    pub fn restarts(&self) -> u64 {
+        self.decoded
+    }
+
+    /// Builds the state and writes the file as a whole; when this returns
+    /// without an error, the file is durable.
+    pub fn write<S: Storage>(
+        &mut self,
+        job: &SnapshotJob<M::Request>,
+        storage: &mut S,
+    ) -> Result<Written, String> {
+        let job = &*job.0;
+        let from = job.prev.as_ref().map_or((0, 0), |s| (s.index, s.term));
+        if self.at.take() != Some(from) {
+            self.decoded += 1;
+            self.copy = match &job.prev {
+                Some(s) => Sessions::decode_state(self.gw_cfg, &s.state)?,
+                None => Sessions::start(self.gw_cfg),
+            };
+        }
+        let mut index = from.0;
+        for r in &job.records {
+            index += 1;
+            if r.seq != index {
+                return Err(format!("record {} where {index} is next", r.seq));
+            }
+            if let Some(request) = r.request {
+                self.copy
+                    .apply_logged(r.client, r.client_seq, request)
+                    .map_err(|why| format!("record {index}: {why}"))?;
+            }
+        }
+        if index != job.index {
+            return Err(format!("records end at {index}, not {}", job.index));
+        }
+        self.copy.machine_mut().discard_side_outputs();
+        let snap = Snap {
+            index,
+            term: job.term,
+            state: Arc::new(self.copy.encode_state()),
+        };
+        storage
+            .write_atomic(&snapshot_name(index), &snap_file(&snap))
+            .and_then(|()| prune_snapshots(storage))
+            .map_err(|e| e.to_string())?;
+        self.at = Some((index, job.term));
+        Ok(Written(Arc::new(snap)))
     }
 }
 
@@ -416,7 +560,7 @@ struct Snap {
     index: u64,
     term: u64,
     /// The gateway's state encoding.
-    state: Vec<u8>,
+    state: Arc<Vec<u8>>,
 }
 
 /// A snapshot file's payload: the term of the record it covers, then the
@@ -434,6 +578,20 @@ fn refuses_logon(o: &Output) -> bool {
         leader_port: 0,
     };
     matches!(o, Output::Send(_, bytes) if *bytes == refusal.encode())
+}
+
+/// Removes all but the newest snapshot files.
+fn prune_snapshots<S: Storage>(storage: &mut S) -> io::Result<()> {
+    let names = storage.list()?.into_iter();
+    let mut snaps: Vec<(u64, String)> = names
+        .filter_map(|n| parse_snapshot_name(&n).map(|s| (s, n)))
+        .collect();
+    snaps.sort();
+    let old = snaps.len().saturating_sub(SNAPSHOTS_KEPT);
+    for (_, name) in snaps.into_iter().take(old) {
+        storage.remove(&name)?;
+    }
+    Ok(())
 }
 
 /// The newest snapshot that checks out and decodes.
@@ -460,7 +618,7 @@ fn newest_snapshot<S: Storage, M: Machine>(
             let snap = Snap {
                 index: *index,
                 term,
-                state: state.to_vec(),
+                state: Arc::new(state.to_vec()),
             };
             return Ok(Some((snap, gw)));
         }
@@ -570,6 +728,16 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
             Err(e) if e.kind() == ErrorKind::NotFound => Persistent::default(),
             Err(e) => return Err(e.into()),
         };
+        match storage.read(BASE_FILE) {
+            Ok(b) => {
+                let (base, term) = decode_base(&b).map_err(|what| corrupt(BASE_FILE, 0, what))?;
+                if base > p.base {
+                    (p.base, p.base_term) = (base, term);
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         let snapshot = newest_snapshot(&storage, gw_cfg)?;
         let mut log = Vec::new();
         let found = scan_log(&storage, false, &mut |r| {
@@ -922,8 +1090,7 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
         if self.syncing {
             return;
         }
-        let r = self.wal.sync_job();
-        if let Some(Some(job)) = self.check(r) {
+        if let Some(job) = self.wal.sync_job() {
             self.syncing = true;
             self.synced_at = self.now;
             out.push(Step::Sync(job));
@@ -1501,7 +1668,7 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
                 term: self.term,
                 index: s.index,
                 index_term: s.term,
-                state: s.state.clone(),
+                state: Arc::clone(&s.state),
             },
         ));
         self.stats.installs_sent += 1;
@@ -1515,7 +1682,7 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
         term: u64,
         index: u64,
         index_term: u64,
-        state: Vec<u8>,
+        state: Arc<Vec<u8>>,
         out: &mut Vec<Step<M::Request>>,
     ) {
         let reply = |term: u64, index: u64| Step::Send(from, PeerMsg::InstallReply { term, index });
@@ -1630,66 +1797,65 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
             .wal
             .storage_mut()
             .write_atomic(&snapshot_name(snap.index), &snap_file(snap));
-        self.check(r).is_some() && self.prune_snapshots()
-    }
-
-    /// Removes all but the newest snapshot files.
-    fn prune_snapshots(&mut self) -> bool {
-        let names = self.wal.storage().list();
-        let Some(names) = self.check(names) else {
+        if self.check(r).is_none() {
             return false;
-        };
-        let mut snaps: Vec<(u64, String)> = names
-            .into_iter()
-            .filter_map(|n| parse_snapshot_name(&n).map(|s| (s, n)))
-            .collect();
-        snaps.sort();
-        let old = snaps.len().saturating_sub(SNAPSHOTS_KEPT);
-        for (_, name) in snaps.into_iter().take(old) {
-            let r = self.wal.storage_mut().remove(&name);
-            if self.check(r).is_none() {
-                return false;
-            }
         }
-        true
+        let r = prune_snapshots(self.wal.storage_mut());
+        self.check(r).is_some()
     }
 
     /// Takes a snapshot of the committed state when enough records were
     /// committed since the last one, then removes the log segments it
-    /// covers.
+    /// covers. With the disk work left to the caller it is built from the
+    /// committed records; otherwise it is the node's own state, which must
+    /// then hold nothing uncommitted.
     fn maybe_snapshot(&mut self, out: &mut Vec<Step<M::Request>>) {
         if self.snapshotting {
             return;
         }
         let every = self.cfg.snapshot_every;
         let last = self.snap.as_ref().map_or(0, |s| s.index);
-        if every == 0 || self.applied != self.commit || self.commit < last + every {
+        if every == 0 || self.commit < last + every {
+            return;
+        }
+        if self.cfg.deferred_sync {
+            let index = self.commit.min(last + MAX_JOB_RECORDS);
+            let first = (last - self.base) as usize;
+            let records = self.log.get(first..(index - self.base) as usize);
+            let (Some(term), Some(records)) = (self.term_at(index), records) else {
+                self.fail(format!("records {} to {index} are not held", last + 1));
+                return;
+            };
+            let job = Job {
+                index,
+                term,
+                prev: self.snap.clone(),
+                records: records.to_vec(),
+            };
+            // The log stays whole until the file is there.
+            self.snapshotting = true;
+            out.push(Step::Snapshot(SnapshotJob(Arc::new(job))));
             return;
         }
         let index = self.commit;
-        let Some(term) = self.term_at(index) else {
+        let Some(term) = self.term_at(index).filter(|_| self.applied == index) else {
             return;
         };
-        let snap = Snap {
+        let snap = Arc::new(Snap {
             index,
             term,
-            state: self.gw.encode_state(),
-        };
-        let snap = Arc::new(snap);
-        if self.cfg.deferred_sync {
-            // The log stays whole until the file is there.
-            self.snapshotting = true;
-            out.push(Step::Snapshot(SnapshotJob(snap)));
-        } else if self.write_snapshot(&snap) {
-            self.compact_to(snap);
+            state: Arc::new(self.gw.encode_state()),
+        });
+        if self.write_snapshot(&snap) {
+            self.compact_to(snap, out);
         }
     }
 
     /// The caller wrote a snapshot's file, or failed to (`Err`).
     pub fn on_snapshot_written(
         &mut self,
-        job: &SnapshotJob,
-        result: Result<(), String>,
+        job: &SnapshotJob<M::Request>,
+        result: Result<Written, String>,
         now: u64,
     ) -> Vec<Step<M::Request>> {
         let mut out = Vec::new();
@@ -1698,24 +1864,29 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
         if self.failure.is_some() {
             return out;
         }
-        if let Err(why) = result {
-            self.fail(format!("storage: snapshot {}: {why}", job.index()));
-            return out;
-        }
-        if !self.prune_snapshots() {
-            return out;
-        }
+        let snap = match result {
+            Ok(written) => written.0,
+            Err(why) => {
+                self.fail(format!("snapshot {}: {why}", job.index()));
+                return out;
+            }
+        };
         // A snapshot from the leader may have overtaken this one.
-        if self.snap.as_ref().is_none_or(|s| s.index < job.index()) {
-            self.compact_to(Arc::clone(&job.0));
+        if self.snap.as_ref().is_none_or(|s| s.index < snap.index) {
+            self.compact_to(snap, &mut out);
         }
         self.after(&mut out);
         out
     }
 
+    /// The caller could not carry out a [`CompactJob`].
+    pub fn on_compact_failed(&mut self, why: &str) {
+        self.fail(format!("storage: {why}"));
+    }
+
     /// Takes over a snapshot whose file is written and removes the log
     /// segments it covers.
-    fn compact_to(&mut self, snap: Arc<Snap>) {
+    fn compact_to(&mut self, snap: Arc<Snap>, out: &mut Vec<Step<M::Request>>) {
         let index = snap.index;
         self.stats.snapshots += 1;
         self.snap = Some(snap);
@@ -1730,14 +1901,66 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
             let old = self.base;
             self.base = new_base;
             self.base_term = new_base_term;
-            if !self.persist() {
-                return;
-            }
-            let r = self.wal.remove_through(index);
-            if self.check(r).is_none() {
-                return;
+            if self.cfg.deferred_sync {
+                out.push(Step::Compact(CompactJob {
+                    base: new_base,
+                    base_term: new_base_term,
+                    files: self.wal.drop_through(index),
+                }));
+            } else {
+                if !self.persist() {
+                    return;
+                }
+                let r = self.wal.remove_through(index);
+                if self.check(r).is_none() {
+                    return;
+                }
             }
             self.log.drain(..(new_base - old) as usize);
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::storage::MemStorage;
+
+    /// A node never makes such a job; a builder given one must not write a
+    /// snapshot of it.
+    #[test]
+    fn a_snapshot_job_with_missing_records_is_refused() {
+        let job = |index, seqs: &[u64]| {
+            let records = seqs.iter().map(|&s| LogRecord::noop(s, 1)).collect();
+            let prev = None;
+            SnapshotJob(Arc::new(Job::<crate::protocol::Request> {
+                index,
+                term: 1,
+                prev,
+                records,
+            }))
+        };
+        for (index, seqs) in [(2, &[1, 3][..]), (2, &[2, 1]), (3, &[1, 2]), (1, &[1, 2])] {
+            let mut w = SnapshotWriter::<Exchange>::new(GatewayConfig::default());
+            let mut files = MemStorage::new();
+            assert!(w.write(&job(index, seqs), &mut files).is_err(), "{seqs:?}");
+            assert!(files.list().unwrap().is_empty());
+            // It starts afresh with the next one.
+            let done = w.write(&job(2, &[1, 2]), &mut files).unwrap();
+            assert_eq!(done.0.index, 2);
+        }
+    }
+
+    #[test]
+    fn a_damaged_log_base_is_refused() {
+        let good = encode_base(77, 5);
+        assert_eq!(decode_base(&good), Ok((77, 5)));
+        for bit in 0..good.len() * 8 {
+            let mut b = good.clone();
+            b[bit / 8] ^= 1 << (bit % 8);
+            assert!(decode_base(&b).is_err(), "bit {bit}");
+        }
+        assert!(decode_base(&good[..27]).is_err());
     }
 }

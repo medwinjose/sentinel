@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `consensus_bench flood`: clients that send without waiting for answers, with the elections, the
+  longest step of each node's protocol thread and the slowest answer to a client beside them.
 - Which of three venues moves first: lead and lag, component and information shares of bitcoin
   perpetuals on Binance, Bybit and OKX, checked on simulated prices and feeds first
   (`docs/price-discovery.md`, `sentinel_analysis.empirical.price_discovery`,
@@ -434,6 +436,11 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- A client that sent orders without pause made a cluster elect new leaders with no fault, in every
+  run on one laptop. A snapshot is now built from a second copy of the state instead of being
+  encoded on the protocol thread, the log is written by the thread that syncs it, and a client's
+  input keeps its place in the queue until it is committed. A leader under a steady stream of
+  requests now takes snapshots and shortens its log, which it did not before.
 - The level-2 reconstruction left out negative sizes inside a snapshot without counting them in its
   quality report. The book itself was right.
 - A client that never read its reports stopped the leader of a cluster for good, and a gateway for

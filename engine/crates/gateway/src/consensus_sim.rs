@@ -18,7 +18,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::consensus::{Action, Msg, Node, NodeConfig, Role, SnapshotJob};
+use crate::consensus::{
+    Action, CompactJob, Msg, Node, NodeConfig, Role, SnapshotJob, SnapshotWriter,
+};
 use crate::consensus_observers::{ObserverConfig, ObserverReport, Observers};
 use crate::exchange::Exchange;
 use crate::gateway::{ConnId, Gateway, GatewayConfig, Output};
@@ -257,7 +259,13 @@ enum Ev {
     Snapshot {
         node: u32,
         life: u64,
-        job: SnapshotJob,
+        job: SnapshotJob<Request>,
+    },
+    /// It comes to removing log files a snapshot covers.
+    Compact {
+        node: u32,
+        life: u64,
+        job: CompactJob,
     },
 }
 
@@ -359,6 +367,11 @@ struct Sim {
     disk_rng: Rng,
     /// Per node: how often it was started.
     lives: BTreeMap<u32, u64>,
+    /// Per node: the builder of its snapshots, and the life it belongs to.
+    writers: BTreeMap<u32, (u64, SnapshotWriter<Exchange>)>,
+    /// Per node: a gateway that applied the committed records up to its last
+    /// snapshot, to compare each snapshot with.
+    snapshot_refs: BTreeMap<u32, (u64, Gateway)>,
     obs: Option<Observers>,
 }
 
@@ -491,6 +504,8 @@ impl Sim {
             clocks,
             disk_rng,
             lives: BTreeMap::new(),
+            writers: BTreeMap::new(),
+            snapshot_refs: BTreeMap::new(),
             obs,
         }
     }
@@ -547,11 +562,24 @@ impl Sim {
                 Action::Send(to, msg) => self.send_peer(node, to, &msg),
                 Action::Sync(job) => {
                     let (at, life) = self.disk(node);
+                    // The bytes reach the file at once and are durable
+                    // when the job is done: a crash between keeps any part.
+                    let written = self
+                        .nodes
+                        .get_mut(&node)
+                        .map_or(Ok(true), |n| job.write(n.storage_mut()));
+                    if let Err(e) = written {
+                        self.violation(format!("node {node}: {e}"));
+                    }
                     self.at(at, Ev::Synced { node, life, job });
                 }
                 Action::Snapshot(job) => {
                     let (at, life) = self.disk(node);
                     self.at(at, Ev::Snapshot { node, life, job });
+                }
+                Action::Compact(job) => {
+                    let (at, life) = self.disk(node);
+                    self.at(at, Ev::Compact { node, life, job });
                 }
                 Action::Client { index, output } => {
                     self.report.outputs += 1;
@@ -1138,7 +1166,7 @@ impl Sim {
 
     /// The disk finished a snapshot's file: it is there as a whole, unless
     /// the node crashed since.
-    fn snapshot_done(&mut self, id: u32, life: u64, job: &SnapshotJob) {
+    fn snapshot_done(&mut self, id: u32, life: u64, job: &SnapshotJob<Request>) {
         let same = self.lives.get(&id).copied().unwrap_or(0) == life;
         let t = self.local(id);
         let Some(n) = self.nodes.get_mut(&id).filter(|_| same) else {
@@ -1146,9 +1174,54 @@ impl Sim {
             return;
         };
         self.report.snapshot_files += 1;
-        let done = job.write(n.storage_mut()).map_err(|e| e.to_string());
+        let fresh = || (life, SnapshotWriter::new(GatewayConfig::default()));
+        let writer = self.writers.entry(id).or_insert_with(fresh);
+        if writer.0 != life {
+            *writer = fresh();
+        }
+        let done = writer.1.write(job, n.storage_mut());
+        let state = done.as_ref().map(|w| w.state().to_vec()).ok();
         let actions = n.on_snapshot_written(job, done, t);
         self.after_node(id, actions);
+        if let Some(state) = state {
+            self.check_snapshot(id, job.index(), &state);
+        }
+    }
+
+    /// Removes the log files a snapshot covers, unless the node crashed
+    /// since.
+    fn compact(&mut self, id: u32, life: u64, job: &CompactJob) {
+        if self.lives.get(&id).copied().unwrap_or(0) != life {
+            return;
+        }
+        if let Some(n) = self.nodes.get_mut(&id) {
+            if let Err(e) = job.run(n.storage_mut()) {
+                n.on_compact_failed(&e.to_string());
+            }
+        }
+    }
+
+    /// The state built apart from the node must be, byte for byte, that of a
+    /// gateway that applied the committed records.
+    fn check_snapshot(&mut self, id: u32, index: u64, state: &[u8]) {
+        let fresh = || (0, Gateway::new(GatewayConfig::default(), Exchange::new()));
+        let at = self.snapshot_refs.entry(id).or_insert_with(fresh);
+        if at.0 > index {
+            *at = fresh();
+        }
+        let mut whole = true;
+        while at.0 < index && whole {
+            at.0 += 1;
+            whole = self.committed.get(&at.0).is_some_and(|r| match r.request {
+                Some(q) => at.1.apply_logged(r.client, r.client_seq, q).is_ok(),
+                None => true,
+            });
+        }
+        if !whole || at.1.encode_state() != state {
+            self.violation(format!(
+                "node {id}'s snapshot at {index} differs from the committed records"
+            ));
+        }
     }
 
     /// The disk finished a sync: the bytes the file held when it was asked
@@ -1242,6 +1315,10 @@ impl Sim {
                 fnv(&mut h, &life.to_le_bytes());
                 fnv(&mut h, &job.index().to_le_bytes());
             }
+            Ev::Compact { node, life, .. } => {
+                fnv(&mut h, &[b'c', *node as u8]);
+                fnv(&mut h, &life.to_le_bytes());
+            }
         }
         self.hash = h;
     }
@@ -1287,6 +1364,7 @@ impl Sim {
                 Ev::Heal => self.blocked.clear(),
                 Ev::Synced { node, life, job } => self.sync_done(node, life, &job),
                 Ev::Snapshot { node, life, job } => self.snapshot_done(node, life, &job),
+                Ev::Compact { node, life, job } => self.compact(node, life, &job),
             }
             if let Some(o) = self.obs.as_mut() {
                 o.advance(self.now, self.faulting, &self.committed);

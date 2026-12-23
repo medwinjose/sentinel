@@ -22,6 +22,15 @@
 //!     values in microseconds, one per line; `--series` every request's time in
 //!     the order they were due, one every 1/R s, the runs end to end.
 //!
+//! consensus_bench flood [--nodes N] [--policy P] [--clients C] [--seconds S]
+//!                       [--runs K]
+//!     C clients send orders and cancels without pause and read their
+//!     reports, beside one that sends an order every 20 ms; per run the
+//!     elections after the first leader (no fault is injected, so any is one
+//!     too many), the longest step of a node's protocol thread, the records
+//!     committed, the newest snapshot and its size, and the slowest answer to
+//!     the other client.
+//!
 //! With `--metrics on` the nodes measure themselves and serve their
 //! metrics; with `--trace E` they also trace every E-th record, and
 //! `latency` prints the median time between the stages.
@@ -32,7 +41,8 @@
 //! Prints CSV with a header line.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::net::SocketAddr;
+use std::io::{Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -44,7 +54,7 @@ use sentinel_gateway::client::Client;
 use sentinel_gateway::consensus::NodeConfig;
 use sentinel_gateway::consensus_net::{start_observed, wait_for_leader, NetNode, Observe, Watch};
 use sentinel_gateway::gateway::GatewayConfig;
-use sentinel_gateway::protocol::{Report, Request, ServerMsg, SIDE_ASK, SIDE_BID};
+use sentinel_gateway::protocol::{ClientMsg, Report, Request, ServerMsg, SIDE_ASK, SIDE_BID};
 use sentinel_gateway::server::{start, ServerConfig};
 use sentinel_gateway::telemetry::Trace;
 use sentinel_gateway::wal::SyncPolicy;
@@ -200,6 +210,142 @@ fn exchange(c: &mut Client, first: u64, n: u64) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+/// Sends orders, each cancelled 200 orders later, as fast as the node takes
+/// them, until told to stop or cut off; a second thread reads the reports.
+fn flood_client(addr: SocketAddr, id: u32, stop: Arc<AtomicBool>) -> std::io::Result<()> {
+    const REST: u64 = 200;
+    let mut s = TcpStream::connect(addr)?;
+    let mut reader = s.try_clone()?;
+    let drain = thread::spawn(move || {
+        let mut buf = vec![0u8; 1 << 16];
+        while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+    });
+    let logon = ClientMsg::Logon {
+        client_id: id,
+        next_seq: 1,
+        last_received: 0,
+        heartbeat_ms: 60_000,
+    };
+    s.write_all(&logon.encode())?;
+    let (mut seq, mut i) = (0, 0u64);
+    while !stop.load(Ordering::Relaxed) {
+        let mut bytes = Vec::new();
+        for _ in 0..64 {
+            i += 1;
+            let bid = i.is_multiple_of(2);
+            let level = 1 + (i % 50) as i64;
+            let new = Request::NewOrder {
+                cl_ord_id: i,
+                side: if bid { SIDE_BID } else { SIDE_ASK },
+                price: if bid { 1_000 - level } else { 1_000 + level },
+                quantity: 1,
+            };
+            seq += 1;
+            bytes.extend(ClientMsg::App { seq, request: new }.encode());
+            if i > REST {
+                let request = Request::Cancel {
+                    cl_ord_id: i - REST,
+                };
+                seq += 1;
+                bytes.extend(ClientMsg::App { seq, request }.encode());
+            }
+        }
+        if s.write_all(&bytes).is_err() {
+            break;
+        }
+    }
+    let _ = s.shutdown(Shutdown::Both);
+    let _ = drain.join();
+    Ok(())
+}
+
+/// The newest snapshot in a node's directory: the record it covers and its
+/// size.
+fn newest_snapshot(dir: &std::path::Path) -> (u64, u64) {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files
+        .filter_map(|f| {
+            let name = f.file_name().into_string().ok()?;
+            let index = name.strip_prefix("snap-")?.strip_suffix(".bin")?;
+            Some((index.parse().ok()?, f.metadata().ok()?.len()))
+        })
+        .max()
+        .unwrap_or((0, 0))
+}
+
+fn flood(a: &Args) -> Result<(), String> {
+    println!("nodes,run,elections,longest_step_ms,committed,snapshot,snapshot_bytes,slowest_answer_ms,cut_off");
+    let (mut lost, mut longest) = (0, 0);
+    for run in 1..=a.runs {
+        let dirs = Dirs::new(&format!("d{run}"), a.nodes).map_err(|e| e.to_string())?;
+        let nodes = start_observed(
+            &base(a, u64::from(run)),
+            GatewayConfig::default(),
+            &dirs.0,
+            a.observe,
+        )
+        .map_err(|e| e.to_string())?;
+        let view: Vec<&NetNode> = nodes.iter().collect();
+        let leader = wait_for_leader(&view, 0, LIMIT).ok_or("no first leader")?;
+        let term = view[leader].status().term;
+        let addr = view[leader].order_addr;
+        let mut other = Client::connect(addr, 1, 20_000).map_err(|e| e.to_string())?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let floods: Vec<_> = (0..a.clients)
+            .map(|c| {
+                let stop = stop.clone();
+                thread::spawn(move || flood_client(addr, 100 + c, stop))
+            })
+            .collect();
+        let started = Instant::now();
+        let (mut slowest, mut cut_off, mut id) = (Duration::ZERO, 0, 0);
+        while started.elapsed() < Duration::from_secs(a.seconds) {
+            id += 1;
+            let sent = Instant::now();
+            // An error is a lost connection: the node leads no more.
+            if exchange(&mut other, id, 1).is_err() {
+                cut_off = 1;
+                break;
+            }
+            slowest = slowest.max(sent.elapsed());
+            thread::sleep(Duration::from_millis(20));
+        }
+        stop.store(true, Ordering::Relaxed);
+        for f in floods {
+            let _ = f.join();
+        }
+        let status: Vec<_> = view.iter().map(|n| n.status()).collect();
+        if let Some(why) = status.iter().find_map(|s| s.failure.clone()) {
+            return Err(format!("a node stopped: {why}"));
+        }
+        let now = status.iter().map(|s| s.term).max().unwrap_or(0);
+        let step = status.iter().map(|s| s.longest_step_ms).max().unwrap_or(0);
+        let commit = status.iter().map(|s| s.commit).max().unwrap_or(0);
+        let steps: Vec<u64> = status.iter().map(|s| s.longest_step_ms).collect();
+        let (index, bytes) = dirs
+            .0
+            .iter()
+            .map(|d| newest_snapshot(d))
+            .max()
+            .unwrap_or((0, 0));
+        println!(
+            "{},{run},{},{step},{commit},{index},{bytes},{:.1},{cut_off}",
+            a.nodes,
+            now - term,
+            slowest.as_secs_f64() * 1e3
+        );
+        eprintln!("run {run}: leader {}, steps {steps:?} ms", leader + 1);
+        lost += u32::from(now > term);
+        longest = longest.max(step);
+        drop(nodes);
+    }
+    eprintln!(
+        "{lost} of {} runs with an election and no fault; longest step {longest} ms",
+        a.runs
+    );
     Ok(())
 }
 
@@ -617,6 +763,7 @@ fn wait_for_watch(nodes: &[&Watch]) -> Option<usize> {
 fn main() -> ExitCode {
     let r = parse().and_then(|a| match a.mode.as_str() {
         "failover" => failover(&a),
+        "flood" => flood(&a),
         "throughput" => throughput(&a),
         "latency" => latency(&a),
         other => Err(format!("unknown mode {other}")),

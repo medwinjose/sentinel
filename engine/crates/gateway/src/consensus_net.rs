@@ -10,10 +10,13 @@
 //! connections close. Used by the measurement tool `consensus_bench`.
 //!
 //! With `NodeConfig::deferred_sync` the core hands each sync of the log and
-//! each snapshot file to a thread for it and goes on with the protocol; the
-//! outcome comes back through the core's channel.
+//! each snapshot to a thread for it and goes on with the protocol; the
+//! outcome comes back through the core's channel. The snapshot thread builds
+//! the state from the committed records, so no step of the core takes longer
+//! because the state has grown. Messages to other nodes are encoded by the
+//! thread that writes them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -24,7 +27,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::consensus::{NodeConfig, PeerMsg, Replicated, Role, SnapshotJob, Step};
+use crate::consensus::{
+    CompactJob, NodeConfig, PeerMsg, Replicated, Role, SnapshotJob, SnapshotWriter, Step, Written,
+};
 use crate::exchange::Exchange;
 use crate::gateway::{ConnId, GatewayConfig, Output};
 use crate::instruments::{NodeMetrics, Tracer, Waiting};
@@ -32,7 +37,7 @@ use crate::intake::{read_client, Slot};
 use crate::machine::{Machine, Wire};
 use crate::outbox::Outbox;
 use crate::replication::{frame_len, FRAME_HEADER, MAX_BODY};
-use crate::storage::DirStorage;
+use crate::storage::{DirStorage, Storage};
 use crate::tail::{serve_follower, Followers};
 use crate::telemetry::{serve, Endpoint, Gauge, Page, Registry, Trace, TraceRing};
 use crate::wal::SyncJob;
@@ -68,8 +73,10 @@ enum Event<Q> {
     Closed(ConnId),
     /// The job, its outcome and how long the sync took.
     Synced(SyncJob, Result<(), String>, Duration),
-    /// A snapshot's file, likewise.
-    Snapshot(SnapshotJob, Result<(), String>),
+    /// A snapshot, likewise.
+    Snapshot(SnapshotJob<Q>, Result<Written, String>),
+    /// Why old log files could not be removed.
+    CompactFailed(String),
     /// A follower of the committed log, and its first record.
     Follow(ConnId, Outbox, u64),
     Unfollow(ConnId),
@@ -119,9 +126,15 @@ pub struct Observe {
 }
 
 /// The threads that do a node's disk work.
-struct Disk {
+struct Disk<Q> {
     syncs: Sender<SyncJob>,
-    snapshots: Sender<SnapshotJob>,
+    files: Sender<FileJob<Q>>,
+}
+
+/// Work for the thread that writes snapshots and removes what they cover.
+enum FileJob<Q> {
+    Snapshot(SnapshotJob<Q>),
+    Compact(CompactJob),
 }
 
 /// What a node's core measures, when it does.
@@ -407,13 +420,13 @@ pub fn start_node<M: Machine>(
         if p == id {
             continue;
         }
-        let (otx, orx) = mpsc::sync_channel::<Vec<u8>>(PEER_QUEUE);
+        let (otx, orx) = mpsc::sync_channel::<PeerMsg<M::Request>>(PEER_QUEUE);
         outboxes.insert(p, otx);
         let (stop, streams) = (stop.clone(), streams.clone());
         threads.push(
             thread::Builder::new()
                 .name(format!("node{id}-to{p}"))
-                .spawn(move || peer_writer(addr, &orx, &stop, &streams))?,
+                .spawn(move || peer_writer(id, addr, &orx, &stop, &streams))?,
         );
     }
     {
@@ -441,30 +454,44 @@ pub fn start_node<M: Machine>(
         );
     }
     let disk = if deferred {
-        let (snapshots, snapshots_rx) = mpsc::channel::<SnapshotJob>();
+        let (files_tx, files_rx) = mpsc::channel::<FileJob<M::Request>>();
         let mut files = DirStorage::open(dir)?;
         let snapshot_tx = tx.clone();
         threads.push(
             thread::Builder::new()
                 .name(format!("node{id}-snapshot"))
                 .spawn(move || {
-                    while let Ok(job) = snapshots_rx.recv() {
-                        let done = job.write(&mut files).map_err(|e| e.to_string());
-                        if snapshot_tx.send(Event::Snapshot(job, done)).is_err() {
+                    let mut writer = SnapshotWriter::<M>::new(gateway);
+                    while let Ok(job) = files_rx.recv() {
+                        let event = match job {
+                            FileJob::Snapshot(job) => {
+                                let done = writer.write(&job, &mut files);
+                                Event::Snapshot(job, done)
+                            }
+                            FileJob::Compact(job) => match job.run(&mut files) {
+                                Ok(()) => continue,
+                                Err(e) => Event::CompactFailed(e.to_string()),
+                            },
+                        };
+                        if snapshot_tx.send(event).is_err() {
                             return;
                         }
                     }
                 })?,
         );
         let (syncs, jobs_rx) = mpsc::channel::<SyncJob>();
+        let log_files = DirStorage::open(dir)?;
         let dir = dir.to_path_buf();
         let tx = tx.clone();
         threads.push(
             thread::Builder::new()
                 .name(format!("node{id}-sync"))
-                .spawn(move || sync_loop(&dir, &jobs_rx, &tx))?,
+                .spawn(move || sync_loop(&dir, log_files, &jobs_rx, &tx))?,
         );
-        Some(Disk { syncs, snapshots })
+        Some(Disk {
+            syncs,
+            files: files_tx,
+        })
     } else {
         None
     };
@@ -489,18 +516,27 @@ pub fn start_node<M: Machine>(
     })
 }
 
-/// Carries out the core's sync jobs, through a handle of its own (a sync
-/// covers what was written to the file through any handle). The file is
-/// opened for each job: a log file can be removed and created again under
-/// the same name.
-fn sync_loop<Q: Wire>(dir: &Path, jobs: &Receiver<SyncJob>, tx: &Inbox<Q>) {
+/// Carries out the core's sync jobs. The file stays open from one job to the
+/// next unless the log was cut between them: then a file of that name may
+/// have been removed and created again. A batch that was not written here
+/// (the log was cut) does not create its file.
+fn sync_loop<Q: Wire>(dir: &Path, mut files: DirStorage, jobs: &Receiver<SyncJob>, tx: &Inbox<Q>) {
+    let mut last: Option<SyncJob> = None;
     while let Ok(job) = jobs.recv() {
         let start = Instant::now();
-        let done = OpenOptions::new()
-            .append(true)
-            .open(dir.join(&job.file))
-            .and_then(|f| f.sync_data())
-            .map_err(|e| e.to_string());
+        if let Some(l) = last.take().filter(|l| !job.same_file(l)) {
+            files.close(&l.file);
+        }
+        let done = job.write(&mut files).and_then(|written| {
+            if written {
+                files.sync(&job.file)
+            } else {
+                let f = OpenOptions::new().append(true).open(dir.join(&job.file))?;
+                f.sync_data()
+            }
+        });
+        let done = done.map_err(|e| e.to_string());
+        last = Some(job.clone());
         if tx.send(Event::Synced(job, done, start.elapsed())).is_err() {
             return;
         }
@@ -510,8 +546,8 @@ fn sync_loop<Q: Wire>(dir: &Path, jobs: &Receiver<SyncJob>, tx: &Inbox<Q>) {
 fn core<M: Machine>(
     mut node: Replicated<DirStorage, M>,
     rx: &Receiver<Arrived<M::Request>>,
-    outboxes: BTreeMap<u32, SyncSender<Vec<u8>>>,
-    disk: Option<Disk>,
+    outboxes: BTreeMap<u32, SyncSender<PeerMsg<M::Request>>>,
+    disk: Option<Disk<M::Request>>,
     stop: &AtomicBool,
     status: &Mutex<Status>,
     mut instruments: Option<Instruments>,
@@ -520,6 +556,10 @@ fn core<M: Machine>(
     let now = || start.elapsed().as_millis() as u64;
     let mut clients: BTreeMap<ConnId, Outbox> = BTreeMap::new();
     let mut followers = Followers::default();
+    // Input keeps its slot until its requests are committed: a client is
+    // slowed to the pace of the commits, and what waits for them stays
+    // bounded.
+    let mut uncommitted: VecDeque<(u64, Slot)> = VecDeque::new();
     let mut last_tick = 0;
     let mut longest_step_ms = 0;
     // The end of the last long step: events that arrived before it go
@@ -551,6 +591,10 @@ fn core<M: Machine>(
             Ok(Event::Peer(from, msg)) => node.on_message(from, msg, now()),
             Ok(Event::Synced(job, done, _)) => node.on_synced(&job, done, now()),
             Ok(Event::Snapshot(job, done)) => node.on_snapshot_written(&job, done, now()),
+            Ok(Event::CompactFailed(why)) => {
+                node.on_compact_failed(&why);
+                Vec::new()
+            }
             Ok(Event::Connected(conn, stream)) => {
                 if clients.len() < MAX_CLIENTS {
                     clients.insert(conn, stream);
@@ -560,7 +604,11 @@ fn core<M: Machine>(
                 }
                 Vec::new()
             }
-            Ok(Event::Data(conn, bytes, _slot)) => node.on_data(conn, &bytes, now()),
+            Ok(Event::Data(conn, bytes, slot)) => {
+                let actions = node.on_data(conn, &bytes, now());
+                uncommitted.push_back((node.last_index(), slot));
+                actions
+            }
             Ok(Event::Closed(conn)) => {
                 if let Some(s) = clients.remove(&conn) {
                     s.close();
@@ -604,13 +652,18 @@ fn core<M: Machine>(
                 }
                 Step::Snapshot(job) => {
                     if let Some(d) = &disk {
-                        let _ = d.snapshots.send(job);
+                        let _ = d.files.send(FileJob::Snapshot(job));
+                    }
+                }
+                Step::Compact(job) => {
+                    if let Some(d) = &disk {
+                        let _ = d.files.send(FileJob::Compact(job));
                     }
                 }
                 Step::Send(to, msg) => {
                     if let Some(q) = outboxes.get(&to) {
                         // A full queue drops the message, as a lossy link would.
-                        let sent = q.try_send(msg.encode(node.id())).is_ok();
+                        let sent = q.try_send(msg).is_ok();
                         if let Some(i) = &instruments {
                             let m = &i.metrics;
                             let c = if sent {
@@ -643,6 +696,14 @@ fn core<M: Machine>(
             }
         }
         followers.advance(&node);
+        // A node that leads no more has dropped what waited.
+        let (leads, commit) = (node.role() == Role::Leader, node.commit_index());
+        while uncommitted
+            .front()
+            .is_some_and(|(i, _)| !leads || *i <= commit)
+        {
+            uncommitted.pop_front();
+        }
         if let Some(i) = instruments.as_mut() {
             let at = Instant::now();
             i.waiting.written(at, &i.metrics);
@@ -677,16 +738,17 @@ fn core<M: Machine>(
     }
 }
 
-fn peer_writer(
+fn peer_writer<Q: Wire>(
+    id: u32,
     addr: SocketAddr,
-    queue: &Receiver<Vec<u8>>,
+    queue: &Receiver<PeerMsg<Q>>,
     stop: &AtomicBool,
     streams: &Arc<Streams>,
 ) {
     let mut stream: Option<(TcpStream, Open)> = None;
     while !stop.load(Ordering::SeqCst) {
-        let bytes = match queue.recv_timeout(Duration::from_millis(20)) {
-            Ok(b) => b,
+        let msg = match queue.recv_timeout(Duration::from_millis(20)) {
+            Ok(m) => m,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
@@ -701,7 +763,7 @@ fn peer_writer(
             }
         }
         if let Some((s, _)) = stream.as_mut() {
-            if s.write_all(&bytes).is_err() {
+            if s.write_all(&msg.encode(id)).is_err() {
                 stream = None;
             }
         }

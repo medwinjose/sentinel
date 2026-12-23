@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 501 Rust tests (and two longer checks run by name) and 472 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 509 Rust tests (and two longer checks run by name) and 472 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -118,7 +118,13 @@ put into the code or a specification on purpose, one at a time, to see whether a
   protocol (2 % of its jobs take 200 to 600 ms, and a crash loses what is under way), every check
   above passed. Each of 14 bugs planted in the hand-over (acknowledging early, crediting replaced
   or later records, compacting before the snapshot is written, and others) made a unit test fail;
-  the campaign alone showed two of the eight tried on it.
+  the campaign alone showed two of the eight tried on it. In 600 further runs each of 9,761
+  snapshots, built from a second copy of the state, equalled the state of a gateway that applied
+  the same records; crash images at every step of removing old log files, of starting a new one
+  and of a batch cut in half recover without losing a durable record; and 23 of 24 bugs planted
+  in this part made a test fail (the last changes nothing). In 33 runs with clients that send
+  without pause no node lost its leader
+  ([details](consensus.md#measurements)).
 - **Metrics and traces.** A seeded session of 600 requests over TCP is counted at the clients,
   and every counter of the endpoint must equal those counts; the text format is parsed strictly,
   and the stages' times must add up to the total. On a three-node cluster each traced record

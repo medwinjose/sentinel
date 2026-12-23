@@ -155,11 +155,6 @@ fn a_client_that_never_reads_does_not_stop_the_leader() {
     let dirs = Dirs::new(3);
     let mut base = NodeConfig::new(1, vec![1]);
     base.deferred_sync = true;
-    // The flood makes the state large, and an unoptimised build on a slow
-    // machine takes longer to encode a snapshot of it than the usual timeout.
-    // A leader held up by a socket would still not answer.
-    base.election_min_ms = 2_000;
-    base.election_max_ms = 3_000;
     let nodes = start_cluster(&base, GatewayConfig::default(), &dirs.1).unwrap();
     let refs: Vec<&NetNode> = nodes.iter().collect();
     let l = wait_for_leader(&refs, 0, LIMIT).expect("a leader");
@@ -177,6 +172,51 @@ fn a_client_that_never_reads_does_not_stop_the_leader() {
         after += usize::from(unread.is_finished());
     }
     assert!(unread.join().unwrap() > 1_000);
+}
+
+/// A leader whose followers are gone commits nothing. A client that goes on
+/// sending is stopped by its own socket, not kept in the leader's memory.
+#[test]
+fn a_client_is_slowed_to_the_pace_of_the_commits() {
+    const MB: usize = 1 << 20;
+    let dirs = Dirs::new(3);
+    let mut base = NodeConfig::new(1, vec![1]);
+    base.deferred_sync = true;
+    let mut nodes = start_cluster(&base, GatewayConfig::default(), &dirs.1).unwrap();
+    let refs: Vec<&NetNode> = nodes.iter().collect();
+    let l = wait_for_leader(&refs, 0, LIMIT).expect("a leader");
+    let leader = nodes.remove(l);
+    for n in nodes {
+        n.kill();
+    }
+    let mut s = TcpStream::connect(leader.order_addr).unwrap();
+    let logon = ClientMsg::Logon {
+        client_id: 8,
+        next_seq: 1,
+        last_received: 0,
+        heartbeat_ms: 60_000,
+    };
+    s.write_all(&logon.encode()).unwrap();
+    s.set_write_timeout(Some(Duration::from_secs(1))).unwrap();
+    // More than both sockets can hold, however large the system makes them.
+    let (mut sent, mut seq) = (0, 0);
+    let blocked = loop {
+        let mut bytes = Vec::new();
+        while bytes.len() < MB / 4 {
+            seq += 1;
+            let request = Request::Cancel { cl_ord_id: seq };
+            bytes.extend(ClientMsg::App { seq, request }.encode());
+        }
+        if s.write_all(&bytes).is_err() {
+            break true;
+        }
+        sent += bytes.len();
+        if sent > 40 * MB {
+            break false;
+        }
+    };
+    assert!(blocked, "{} MB taken with nothing committed", sent / MB);
+    assert_eq!(leader.status().failure, None);
 }
 
 #[test]

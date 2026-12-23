@@ -53,8 +53,8 @@ The last two cannot be found by these targets, which use no sockets.
 ## Clients that send too much or read too little
 
 - **Input.** Each connection has 64 slots, one for each read of at most 4 KiB that waits for the
-  core. Its reader waits for a free slot before it reads, so what a client sends beyond that
-  stays in its own socket. Feed requests are limited in the same way, 64 per subscriber.
+  core, in a cluster for the commit of what it holds. Its reader waits for a free slot before it
+  reads, so what a client sends beyond that stays in its own socket. Feed requests are limited in the same way, 64 per subscriber.
 - **Output.** The core adds reports to a queue per client, and a thread per client writes them.
   While more than 256 KiB wait, nothing more is read from that client. A client is closed when a
   write moves nothing for one second, when more than 256 KiB have waited for ten seconds, or
@@ -62,14 +62,17 @@ The last two cannot be found by these targets, which use no sockets.
   more than 16 MiB gets the rest at its next logon.
 - **What remains.** A client next to a flooding one is served, but behind up to 64 pieces of the
   other's input: with many flooding clients or a slow disk its answers take long, and a heartbeat
-  interval of a second can run out. Enough input can also load the nodes of a cluster so much
-  that they elect a new leader, which closes every client's connection. With the usual timeout of
-  150 to 300 ms this happened in 14 of 60 runs with the log synced on the protocol thread. With the
-  sync thread it happened in none of 60 runs on 12 processors, and in none of 24 with a release
-  build on 2 or 4, but in 10 of 14 with an unoptimised build on 2: the flood makes the state large,
-  and encoding a snapshot of it holds up the protocol thread for 100 ms and more. Reports per client are kept without a limit,
-  because a client may ask for all of them. A node accepts any number of connections on the port
-  for its peers.
+  interval of a second can run out. Reports per client are kept without a limit, because a client
+  may ask for all of them. A node accepts any number of connections on the port for its peers.
+- **Elections under a flood.** Enough input used to load the nodes of a cluster so much that they
+  elected a new leader, which closes every client's connection: in 14 of 60 runs with the log
+  synced on the protocol thread, in 10 of 14 with an unoptimised build on 2 processors, and, under
+  a flood of orders that are cancelled later, in 3 of 3 with a release build on 12. Three things
+  held up the protocol thread: encoding a snapshot of the growing state, writing to the log while
+  the disk flushed other files, and requests that waited for their commit by the million. Since
+  the snapshot is built from a second copy, the log is written by the thread that syncs it, and a
+  slot is held until its requests are committed, none of 33 such runs had an election
+  ([consensus.md](consensus.md#measurements)).
 - **Cost.** On one laptop, alternating with the previous version, the cluster of 3 nodes answered
   5 to 8 % more requests per second with every record synced (13,700 to 13,900 against 12,000 to
   12,900), and the median time to an answer at 200 requests per second rose by 0.25 ms (1.9 to
