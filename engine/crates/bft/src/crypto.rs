@@ -65,4 +65,11 @@ impl PublicKey {
     pub fn to_bytes(&self) -> [u8; 32] {
         self.0.to_bytes()
     }
+
+    /// None if the bytes are no key, or a weak one that would make some
+    /// signatures hold for every message.
+    pub fn from_bytes(bytes: [u8; 32]) -> Option<Self> {
+        let key = VerifyingKey::from_bytes(&bytes).ok()?;
+        (!key.is_weak()).then_some(Self(key))
+    }
 }

@@ -17,94 +17,40 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sentinel_gateway::protocol::{Report, Request, SIDE_ASK, SIDE_BID};
+use sentinel_gateway::storage::MemStorage;
 
 use crate::client::Client;
 use crate::crypto::{Digest, Keypair};
 use crate::exec::{Applied, Executor};
-use crate::msg::{batch_digest, ClientRequest, Header, Msg, Proposal};
+use crate::faults::alter;
+pub use crate::faults::Behaviour;
+use crate::msg::{ClientRequest, Msg, Phase};
 use crate::proof::{verify_proof, Verifier};
-use crate::replica::{Dest, Fault, Replica, ReplicaConfig, Send};
+use crate::replica::{Dest, Replica, ReplicaConfig, Send};
+use crate::store::{Kept, Store};
+use crate::wire::decode;
 
-/// How the faulty replicas of a run behave.
+/// What a stop at a write leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Behaviour {
-    /// No faulty replica (control).
-    None,
-    /// Sends nothing.
-    Silent,
-    /// As primary, sends backups with odd ids another batch for the same
-    /// slot (the batch reversed, or empty for a one-request batch).
-    EquivocatingPrimary,
-    /// As primary, adds a request with an invalid client signature.
-    ForgedRequest,
-    /// Votes with a primary signature that does not verify.
-    ForgedEmbedding,
-    /// Applies every new order with one more lot.
-    CorruptState,
-    /// As new primary, adds a proposal the view changes do not determine.
-    BadNewView,
-    /// As primary, proposes each batch reversed, the same to every backup.
-    ConsistentReorder,
-    /// Signs and sends two different states for each checkpoint.
-    ConflictingCheckpoints,
+pub enum Crash {
+    /// The write is lost and nothing was said.
+    Lost,
+    /// The write is on the disk and nothing was said.
+    Kept,
+    /// The write is on the disk and the step's messages are on their way.
+    Said,
 }
 
-impl Behaviour {
-    pub const ALL: [Behaviour; 9] = [
-        Behaviour::None,
-        Behaviour::Silent,
-        Behaviour::EquivocatingPrimary,
-        Behaviour::ForgedRequest,
-        Behaviour::ForgedEmbedding,
-        Behaviour::CorruptState,
-        Behaviour::BadNewView,
-        Behaviour::ConsistentReorder,
-        Behaviour::ConflictingCheckpoints,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Behaviour::None => "none",
-            Behaviour::Silent => "silent",
-            Behaviour::EquivocatingPrimary => "equivocating-primary",
-            Behaviour::ForgedRequest => "forged-request",
-            Behaviour::ForgedEmbedding => "forged-embedding",
-            Behaviour::CorruptState => "corrupt-state",
-            Behaviour::BadNewView => "bad-new-view",
-            Behaviour::ConsistentReorder => "consistent-reorder",
-            Behaviour::ConflictingCheckpoints => "conflicting-checkpoints",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|b| b.name() == s)
-    }
-
-    /// The f faulty replicas: the first primaries for faults of a primary,
-    /// the primaries of views 1..=f for a faulty new view (replica 0 is cut
-    /// off early in those runs to force a view change), the last replicas
-    /// otherwise.
-    pub fn faulty(self, n: u32, f: u32) -> Vec<u32> {
-        match self {
-            Behaviour::None => Vec::new(),
-            Behaviour::Silent
-            | Behaviour::EquivocatingPrimary
-            | Behaviour::ForgedRequest
-            | Behaviour::ConsistentReorder => (0..f).collect(),
-            Behaviour::BadNewView => (1..=f).collect(),
-            Behaviour::ForgedEmbedding
-            | Behaviour::CorruptState
-            | Behaviour::ConflictingCheckpoints => (n - f..n).collect(),
-        }
-    }
-
-    /// Whether the fault leaves evidence.
-    pub fn provable(self) -> bool {
-        !matches!(
-            self,
-            Behaviour::None | Behaviour::Silent | Behaviour::ConsistentReorder
-        )
-    }
+/// Stops correct replicas and starts them again from their files. The
+/// replicas then keep their memory on (simulated) disks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crashes {
+    /// At which of the run's writes by correct replicas, counted from 1.
+    pub at_write: u64,
+    pub what: Crash,
+    /// Every correct replica at once, not only the one that writes.
+    pub all: bool,
+    pub down_ms: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +90,9 @@ pub struct SimConfig {
     pub log_window: u64,
     pub view_timeout_ms: u64,
     pub status_ms: u64,
+    /// Replicas write down what they may not forget.
+    pub durable: bool,
+    pub crashes: Option<Crashes>,
 }
 
 impl SimConfig {
@@ -173,7 +122,30 @@ impl SimConfig {
             log_window: 64,
             view_timeout_ms: 400,
             status_ms: 50,
+            durable: false,
+            crashes: None,
         }
+    }
+
+    /// A short run of two clients with frequent checkpoints, on a network
+    /// without faults of its own.
+    pub fn short(seed: u64, n: u32, behaviour: Behaviour) -> Self {
+        let mut cfg = Self::new(seed, n, behaviour).quiet(5);
+        cfg.delay_ms = (1, 10);
+        cfg.clients = 2;
+        cfg.requests_per_client = 20;
+        cfg.checkpoint_every = 4;
+        cfg.log_window = 16;
+        cfg.batch_max = 4;
+        cfg.drain_ms = 1_000;
+        cfg
+    }
+
+    /// Correct replicas stop as `crashes` says.
+    pub fn crashing(mut self, crashes: Crashes) -> Self {
+        self.durable = true;
+        self.crashes = Some(crashes);
+        self
     }
 
     /// No network faults, a fixed delay: for measurements.
@@ -199,6 +171,8 @@ pub struct SimReport {
     pub answered: u64,
     /// Highest sequence number a correct replica executed.
     pub executed: u64,
+    /// How far behind it the last correct replica ends.
+    pub behind: u64,
     pub max_view: u64,
     pub view_changes: u64,
     pub state_transfers: u64,
@@ -227,6 +201,11 @@ pub struct SimReport {
     pub cut_off: u64,
     /// Time from a request's first sending to its accepted result.
     pub latency_ms: Vec<u64>,
+    /// Times a correct replica put something on its disk, and restarts.
+    pub writes: u64,
+    pub restarts: u64,
+    /// Up to three messages of each kind, encoded.
+    pub samples: BTreeMap<&'static str, Vec<Vec<u8>>>,
     pub violations: Vec<String>,
 }
 
@@ -238,9 +217,12 @@ impl SimReport {
 
 /// SplitMix64.
 #[derive(Clone, Debug)]
-struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self(seed)
+    }
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
@@ -256,8 +238,34 @@ impl Rng {
     }
 }
 
+/// Request number `seq` of a client: orders around one price, every
+/// fifth a cancel, and a confirmation every `confirm_every`.
+pub fn make_request(rng: &mut Rng, seq: u64, confirm_every: u64) -> Request {
+    if confirm_every > 0 && seq.is_multiple_of(confirm_every) {
+        // Each request has an answer, so there are this many reports.
+        Request::Confirm { through: seq - 1 }
+    } else if seq > 3 && rng.chance(0.2) {
+        Request::Cancel {
+            cl_ord_id: rng.range(1, seq - 1),
+        }
+    } else {
+        Request::NewOrder {
+            cl_ord_id: seq,
+            side: if rng.next().is_multiple_of(2) {
+                SIDE_BID
+            } else {
+                SIDE_ASK
+            },
+            price: 97 + rng.range(0, 6) as i64,
+            quantity: rng.range(1, 5),
+        }
+    }
+}
+
 enum Ev {
     Tick,
+    /// A stopped replica starts again.
+    Start(u32),
     Deliver(Box<Delivery>),
 }
 
@@ -267,6 +275,19 @@ struct Delivery {
     msg: Msg,
     /// The faulty replica whose altered message this is.
     faulty: Option<u32>,
+}
+
+/// What a correct replica has signed, to see that it never contradicts
+/// itself, whatever it forgot.
+#[derive(Default)]
+struct Said {
+    headers: BTreeMap<(u32, u64, u64), Digest>,
+    votes: BTreeMap<(u32, u8, u64, u64), Digest>,
+    checkpoints: BTreeMap<(u32, u64), Digest>,
+    /// The highest view each has asked for.
+    left: BTreeMap<u32, u64>,
+    /// Views in which a replica signed a commit, by place.
+    commits: BTreeMap<(u32, u64), (u64, Digest)>,
 }
 
 struct Sim {
@@ -289,7 +310,15 @@ struct Sim {
     equiv_original: BTreeSet<u32>,
     ckpt_seen: BTreeMap<(u32, u32, u64), BTreeSet<Digest>>,
     corrupt_candidates: Vec<(u32, u64, Digest)>,
+    disks: Vec<Option<Store<MemStorage>>>,
+    down: BTreeSet<u32>,
+    said: Said,
+    /// Batches executed by replicas that were stopped later.
+    history: Vec<(u32, Executed)>,
 }
+
+/// What one replica executed: place, digest and batch.
+type Executed = Vec<(u64, Digest, Vec<ClientRequest>)>;
 
 fn fnv(h: &mut u64, bytes: &[u8]) {
     for &b in bytes {
@@ -303,6 +332,23 @@ fn dest_code(d: Dest) -> u64 {
         Dest::Replica(r) => u64::from(r),
         Dest::Client(c) => 1_000_000 + u64::from(c),
     }
+}
+
+fn replica_config(cfg: &SimConfig, verifier: &Verifier, i: u32, faulty: bool) -> ReplicaConfig {
+    let mut rc = ReplicaConfig::new(i, verifier.clone());
+    rc.batch_max = cfg.batch_max;
+    rc.pipeline = cfg.pipeline;
+    rc.checkpoint_every = cfg.checkpoint_every;
+    rc.window = cfg.log_window;
+    rc.view_timeout_ms = cfg.view_timeout_ms;
+    rc.status_ms = cfg.status_ms;
+    rc.replies_kept = (cfg.window as usize * 4).max(16);
+    rc.keep_history = true;
+    rc.durable = cfg.durable && !faulty;
+    if faulty {
+        rc.fault = cfg.behaviour.fault();
+    }
+    rc
 }
 
 impl Sim {
@@ -325,25 +371,19 @@ impl Sim {
         let faulty: BTreeSet<u32> = cfg.behaviour.faulty(n, verifier.f).into_iter().collect();
         let replicas = (0..n)
             .map(|i| {
-                let mut rc = ReplicaConfig::new(i, verifier.clone());
-                rc.batch_max = cfg.batch_max;
-                rc.pipeline = cfg.pipeline;
-                rc.checkpoint_every = cfg.checkpoint_every;
-                rc.window = cfg.log_window;
-                rc.view_timeout_ms = cfg.view_timeout_ms;
-                rc.status_ms = cfg.status_ms;
-                rc.replies_kept = (cfg.window as usize * 4).max(16);
-                rc.keep_history = true;
-                if faulty.contains(&i) {
-                    rc.fault = match cfg.behaviour {
-                        Behaviour::CorruptState => Some(Fault::CorruptExecution),
-                        Behaviour::ConsistentReorder => Some(Fault::ReorderProposals),
-                        _ => None,
-                    };
-                }
-                Replica::new(rc, keys[i as usize].clone())
+                let faulty = faulty.contains(&i);
+                Replica::new(
+                    replica_config(&cfg, &verifier, i, faulty),
+                    keys[i as usize].clone(),
+                )
             })
             .collect();
+        let disk = |i| {
+            let own = cfg.durable && !faulty.contains(&i);
+            own.then(|| Store::open(MemStorage::new()).ok().map(|(s, _)| s))
+                .flatten()
+        };
+        let disks = (0..n).map(disk).collect();
         let clients = client_keys
             .into_iter()
             .enumerate()
@@ -398,6 +438,10 @@ impl Sim {
             equiv_original: BTreeSet::new(),
             ckpt_seen: BTreeMap::new(),
             corrupt_candidates: Vec::new(),
+            disks,
+            down: BTreeSet::new(),
+            said: Said::default(),
+            history: Vec::new(),
         }
     }
 
@@ -432,7 +476,18 @@ impl Sim {
         } else {
             1
         };
-        let len = msg.encode().len() as u64;
+        let bytes = msg.encode();
+        if self.cfg.durable {
+            let back = decode(&bytes).map(|m| m.encode());
+            if back.as_ref() != Ok(&bytes) {
+                self.violation(format!("a {} does not survive the wire", msg.kind()));
+            }
+            let samples = self.report.samples.entry(msg.kind()).or_default();
+            if samples.len() < 3 {
+                samples.push(bytes.clone());
+            }
+        }
+        let len = bytes.len() as u64;
         let between_replicas = matches!((from, to), (Dest::Replica(_), Dest::Replica(_)));
         if between_replicas {
             self.report.messages += copies;
@@ -453,103 +508,175 @@ impl Sim {
         }
     }
 
+    /// Sends what replica `r` said in one step: altered if it is faulty,
+    /// otherwise after what it may not forget is on its disk.
     fn dispatch(&mut self, r: u32, sends: Vec<Send>) {
+        if !self.write(r) {
+            return;
+        }
         for s in sends {
             let msgs = if self.faulty.contains(&r) {
-                self.alter(r, s.to, s.msg)
+                let b = self.cfg.behaviour;
+                let Some(key) = self.keys.get(r as usize) else {
+                    return;
+                };
+                alter(b, key, &self.verifier, r, s.to, s.msg)
             } else {
-                vec![(s.msg, None)]
+                if self.cfg.durable {
+                    self.listen(r, &s.msg);
+                }
+                vec![(s.msg, false)]
             };
-            for (m, tag) in msgs {
-                self.net(Dest::Replica(r), s.to, m, tag);
+            for (m, altered) in msgs {
+                self.net(Dest::Replica(r), s.to, m, altered.then_some(r));
             }
         }
     }
 
-    /// A faulty replica's version of a message.
-    fn alter(&mut self, b: u32, to: Dest, msg: Msg) -> Vec<(Msg, Option<u32>)> {
-        let Some(key) = self.keys.get(b as usize).cloned() else {
-            return Vec::new();
+    // -------------------------------------------------------------- disks
+
+    /// Writes what a replica's last step left to write; false if the replica
+    /// was stopped at it before it could say anything.
+    fn write(&mut self, r: u32) -> bool {
+        let i = r as usize;
+        let (Some(rep), Some(Some(disk))) = (self.replicas.get_mut(i), self.disks.get_mut(i))
+        else {
+            return true;
         };
-        let primary_of = |view: u64| self.verifier.primary(view);
-        match (self.cfg.behaviour, msg) {
-            (Behaviour::Silent, _) => Vec::new(),
-            (Behaviour::EquivocatingPrimary, Msg::PrePrepare(p))
-                if primary_of(p.header.view) == b
-                    && matches!(to, Dest::Replica(j) if j % 2 == 1) =>
-            {
-                let mut batch = p.batch.clone();
-                match batch.len() {
-                    0 => return vec![(Msg::PrePrepare(p), None)],
-                    1 => batch.clear(),
-                    _ => batch.reverse(),
-                }
-                let d = batch_digest(&batch);
-                if d == p.header.digest {
-                    return vec![(Msg::PrePrepare(p), None)];
-                }
-                let header = Header::new(&key, p.header.view, p.header.seq, d);
-                vec![(Msg::PrePrepare(Proposal { header, batch }), Some(b))]
+        let kept: Vec<Kept> = rep.take_kept();
+        let renew = rep.stable_seq() > disk.stable_seq();
+        let memory = rep.memory().filter(|_| renew);
+        if kept.is_empty() && memory.is_none() {
+            return true;
+        }
+        self.report.writes += 1;
+        let crash = self
+            .cfg
+            .crashes
+            .filter(|c| c.at_write == self.report.writes);
+        let before = disk.files().clone();
+        let done = match memory {
+            Some(m) => disk.renew(&m),
+            None => disk.append(&kept),
+        };
+        if let Err(e) = done {
+            self.violation(format!("replica {r} cannot write: {e}"));
+        }
+        let Some(crash) = crash else {
+            return true;
+        };
+        if crash.what == Crash::Lost {
+            if let Some(Some(disk)) = self.disks.get_mut(i) {
+                disk.replace_files(before);
             }
-            (Behaviour::ForgedRequest, Msg::PrePrepare(p))
-                if primary_of(p.header.view) == b && !p.batch.is_empty() =>
-            {
-                let mut batch = p.batch.clone();
-                if let Some(first) = batch.first().cloned() {
-                    let mut forged: ClientRequest = first;
-                    forged.client_seq += 1_000_000;
-                    batch.push(forged);
-                }
-                let header = Header::new(&key, p.header.view, p.header.seq, batch_digest(&batch));
-                vec![(Msg::PrePrepare(Proposal { header, batch }), Some(b))]
+        }
+        let who: Vec<u32> = if crash.all {
+            (0..self.cfg.n)
+                .filter(|r| !self.faulty.contains(r))
+                .collect()
+        } else {
+            vec![r]
+        };
+        for r in who {
+            self.down.insert(r);
+            self.at(self.now + crash.down_ms, Ev::Start(r));
+        }
+        crash.what == Crash::Said
+    }
+
+    /// Starts a stopped replica from its files alone.
+    fn start(&mut self, r: u32) {
+        let i = r as usize;
+        self.down.remove(&r);
+        let Some(files) = self.disks.get_mut(i).and_then(Option::take) else {
+            return;
+        };
+        let cfg = replica_config(&self.cfg, &self.verifier, r, false);
+        let started = Store::open(files.into_files())
+            .map_err(|e| e.to_string())
+            .and_then(|(disk, memory)| {
+                let key = self.keys[i].clone();
+                let rep = Replica::restore(cfg, key, memory, self.now)?;
+                Ok((disk, rep))
+            });
+        match started {
+            Ok((disk, rep)) => {
+                let old = std::mem::replace(&mut self.replicas[i], rep);
+                self.history.push((r, old.executed().to_vec()));
+                self.disks[i] = Some(disk);
+                self.report.restarts += 1;
             }
-            (Behaviour::ForgedEmbedding, Msg::Vote(mut v)) if v.replica == b => {
-                v.primary_sig[0] ^= 1;
-                v.resign(&key);
-                vec![(Msg::Vote(v), Some(b))]
+            Err(e) => self.violation(format!("replica {r} does not start again: {e}")),
+        }
+    }
+
+    /// Checks what a correct replica signs against all it signed before.
+    fn listen(&mut self, r: u32, msg: &Msg) {
+        let said = &mut self.said;
+        let same = |old: Digest, new: &Digest| old == *new;
+        let ok = match msg {
+            Msg::PrePrepare(p) => {
+                let h = p.header;
+                let own = self.verifier.primary(h.view) == r;
+                !own || same(
+                    *said.headers.entry((r, h.view, h.seq)).or_insert(h.digest),
+                    &h.digest,
+                )
             }
-            (Behaviour::BadNewView, Msg::NewView(mut nv)) if nv.replica == b => {
-                // Alters the last proposal (its batch emptied, or one
-                // request taken from another proposal), or adds one when
-                // there is none.
-                let donor = nv.proposals.iter().find_map(|p| p.batch.first().cloned());
-                match nv.proposals.last_mut() {
-                    Some(last) => {
-                        if last.batch.is_empty() {
-                            last.batch.extend(donor);
-                        } else {
-                            last.batch.clear();
-                        }
-                        let d = batch_digest(&last.batch);
-                        last.header = Header::new(&key, nv.view, last.header.seq, d);
+            Msg::NewView(nv) => {
+                nv.replica != r || {
+                    let mut ok = true;
+                    for p in &nv.proposals {
+                        let h = p.header;
+                        let first = *said.headers.entry((r, h.view, h.seq)).or_insert(h.digest);
+                        ok &= same(first, &h.digest);
                     }
-                    None => {
-                        let seq = nv
-                            .view_changes
-                            .iter()
-                            .map(|vc| vc.stable_seq)
-                            .max()
-                            .unwrap_or(0)
-                            + 1;
-                        nv.proposals.push(Proposal {
-                            header: Header::new(&key, nv.view, seq, batch_digest(&[])),
-                            batch: Vec::new(),
-                        });
+                    ok
+                }
+            }
+            Msg::Vote(v) if v.replica == r => {
+                let phase = u8::from(v.phase == Phase::Commit);
+                let new = !said.votes.contains_key(&(r, phase, v.view, v.seq));
+                let first = *said
+                    .votes
+                    .entry((r, phase, v.view, v.seq))
+                    .or_insert(v.digest);
+                if phase == 1 {
+                    let last = said.commits.entry((r, v.seq)).or_insert((v.view, v.digest));
+                    if v.view >= last.0 {
+                        *last = (v.view, v.digest);
                     }
                 }
-                nv.sign(&key);
-                vec![(Msg::NewView(nv), Some(b))]
+                // Old votes are sent again to replicas that are behind.
+                let late = new && said.left.get(&r).is_some_and(|left| v.view < *left);
+                same(first, &v.digest) && !late
             }
-            (Behaviour::ConflictingCheckpoints, Msg::Checkpoint(c)) if c.replica == b => {
-                let mut state = c.state;
-                state[0] ^= 1;
-                let other = crate::msg::CheckpointMsg::new(&key, c.seq, state, b);
-                vec![
-                    (Msg::Checkpoint(c), None),
-                    (Msg::Checkpoint(other), Some(b)),
-                ]
+            Msg::Checkpoint(c) if c.replica == r => same(
+                *said.checkpoints.entry((r, c.seq)).or_insert(c.state),
+                &c.state,
+            ),
+            Msg::ViewChange(vc) if vc.replica == r => {
+                let left = said.left.entry(r).or_insert(vc.view);
+                *left = vc.view.max(*left);
+                // Each commit it signed above its checkpoint is in it.
+                let commits = said.commits.range((r, vc.stable_seq + 1)..=(r, u64::MAX));
+                let shown = |seq: u64, view: u64, d: Digest| {
+                    vc.prepared.iter().any(|c| {
+                        let h = c.header;
+                        h.seq == seq && (h.view > view || (h.view == view && h.digest == d))
+                    })
+                };
+                commits
+                    .into_iter()
+                    .all(|((_, seq), (view, d))| shown(*seq, *view, *d))
             }
-            (_, msg) => vec![(msg, None)],
+            _ => true,
+        };
+        if !ok {
+            self.violation(format!(
+                "replica {r} contradicts what it signed: {}",
+                msg.kind()
+            ));
         }
     }
 
@@ -611,34 +738,12 @@ impl Sim {
 
     // -------------------------------------------------------------- clients
 
-    fn make_request(rng: &mut Rng, seq: u64, confirm_every: u64) -> Request {
-        if confirm_every > 0 && seq.is_multiple_of(confirm_every) {
-            // Each request has an answer, so there are this many reports.
-            Request::Confirm { through: seq - 1 }
-        } else if seq > 3 && rng.chance(0.2) {
-            Request::Cancel {
-                cl_ord_id: rng.range(1, seq - 1),
-            }
-        } else {
-            Request::NewOrder {
-                cl_ord_id: seq,
-                side: if rng.next().is_multiple_of(2) {
-                    SIDE_BID
-                } else {
-                    SIDE_ASK
-                },
-                price: 97 + rng.range(0, 6) as i64,
-                quantity: rng.range(1, 5),
-            }
-        }
-    }
-
     fn tick(&mut self) {
         for r in 0..self.cfg.n {
             let now = self.now;
             let sends = match self.replicas.get_mut(r as usize) {
-                Some(rep) => rep.on_tick(now),
-                None => continue,
+                Some(rep) if !self.down.contains(&r) => rep.on_tick(now),
+                _ => continue,
             };
             self.dispatch(r, sends);
         }
@@ -649,7 +754,7 @@ impl Sim {
                 continue;
             };
             let every = self.cfg.confirm_every;
-            let reqs = client.poll(now, |seq| Self::make_request(rng, seq, every));
+            let reqs = client.poll(now, |seq| make_request(rng, seq, every));
             for req in reqs {
                 for r in 0..self.cfg.n {
                     self.net(
@@ -673,6 +778,7 @@ impl Sim {
 
     fn deliver(&mut self, from: Dest, to: Dest, msg: Msg, faulty: Option<u32>) {
         match to {
+            Dest::Replica(r) if self.down.contains(&r) => {}
             Dest::Replica(r) => {
                 if !self.faulty.contains(&r) {
                     self.observe(from, r, &msg, faulty);
@@ -728,6 +834,7 @@ impl Sim {
                     self.tick();
                     self.at(t + self.cfg.tick_ms, Ev::Tick);
                 }
+                Ev::Start(r) => self.start(r),
                 Ev::Deliver(d) => {
                     let Delivery {
                         from,
@@ -781,7 +888,9 @@ impl Sim {
             let Some(rep) = self.replicas.get(i) else {
                 continue;
             };
-            for (s, d, batch) in rep.executed() {
+            let earlier = self.history.iter().filter(|(r, _)| *r as usize == i);
+            let earlier = earlier.flat_map(|(_, all)| all);
+            for (s, d, batch) in earlier.chain(rep.executed()) {
                 match agreed.get(s) {
                     Some((d0, _)) if d0 != d => {
                         problems.push(format!("replicas disagree at sequence number {s}"));
@@ -792,6 +901,12 @@ impl Sim {
                     }
                 }
             }
+        }
+
+        let last = agreed.keys().next_back().copied().unwrap_or(0);
+        for &i in &correct {
+            let at = self.replicas.get(i).map_or(0, Replica::last_executed);
+            self.report.behind = self.report.behind.max(last - at);
         }
 
         // Reference: apply the agreed batches.

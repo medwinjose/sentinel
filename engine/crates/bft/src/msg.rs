@@ -4,8 +4,7 @@
 //! Every signature covers a domain tag naming the kind of statement
 //! followed by the statement's canonical encoding, so a signature on one
 //! kind of message can never be read as another. The encoding is used for
-//! signing, hashing and counting bytes; the replicas run in a simulation
-//! today, so nothing decodes it yet.
+//! signing and hashing and is what travels ([`wire`](crate::wire) reads it).
 
 use sentinel_gateway::protocol::{Report, Request, ServerMsg};
 
@@ -14,15 +13,19 @@ use crate::proof::Proof;
 
 pub type ReplicaId = u32;
 
-const TAG_REQUEST: &[u8] = b"SNTLBFT1 request";
-const TAG_HEADER: &[u8] = b"SNTLBFT1 pre-prepare";
-const TAG_VOTE: &[u8] = b"SNTLBFT1 vote";
-const TAG_CHECKPOINT: &[u8] = b"SNTLBFT1 checkpoint";
-const TAG_VIEW_CHANGE: &[u8] = b"SNTLBFT1 view-change";
-const TAG_NEW_VIEW: &[u8] = b"SNTLBFT1 new-view";
-const TAG_STATUS: &[u8] = b"SNTLBFT1 status";
-const TAG_REPLY: &[u8] = b"SNTLBFT1 reply";
-const TAG_BATCH: &[u8] = b"SNTLBFT1 batch";
+/// What a signature begins with, by kind of statement.
+pub mod tag {
+    pub const REQUEST: &[u8] = b"SNTLBFT1 request";
+    pub const HEADER: &[u8] = b"SNTLBFT1 pre-prepare";
+    pub const VOTE: &[u8] = b"SNTLBFT1 vote";
+    pub const CHECKPOINT: &[u8] = b"SNTLBFT1 checkpoint";
+    pub const VIEW_CHANGE: &[u8] = b"SNTLBFT1 view-change";
+    pub const NEW_VIEW: &[u8] = b"SNTLBFT1 new-view";
+    pub const STATUS: &[u8] = b"SNTLBFT1 status";
+    pub const REPLY: &[u8] = b"SNTLBFT1 reply";
+    pub const BATCH: &[u8] = b"SNTLBFT1 batch";
+    pub const HELLO: &[u8] = b"SNTLBFT1 hello";
+}
 
 /// Canonical little-endian encoding.
 #[derive(Default)]
@@ -128,7 +131,7 @@ impl ClientRequest {
         e.u32(client);
         e.u64(client_seq);
         encode_request(&mut e, request);
-        tagged(TAG_REQUEST, e)
+        tagged(tag::REQUEST, e)
     }
 
     pub fn new(key: &Keypair, client: u32, client_seq: u64, request: Request) -> Self {
@@ -158,7 +161,7 @@ impl ClientRequest {
     pub fn digest(&self) -> Digest {
         let mut e = Enc::default();
         self.encode(&mut e);
-        sha256(&[TAG_REQUEST, &e.0])
+        sha256(&[tag::REQUEST, &e.0])
     }
 }
 
@@ -169,10 +172,10 @@ pub fn batch_digest(batch: &[ClientRequest]) -> Digest {
     for r in batch {
         r.encode(&mut e);
     }
-    sha256(&[TAG_BATCH, &e.0])
+    sha256(&[tag::BATCH, &e.0])
 }
 
-fn encode_batch(e: &mut Enc, batch: &[ClientRequest]) {
+pub fn encode_batch(e: &mut Enc, batch: &[ClientRequest]) {
     e.count(batch.len());
     for r in batch {
         r.encode(e);
@@ -195,7 +198,7 @@ impl Header {
         e.u64(view);
         e.u64(seq);
         e.raw(digest);
-        tagged(TAG_HEADER, e)
+        tagged(tag::HEADER, e)
     }
 
     pub fn new(key: &Keypair, view: u64, seq: u64, digest: Digest) -> Self {
@@ -267,7 +270,7 @@ impl Vote {
         e.raw(&self.digest);
         e.raw(&self.primary_sig);
         e.u32(self.replica);
-        tagged(TAG_VOTE, e)
+        tagged(tag::VOTE, e)
     }
 
     pub fn new(key: &Keypair, phase: Phase, header: &Header, replica: ReplicaId) -> Self {
@@ -324,7 +327,7 @@ impl CheckpointMsg {
         e.u64(seq);
         e.raw(state);
         e.u32(replica);
-        tagged(TAG_CHECKPOINT, e)
+        tagged(tag::CHECKPOINT, e)
     }
 
     pub fn new(key: &Keypair, seq: u64, state: Digest, replica: ReplicaId) -> Self {
@@ -397,7 +400,7 @@ impl ViewChange {
         for p in &self.prepared {
             p.encode(&mut e);
         }
-        tagged(TAG_VIEW_CHANGE, e)
+        tagged(tag::VIEW_CHANGE, e)
     }
 
     pub fn sign(&mut self, key: &Keypair) {
@@ -438,7 +441,7 @@ impl NewView {
         for p in &self.proposals {
             p.encode(&mut e);
         }
-        tagged(TAG_NEW_VIEW, e)
+        tagged(tag::NEW_VIEW, e)
     }
 
     pub fn sign(&mut self, key: &Keypair) {
@@ -477,7 +480,7 @@ impl Status {
         e.u64(self.last_exec);
         e.u64(self.stable_seq);
         e.u64(self.excluded);
-        tagged(TAG_STATUS, e)
+        tagged(tag::STATUS, e)
     }
 
     pub fn sign(&mut self, key: &Keypair) {
@@ -507,7 +510,7 @@ impl Reply {
         e.u64(self.client_seq);
         encode_reports(&mut e, &self.result);
         e.u32(self.replica);
-        tagged(TAG_REPLY, e)
+        tagged(tag::REPLY, e)
     }
 
     pub fn sign(&mut self, key: &Keypair) {
@@ -546,6 +549,9 @@ pub enum Msg {
     },
     Proof(Box<Proof>),
     Reply(Reply),
+    /// The whole certificate of a stable checkpoint, for a replica so far
+    /// behind that it does not collect the single messages.
+    Stable(Vec<CheckpointMsg>),
 }
 
 impl Msg {
@@ -565,6 +571,7 @@ impl Msg {
             Msg::State { .. } => "state",
             Msg::Proof(_) => "proof",
             Msg::Reply(_) => "reply",
+            Msg::Stable(_) => "stable",
         }
     }
 
@@ -618,6 +625,13 @@ impl Msg {
                 e.u8(11);
                 e.raw(&r.body());
                 e.raw(&r.sig);
+            }
+            Msg::Stable(cert) => {
+                e.u8(12);
+                e.count(cert.len());
+                for c in cert {
+                    c.encode(&mut e);
+                }
             }
         }
         e.0

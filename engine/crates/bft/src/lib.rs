@@ -9,7 +9,10 @@
 pub mod client;
 pub mod crypto;
 pub mod exec;
+pub mod faults;
 pub mod msg;
 pub mod proof;
 pub mod replica;
 pub mod sim;
+pub mod store;
+pub mod wire;

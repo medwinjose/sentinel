@@ -30,9 +30,12 @@
 //! of n.
 //!
 //! The replica does no I/O and reads no clock: the caller delivers messages
-//! and the time in milliseconds and sends what each call returns. State is
-//! kept in memory only: a replica that crashes counts as one of the f
-//! faults, as in PBFT without proactive recovery.
+//! and the time in milliseconds and sends what each call returns. With
+//! `ReplicaConfig::durable`, each call also leaves records of what it may not
+//! forget ([`Replica::take_kept`]); the caller puts them on disk before it
+//! sends the messages, and a replica restored from them
+//! ([`Replica::restore`]) goes on without contradicting itself. Without
+//! them, a replica that crashes counts as one of the f faults.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
@@ -44,6 +47,7 @@ use crate::msg::{
     Proposal, ReplicaId, Reply, Status, ViewChange, Vote,
 };
 use crate::proof::{proposals_for, verify_proof, Proof, Verifier};
+use crate::store::{Kept, Memory, Stable};
 
 /// A fault a replica can be given, to model a faulty replica in tests and
 /// measurements.
@@ -79,9 +83,14 @@ pub struct ReplicaConfig {
     /// (for checks).
     pub keep_history: bool,
     pub fault: Option<Fault>,
+    /// Leave records of what may not be forgotten.
+    pub durable: bool,
 }
 
 impl ReplicaConfig {
+    /// Replies kept per client, unless set otherwise.
+    pub const KEPT: usize = 16;
+
     pub fn new(id: ReplicaId, verifier: Verifier) -> Self {
         Self {
             id,
@@ -93,9 +102,10 @@ impl ReplicaConfig {
             view_timeout_ms: 400,
             max_timeout_ms: 6_400,
             status_ms: 50,
-            replies_kept: 16,
+            replies_kept: Self::KEPT,
             keep_history: false,
             fault: None,
+            durable: false,
         }
     }
 }
@@ -173,6 +183,7 @@ pub struct Replica {
     checkpoint_states: Vec<(u64, Vec<u8>)>,
     stats: ReplicaStats,
     out: Vec<Send>,
+    kept: Vec<Kept>,
 }
 
 impl Replica {
@@ -211,7 +222,181 @@ impl Replica {
             checkpoint_states: Vec::new(),
             stats: ReplicaStats::default(),
             out: Vec::new(),
+            kept: Vec::new(),
         }
+    }
+
+    /// A replica that goes on from what it wrote down: the same view, the
+    /// same votes. The batches executed since the stable checkpoint are
+    /// executed again once the others have sent their commits again.
+    pub fn restore(
+        cfg: ReplicaConfig,
+        key: Keypair,
+        memory: Memory,
+        now: u64,
+    ) -> Result<Self, &'static str> {
+        let mut r = Self::new(cfg, key);
+        r.now = now;
+        r.view_started = now;
+        if let Some(s) = memory.stable {
+            if sha256(&[&s.state]) != s.digest {
+                return Err("the state is not the one of its checkpoint");
+            }
+            r.exec = Executor::from_state_bytes(&s.state, r.cfg.replies_kept)
+                .ok_or("the state does not decode")?;
+            r.last_exec = s.seq;
+            r.stable_seq = s.seq;
+            r.stable_state = s.digest;
+            r.stable_cert = s.cert;
+            r.next_seq = s.seq + 1;
+            if r.cfg.keep_history {
+                r.checkpoint_states.push((s.seq, s.state.clone()));
+            }
+            r.own_ckpts.insert(s.seq, (s.digest, s.state));
+        }
+        for k in memory.kept {
+            r.remember(k)?;
+        }
+        if r.changing {
+            let vc = r.view_change(r.view);
+            r.vcs.entry(r.view).or_default().insert(r.cfg.id, vc);
+            r.vc_deadline = now + r.timeout;
+        } else if r.is_primary() {
+            // It goes on after the last number it gave out.
+            let (view, last_exec) = (r.view, r.last_exec);
+            for (seq, slot) in r.slots.range(last_exec + 1..) {
+                let Some(h) = slot.accepted.get(&view) else {
+                    continue;
+                };
+                r.next_seq = r.next_seq.max(seq + 1);
+                for q in slot.batches.get(&h.digest).iter().flat_map(|p| &p.batch) {
+                    r.proposed.insert((q.client, q.client_seq));
+                }
+            }
+        }
+        Ok(r)
+    }
+
+    fn remember(&mut self, k: Kept) -> Result<(), &'static str> {
+        let id = self.cfg.id;
+        match k {
+            Kept::Accepted(p) => {
+                let h = p.header;
+                let known = |s: &Slot| s.accepted.contains_key(&h.view);
+                if h.seq <= self.stable_seq || self.slots.get(&h.seq).is_some_and(known) {
+                    return Ok(());
+                }
+                self.headers.insert((h.view, h.seq), h);
+                let backup = id != self.primary(h.view);
+                let slot = self.slots.entry(h.seq).or_default();
+                slot.batches.insert(h.digest, p);
+                slot.accepted.insert(h.view, h);
+                if backup {
+                    let v = Vote::new(&self.key, Phase::Prepare, &h, id);
+                    slot.own.push(v);
+                    let votes = slot.prepares.entry((h.view, h.digest)).or_default();
+                    votes.insert(id, v);
+                }
+            }
+            Kept::Prepared { header, prepares } => {
+                if header.seq <= self.stable_seq {
+                    return Ok(());
+                }
+                let slot = self.slots.entry(header.seq).or_default();
+                let batch = slot
+                    .batches
+                    .get(&header.digest)
+                    .map(|p| p.batch.clone())
+                    .ok_or("a batch prepared without its proposal")?;
+                slot.prepared = Some(PreparedCert {
+                    header,
+                    batch,
+                    prepares,
+                });
+                let v = Vote::new(&self.key, Phase::Commit, &header, id);
+                slot.own.push(v);
+                let commits = slot.commits.entry((header.view, header.digest));
+                commits.or_default().insert(id);
+            }
+            Kept::Leaving(view) => {
+                self.view = view;
+                self.changing = true;
+            }
+            Kept::Entered(nv) => {
+                self.view = nv.view;
+                self.changing = false;
+                self.sent_new_view.insert(nv.view);
+                // Its proposals belong to it: a primary that forgot them
+                // could give their numbers to other batches.
+                for p in &nv.proposals {
+                    self.remember(Kept::Accepted(p.clone()))?;
+                }
+                self.new_view = Some(*nv);
+            }
+            Kept::Excluded(p) => {
+                let accused = verify_proof(&p, &self.cfg.verifier)?;
+                self.excluded.insert(accused, *p);
+            }
+        }
+        Ok(())
+    }
+
+    /// The records left since the last call, to be on disk before the
+    /// messages of the same calls are sent.
+    pub fn take_kept(&mut self) -> Vec<Kept> {
+        mem::take(&mut self.kept)
+    }
+
+    fn keep(&mut self, k: Kept) {
+        if self.cfg.durable {
+            self.kept.push(k);
+        }
+    }
+
+    /// All a replica has to remember, from its stable checkpoint on; `None`
+    /// while it does not have the state there. It makes older records
+    /// unnecessary.
+    pub fn memory(&self) -> Option<Memory> {
+        let stable = if self.stable_seq == 0 {
+            None
+        } else {
+            let (digest, state) = self.own_ckpts.get(&self.stable_seq)?;
+            Some(Stable {
+                seq: self.stable_seq,
+                digest: *digest,
+                cert: self.stable_cert.clone(),
+                state: state.clone(),
+            })
+        };
+        let mut kept = Vec::new();
+        for p in self.excluded.values() {
+            kept.push(Kept::Excluded(Box::new(p.clone())));
+        }
+        if let Some(nv) = &self.new_view {
+            kept.push(Kept::Entered(Box::new(nv.clone())));
+        }
+        if self.changing {
+            kept.push(Kept::Leaving(self.view));
+        }
+        for slot in self.slots.values() {
+            // Of the views left behind only what was prepared matters: this
+            // replica votes in none of them again.
+            let prepared = slot.prepared.as_ref().map(|c| c.header.view);
+            for h in slot.accepted.values() {
+                if h.view != self.view && Some(h.view) != prepared {
+                    continue;
+                }
+                let batch = slot.batches.get(&h.digest)?.batch.clone();
+                kept.push(Kept::Accepted(Proposal { header: *h, batch }));
+            }
+            if let Some(c) = &slot.prepared {
+                kept.push(Kept::Prepared {
+                    header: c.header,
+                    prepares: c.prepares.clone(),
+                });
+            }
+        }
+        Some(Memory { stable, kept })
     }
 
     // ------------------------------------------------------------ queries
@@ -246,6 +431,12 @@ impl Replica {
     /// Executed batches, if `keep_history` is set.
     pub fn executed(&self) -> &[(u64, Digest, Vec<ClientRequest>)] {
         &self.executed
+    }
+    /// Takes the batches executed since the last call, and forgets the
+    /// states kept beside them.
+    pub fn take_history(&mut self) -> Vec<(u64, Digest, Vec<ClientRequest>)> {
+        self.checkpoint_states.clear();
+        mem::take(&mut self.executed)
     }
     /// The state at each own checkpoint (or installed by state transfer),
     /// if `keep_history` is set.
@@ -324,6 +515,7 @@ impl Replica {
             }
             Msg::State { seq, bytes } => self.on_state(seq, bytes),
             Msg::Proof(p) => self.accuse(*p),
+            Msg::Stable(cert) => self.on_stable(cert),
             Msg::Reply(_) => {}
         }
         self.try_execute();
@@ -477,6 +669,13 @@ impl Replica {
             return;
         }
         slot.accepted.insert(h.view, h);
+        if self.cfg.durable {
+            if let Some(p) = slot.batches.get(&h.digest) {
+                let batch = p.batch.clone();
+                self.kept
+                    .push(Kept::Accepted(Proposal { header: h, batch }));
+            }
+        }
         if id != primary {
             let v = Vote::new(&self.key, Phase::Prepare, &h, id);
             slot.own.push(v);
@@ -564,10 +763,17 @@ impl Replica {
             return;
         }
         if slot.prepared.as_ref().is_none_or(|c| c.header.view < view) {
+            let prepares: Vec<Vote> = votes.into_iter().take(need).collect();
+            if self.cfg.durable {
+                self.kept.push(Kept::Prepared {
+                    header: h,
+                    prepares: prepares.clone(),
+                });
+            }
             slot.prepared = Some(PreparedCert {
                 header: h,
                 batch,
-                prepares: votes.into_iter().take(need).collect(),
+                prepares,
             });
         }
         let sent = slot
@@ -739,7 +945,7 @@ impl Replica {
             }
             return;
         }
-        if c.seq > self.stable_seq + 4 * self.cfg.window {
+        if c.seq > self.stable_seq + self.collects() {
             return;
         }
         let m = self.ckpt_msgs.entry(c.seq).or_default();
@@ -751,6 +957,23 @@ impl Replica {
         }
         m.insert(c.replica, c);
         self.check_stable(c.seq);
+    }
+
+    /// A certificate as a whole needs no memory to collect it, so it may be
+    /// any distance ahead.
+    fn on_stable(&mut self, cert: Vec<CheckpointMsg>) {
+        let Some(CheckpointMsg { seq, state, .. }) = cert.first().copied() else {
+            return;
+        };
+        if seq > self.stable_seq && self.cfg.verifier.checkpoint_cert_ok(seq, &state, &cert) {
+            self.make_stable(seq, state, cert);
+        }
+    }
+
+    /// How far above its stable checkpoint a replica collects the
+    /// checkpoints of others.
+    fn collects(&self) -> u64 {
+        4 * self.cfg.window
     }
 
     fn check_stable(&mut self, s: u64) {
@@ -854,15 +1077,35 @@ impl Replica {
         }
         self.view = target;
         self.changing = true;
+        self.keep(Kept::Leaving(target));
         self.stats.view_changes += 1;
         if self.stats.first_view_change_ms.is_none() {
             self.stats.first_view_change_ms = Some(self.now);
         }
         self.vc_deadline = self.now + self.timeout;
         self.timeout = (self.timeout * 2).min(self.cfg.max_timeout_ms);
+        let vc = self.view_change(target);
+        self.vcs
+            .entry(target)
+            .or_default()
+            .insert(self.cfg.id, vc.clone());
+        self.broadcast(Msg::ViewChange(Box::new(vc)));
+        let primary = self.primary(target);
+        if self.is_excluded(primary) {
+            // Skip a view whose primary is known to be faulty.
+            self.start_view_change(target + 1);
+            return;
+        }
+        if primary == self.cfg.id {
+            self.try_new_view(target);
+        }
+    }
+
+    /// This replica's request for `view`, with all it prepared.
+    fn view_change(&self, view: u64) -> ViewChange {
         let stable_seq = self.stable_seq;
         let mut vc = ViewChange {
-            view: target,
+            view,
             replica: self.cfg.id,
             stable_seq,
             stable_state: if stable_seq == 0 {
@@ -879,20 +1122,7 @@ impl Replica {
             sig: [0; 64],
         };
         vc.sign(&self.key);
-        self.vcs
-            .entry(target)
-            .or_default()
-            .insert(self.cfg.id, vc.clone());
-        self.broadcast(Msg::ViewChange(Box::new(vc)));
-        let primary = self.primary(target);
-        if self.is_excluded(primary) {
-            // Skip a view whose primary is known to be faulty.
-            self.start_view_change(target + 1);
-            return;
-        }
-        if primary == self.cfg.id {
-            self.try_new_view(target);
-        }
+        vc
     }
 
     fn resend_view_change(&mut self) {
@@ -1001,6 +1231,7 @@ impl Replica {
         }
         self.view = nv.view;
         self.changing = false;
+        self.keep(Kept::Entered(Box::new(nv.clone())));
         self.view_started = self.now;
         self.stats.new_views += 1;
         if nv.view > 0 && self.stats.first_new_view_ms.is_none() {
@@ -1047,6 +1278,7 @@ impl Replica {
             return;
         }
         self.excluded.insert(accused, proof.clone());
+        self.keep(Kept::Excluded(Box::new(proof.clone())));
         self.broadcast(Msg::Proof(Box::new(proof)));
         if accused == self.primary(self.view) {
             self.start_view_change(self.view + 1);
@@ -1135,7 +1367,10 @@ impl Replica {
         if s.last_exec >= self.last_exec {
             return;
         }
-        if s.last_exec < self.stable_seq {
+        if self.stable_seq > s.stable_seq.saturating_add(self.collects()) {
+            let cert = self.stable_cert.clone();
+            self.send(Dest::Replica(j), Msg::Stable(cert));
+        } else if s.last_exec < self.stable_seq {
             for c in self.stable_cert.clone() {
                 self.send(Dest::Replica(j), Msg::Checkpoint(c));
             }
