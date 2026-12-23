@@ -12,7 +12,8 @@ order-book data; and a simulated market with a spoofer, in which a trust-based d
 tested. All three have results, below, including the models that failed. **The main one: in
 simulation the defence cuts a spoofed market maker's adverse selection by about a third. Ignoring
 the depth of the book does better still where honest depth says little about the price, and worse
-where it says as much as in exchange data.**
+where it says as much as in exchange data. A spoofer that knows the defence and adapts to it takes
+the gain away.**
 
 ## Problem
 
@@ -83,7 +84,7 @@ cluster.
 | Fuzzing, and clients that flood or do not read | [fuzzing](docs/fuzzing.md) |
 | Agreement under crashes and under lying replicas; everything started at once | [consensus](docs/consensus.md) · [bft](docs/bft.md) · [cluster](docs/cluster.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
-| Agents, market maker, trust weights and their test, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [confirmatory](docs/confirmatory.md) · [informative-depth](docs/informative-depth.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
+| Agents, market maker, trust weights and their test, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [confirmatory](docs/confirmatory.md) · [informative-depth](docs/informative-depth.md) · [robustness](docs/robustness.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [execution-schedules](docs/execution-schedules.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) · [exchange-latency](docs/exchange-latency.md) |
 
@@ -103,6 +104,8 @@ bootstrap intervals.
 | Is it better than reading depth in full, in the standard market? | Yes: 141.0 [135.2, 147.0] less (300.8 against 441.8), lower in 939 of 1,000 seeds |
 | Does it cost the market maker anything without a spoofer? | Not measurably against reading depth in full: +1.3 [−0.9, 3.5], within the margin of 23 set beforehand |
 | What does it cost honest traders? | 15.9 % of the quantity they display is discounted, and 15.6 % without a spoofer |
+| **Does it hold against a spoofer that adapts to it?** | **No.** Against the best of 384 scripted attacks made for each, the weights do no better than reading depth in full, in either market (−5.4 [−20.2, 9.2] and +2.4 [−4.0, 8.7]); against the strongest attack found, a learning spoofer, they do worse (+184 and +718 per run of 300 s). None of those attacks makes money. [Plan published first](docs/robustness.md), 1,000 other seeds |
+| Does it hold in other settings, against the standard spoofer? | Yes, in 110 of 112 comparisons over 56 settings; not where honest orders follow the value ten times a second |
 | What if the spoofer splits its layer into 25 orders? | Most of the gain goes: 31.3 [26.8, 36.1] less than reading depth in full |
 | Would it help to know who owns each order, or to widen the spread instead? | Owner ids give no advantage (+5.8 [1.2, 10.4] against the anonymous weights). Widening the spread by a market-wide trust score is worse than no defence (+114.6 [108.9, 120.4]) |
 
@@ -110,8 +113,8 @@ bootstrap intervals.
 
 Data: [confirmatory-runs.csv](docs/evidence/confirmatory-runs.csv). Every comparison, and the
 commands: [docs/confirmatory.md](docs/confirmatory.md); for the market with informative depth
-[docs/informative-depth.md](docs/informative-depth.md). The rows below the second are for the standard
-market.
+[docs/informative-depth.md](docs/informative-depth.md). The rows on the comparison with full depth, the
+cost, the split layer and owner ids are for the standard market.
 
 ### The exchange under faults
 
@@ -244,20 +247,20 @@ from an anonymous order-level feed (order ids, no owner ids) reduce the adverse 
 layering causes, and what does it cost honest liquidity providers? The
 experiments answer it for a spoofer that does not adapt: yes against reading depth in full; against
 ignoring it, [no](docs/confirmatory.md) where honest depth says little about the price and
-[yes](docs/informative-depth.md) where it says as much as in the Deribit data.
+[yes](docs/informative-depth.md) where it says as much as in the Deribit data. Against a spoofer that
+knows the defence and adapts, [no](docs/robustness.md).
 
 Planned:
 
-- A spoofer that adapts to the defence.
 - The Byzantine-fault-tolerant ordering over a network; today it runs in simulation.
 
 ## Limitations
 
 - **The simulated market is not a real one.** It is not calibrated, its book is thin, and its
   spoofer harms the market maker without making a profit itself.
-- **The defence pays only where honest depth is informative,** and its weights can be evaded. In the
-  standard market a layer split into orders of honest size mostly escapes them, and they fail where
-  honest orders are cancelled as fast as spoofing ones.
+- **The defence pays only where honest depth is informative, and a spoofer that knows it beats it.**
+  In the standard market a layer split into orders of honest size mostly escapes the weights, and they
+  fail where honest orders are cancelled as fast as spoofing ones.
 - **The real data are twelve separate days of one instrument on one venue.** The market changed
   between the training and the test days.
 - **The exchange runs on one machine.** The consensus cluster has run over loopback TCP only and

@@ -24,6 +24,12 @@ put into the code or a specification on purpose, one at a time, to see whether a
   are checked against their laws, and that the other orders stay as they are without them; the
   measure of how well depth foretells the price against hand-made books and counting pairs. All
   19 bugs planted in the engine and 15 in the analysis are caught.
+- **Adapting spoofer and other settings.** The [comparisons](robustness.md) were recomputed with
+  separately written code. The Linux build gives the same rows for every learner and six groups of
+  the scripted runs on 60 of the seeds, and training gives the same tables on Windows and Linux and
+  with 1 and 7 threads. All 25 bugs planted in the engine are caught, five of them only after a
+  further test; of 27 planted in the analysis 26 are caught, four after further tests, and one
+  changes nothing.
 - **Matching engine.** A differential test runs the order book beside a reference implementation
   that finds every match by a linear scan, on 1,000 random sequences of up to 200 orders and
   cancels and on a seeded run of 20,000 actions. After each action both must return the same

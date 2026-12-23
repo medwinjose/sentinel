@@ -152,4 +152,5 @@ threads. The options of `depth-trust` are listed at the top of
 
 - The feed reaches the score at once and complete; lost or late messages are not modelled.
 - If most orders at rest are spoofing orders, their cancel rate becomes the usual one.
-- The market is not calibrated to data, and the spoofer does not adapt to the defence here.
+- The market is not calibrated to data, and the spoofer does not adapt to the defence here. One that
+  does takes the gain away: [robustness.md](robustness.md).

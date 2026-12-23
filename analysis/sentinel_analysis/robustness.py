@@ -466,16 +466,16 @@ def plot(result: dict, out: Path) -> None:
                 low, high = (100 * x / base for x in r["interval"])
                 ax.plot([low, high], [i + up] * 2, color=COLOURS[arm], lw=2)
                 ax.plot(100 * r["mean"] / base, i + up, "o", ms=4, color=COLOURS[arm],
-                        label=f"against one that {ARM_NAMES[arm]}" if s == "unchanged" else None)
+                        label=f"than one that {ARM_NAMES[arm]}" if s == "unchanged" else None)
         ax.axvline(0, color="#999999", lw=1, zorder=0)
         ax.set_yticks(range(len(names)), [n.replace("_", " ") for n in names]
                       if m == "standard" else [""] * len(names), fontsize=8)
         ax.set(ylim=(-0.6, len(names) - 0.4),
-               xlabel="adverse selection with the weights, % more or less than the other")
-        ax.set_title("Standard spoofer, one setting changed: left of 0 the weights are better",
-                     fontsize=9, loc="left")
+               xlabel="adverse selection with the weights, % more or less")
+        ax.set_title("One setting changed; left of 0 the weights are better", fontsize=9,
+                     loc="left")
         ax.legend(frameon=False, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.08),
-                  ncols=2)
+                  ncols=2, columnspacing=1.0, handletextpad=0.1)
     for ax in axes.flat:
         ax.spines[["top", "right", "left"]].set_visible(False)
         ax.tick_params(axis="y", length=0, labelcolor="#191919")

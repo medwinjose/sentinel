@@ -3,7 +3,9 @@
 What SENTINEL does not do, what its measurements do not show, and where a model failed its own
 criteria. The [README](../README.md#limitations) has the short version.
 
-- The spoofer harms the market maker but does not profit. In four standard runs (seeds 42, 100,
+- The spoofer harms the market maker but does not profit. A learning spoofer rewarded for its profit
+  seems to earn at the mid, which its own resting orders hold up; valued at the fundamental value the
+  same positions lose ([robustness.md](robustness.md)). In four standard runs (seeds 42, 100,
   101 and 102) it raised the market maker's adverse selection at 5 s by 568.5 ticks × lots in
   total, against 351.0 without its layer and 355.5 when the market maker ignores the imbalance;
   in 20 further runs, by 5,046.5 (higher in 19 of the 20), against 1,804.5 and 763.0. Its own
@@ -13,10 +15,13 @@ criteria. The [README](../README.md#limitations) has the short version.
 - In the standard market the trust weights for displayed depth lose to ignoring depth in every
   setting tested, by 46.5 ticks × lots of adverse selection per run, and by 156.2 when the layer is
   split into 25 orders ([confirmatory.md](confirmatory.md)). They beat it in a market whose honest
-  depth is as informative as in the exchange data; the informed orders there stay 5 s on average, and
-  whether the weights keep the information of orders cancelled faster is not tested
-  ([informative-depth.md](informative-depth.md)). They were tested against a spoofer
-  that does not adapt. They discount 15.6 % of honest displayed quantity even without a spoofer; a
+  depth is as informative as in the exchange data ([informative-depth.md](informative-depth.md)).
+- **An attacker that knows the weights beats them.** Against the best scripted attack made for each,
+  they are no better than reading depth in full in either market; against the strongest attack found,
+  a learner, they are worse, by 183.7 and 717.9 ticks × lots per run of 300 s. That attacker loses
+  money, knows the market and has rehearsed in it; stronger attacks than those found may exist
+  ([robustness.md](robustness.md)).
+- The weights discount 15.6 % of honest displayed quantity even without a spoofer; a
   split layer keeps a mean weight of 0.59 on pilot seeds; and in the market whose honest orders
   live 0.59 s on average, as in the exchange data, layers are trusted more than honest orders
   ([depth-trust.md](depth-trust.md)).

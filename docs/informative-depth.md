@@ -156,9 +156,11 @@ ways to read depth, not a strategy that pays.
 - **The informative orders are as patient as any others,** 5 s on average, by construction. The score
   judges orders by how likely they are to stay, so it would discount informed orders that are
   cancelled quickly. The exchange data give an estimated 0.59 s on average, and in a simulated
-  market like that the score already fails ([depth-trust.md](depth-trust.md)). That case is not tested
-  here.
-- The spoofer does not adapt to the defence.
+  market like that the score already fails ([depth-trust.md](depth-trust.md)). A later test with
+  informed orders living 2.5 s and 1 s found that the weights still pay
+  ([robustness.md](robustness.md)).
+- The spoofer does not adapt to the defence. One that does takes the gain against full depth away
+  ([robustness.md](robustness.md)).
 - One figure of the data is matched, not the market: the book, its variance and its order flow are
   not calibrated ([limitations.md](limitations.md)). Within 5 ticks the depth says slightly more
   than in the data.

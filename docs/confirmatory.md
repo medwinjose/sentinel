@@ -91,7 +91,8 @@ than reading depth in full and 55.9 less than ignoring it, in ticks × lots, sim
   can leave depth alone should, in this market. Where honest depth carries
   information the answer turns round: [informative-depth.md](informative-depth.md).
 - The market is not calibrated to data, and the spoofer does not adapt to the defence. Splitting
-  its layer already takes away most of the gain.
+  its layer already takes away most of the gain, and one that adapts takes all of it
+  ([robustness.md](robustness.md)).
 - With 1,000 seeds very small differences are found; the sizes matter more than the p-values.
 
 ## Reproduce

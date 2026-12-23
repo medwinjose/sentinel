@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The depth weights against a spoofer that adapts and in 56 settings, carried out once as planned on
+  1,000 seeds: an attacker that knows the weights beats them in both markets, and against the
+  standard spoofer the earlier findings hold in 110 of 112 comparisons (`docs/robustness.md`,
+  `docs/evidence/robustness.json`, `docs/evidence/robustness-runs.csv`,
+  `docs/figures/robustness.svg`).
 - The plan of the test of the depth weights in 56 settings and against a spoofer that adapts, fixed
   before its seeds are run: scripted attacks found by a search and learning spoofers trained against
   each way of reading depth (`docs/robustness.md`, `docs/evidence/robustness-plan.json`,
