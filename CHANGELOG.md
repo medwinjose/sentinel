@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Which of three venues moves first: lead and lag, component and information shares of bitcoin
+  perpetuals on Binance, Bybit and OKX, checked on simulated prices and feeds first
+  (`docs/price-discovery.md`, `sentinel_analysis.empirical.price_discovery`,
+  `docs/evidence/price-discovery.json`, `docs/evidence/price-discovery-quotes.json`,
+  `docs/evidence/price-discovery-recovery.json`, `docs/figures/price-discovery.svg`).
+- `sentinel_analysis.data.venue_quotes`: loader for the quote and trade files of several venues.
 - The depth weights against a spoofer that adapts and in 56 settings, carried out once as planned on
   1,000 seeds: an attacker that knows the weights beats them in both markets, and against the
   standard spoofer the earlier findings hold in 110 of 112 comparisons (`docs/robustness.md`,

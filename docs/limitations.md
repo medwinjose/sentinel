@@ -68,6 +68,10 @@ criteria. The [README](../README.md#limitations) has the short version.
   it, a second look at the same days, the models rank direction (AUC 0.62–0.70) but classify
   weakly (macro F1 at most 0.47, below the carried last move at k = 1), and the moves average
   0.6–0.8 ticks against a median spread of 3 ([fi2010-benchmark.md](fi2010-benchmark.md)).
+- The comparison of Binance, Bybit and OKX is a second look at the same twelve days, after a first run
+  with a faulty estimator was discarded. The exchanges' clocks may differ by an unknown amount, only
+  leads above 5 ms count, and quotes and trades disagree on whether Binance leads Bybit
+  ([price-discovery.md](price-discovery.md#limits)).
 - On Deribit BTC-PERPETUAL data, the fill-intensity model λ(δ) = A·e^(−κδ) behind the market
   maker's quotes is rejected (most market orders stop at the touch, the rest have a heavy tail),
   and the mid's variance rate is about 131 ticks² per second (realised kernel, 95 % interval 115

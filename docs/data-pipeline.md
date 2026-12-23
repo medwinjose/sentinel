@@ -106,3 +106,15 @@ equals it after every message; planted dropped rows are reported by the snapshot
 silences, crossed books, exchange-time regressions and deletes of absent levels are counted;
 results do not depend on the chunk size; the daily outputs are byte-identical across runs and
 a raw file that differs from its manifest is refused.
+
+## Three more venues
+
+`venue_quotes.py` reads the `quotes` and `trades` sample files of bitcoin perpetuals on Binance
+(USDT-margined), Bybit and OKX for the same twelve days, from the same provider and under the same
+terms. They hold the best quotes and the trades directly, so no book is rebuilt. Each file is checked
+against the SHA-256 in its manifest; a missing, crossed or non-positive price, a second symbol, or a
+receive time that goes back stops the run. A half hour is used only if every venue's quotes arrive
+without a pause of more than 10 s and at most one row in a hundred steps back in exchange time.
+
+Quotes are snapshots sent at most once per interval, which differs between the venues and changed
+during the year; trades are complete ([price-discovery.md](price-discovery.md#data-and-clocks)).
