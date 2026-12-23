@@ -224,9 +224,8 @@ On Windows (PowerShell), create the environment with `python -m venv .venv` and 
 `.venv\Scripts\python.exe` in place of `python`. The Python tests of the engine interface load
 the library that `cargo build --workspace` builds, and are skipped if it is missing; the tests of
 the gradient-boosted trees and the network need the extra `ml` (scikit-learn) and are skipped
-without it, and those of the FI-2010 sequence network need the extra `deep` (PyTorch). One
-Python test requests public market data
-from Binance and falls back to synthetic data if the request fails.
+without it, and those of the FI-2010 sequence network need the extra `deep` (PyTorch). No
+test uses the network beyond the loopback address.
 
 Results on real data need the Deribit files, which are not in the repository: the licence of
 Tardis.dev does not allow redistribution, so fetch the free first-of-month files from there

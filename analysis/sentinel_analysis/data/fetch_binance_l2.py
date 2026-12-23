@@ -1,4 +1,9 @@
-"""Binance L2 Order Book Depth & Trade Data Acquisition Module."""
+"""Binance L2 Order Book Depth & Trade Data Acquisition Module.
+
+The data is Binance's, under its API Market Data Terms (CC BY-NC-SA 4.0, non-commercial use):
+https://www.binance.com/en/about-legal/terms-market-data. Requesting it accepts those terms.
+No test requests it.
+"""
 
 import argparse
 import json

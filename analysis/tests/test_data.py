@@ -2,6 +2,9 @@
 
 import json
 
+import pytest
+
+from sentinel_analysis.data import fetch_binance_l2
 from sentinel_analysis.data.fetch_binance_l2 import fetch_l2_data, generate_mock_l2_data
 from sentinel_analysis.data.manifest import DataManifest
 from sentinel_analysis.data.preprocess import preprocess_l2_data
@@ -16,21 +19,47 @@ def test_mock_l2_data_generation():
     assert len(trades) == 10
 
 
-def test_fetch_l2_data_dry_run(tmp_path):
-    depth_file, trades_file, _depth_data, _trades_data = fetch_l2_data(
-        symbol="BTCUSDT",
-        raw_dir=tmp_path,
-        dry_run=True,
-    )
+def test_fetch_stores_what_the_exchange_answers(tmp_path, monkeypatch):
+    depth, trades = generate_mock_l2_data("ETHUSDT")
+    asked = []
 
-    assert depth_file.exists()
-    assert trades_file.exists()
-    assert depth_file.name.endswith("_depth.json")
-    assert trades_file.name.endswith("_trades.json")
+    class Answer:
+        def __init__(self, body):
+            self.body = body
 
-    with open(depth_file, "r", encoding="utf-8") as f:
-        loaded_depth = json.load(f)
-    assert "bids" in loaded_depth or "lastUpdateId" in loaded_depth
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.body
+
+    def get(url, params, timeout):
+        asked.append((url, params, timeout))
+        return Answer(depth if url.endswith("/depth") else trades)
+
+    monkeypatch.setattr(fetch_binance_l2.requests, "get", get)
+    depth_file, trades_file, _, _ = fetch_l2_data("ETHUSDT", raw_dir=tmp_path, dry_run=True)
+
+    assert json.loads(depth_file.read_text(encoding="utf-8")) == depth
+    assert json.loads(trades_file.read_text(encoding="utf-8")) == trades
+    assert depth_file.name.endswith("_dryrun_depth.json")
+    assert trades_file.name.endswith("_dryrun_trades.json")
+    base = "https://api.binance.com/api/v3"
+    params = {"symbol": "ETHUSDT", "limit": 10}
+    assert asked == [(f"{base}/depth", params, 10), (f"{base}/trades", params, 10)]
+
+
+def test_a_dry_run_without_a_network_uses_synthetic_data(tmp_path, monkeypatch):
+    def get(*_args, **_kwargs):
+        raise fetch_binance_l2.requests.ConnectionError("no network")
+
+    monkeypatch.setattr(fetch_binance_l2.requests, "get", get)
+    depth_file, trades_file, _, _ = fetch_l2_data("BTCUSDT", raw_dir=tmp_path, dry_run=True)
+
+    assert len(json.loads(depth_file.read_text(encoding="utf-8"))["bids"]) == 10
+    assert len(json.loads(trades_file.read_text(encoding="utf-8"))) == 10
+    with pytest.raises(fetch_binance_l2.requests.ConnectionError):
+        fetch_l2_data("BTCUSDT", raw_dir=tmp_path, dry_run=False)
 
 
 def test_preprocess_l2_data(tmp_path):

@@ -61,7 +61,8 @@ handle credentials.
   temporary directory, removed after a run that passes ([docs/cluster.md](docs/cluster.md)).
 - No other Rust code opens a network connection or a port.
 - `analysis/sentinel_analysis/data/fetch_binance_l2.py` reads Binance's public market-data REST
-  endpoints (one Python test calls it).
+  endpoints when it is run by hand; no test calls it. The data is under Binance's own
+  non-commercial terms, linked in the file.
 
 ## Reporting a vulnerability
 
