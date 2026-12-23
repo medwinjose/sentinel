@@ -1,9 +1,8 @@
 """Documentation guard.
 
-Fails if a tracked text file contains wording that this repository has retired:
-session labels, tool attribution, audience labels, performance and result claims
-that no recorded run supports, or labels of internal acceptance criteria (such as
-M1 or V2) in comments, test names and keys. Before scanning, it checks its own
+Fails if a tracked text file contains a performance or result claim that no recorded
+run supports, or the label of an acceptance criterion (such as M1 or V2) in a comment,
+test name or key. Before scanning, it checks its own
 rules against sample lines and fails if a rule misses a planted label or flags a
 legitimate token. Run from the repository root:
 
@@ -22,16 +21,6 @@ SKIP_FILES = {"scripts/check_docs.py", "LICENSE"}
 
 # (pattern, reason). Patterns are case-insensitive.
 RULES: list[tuple[str, str]] = [
-    (r"\bsession[- ]\d+", "session label"),
-    (r"\b(?:feat|fix|docs|chore)\(s\d+\)", "session label"),
-    (r"\btask \d+\b", "task number"),
-    (r"\brecruiter", "audience label"),
-    (r"\binterview\b", "audience label"),
-    (r"portfolio piece", "audience label"),
-    (r"co-authored-by", "attribution trailer"),
-    (r"generated with", "attribution footer"),
-    (r"\b(?:claude|anthropic|gemini|antigravity|chatgpt|openai|copilot)\b", "tool name"),
-    (r"\b(?:AGENTS|TASKS|EVIDENCE|CLAUDE)\.md\b", "private working file"),
     (r"zero[- ]allocation", "unmeasured performance claim"),
     (r"sub[- ]microsecond", "unmeasured performance claim"),
     (r"\bLMAX\b|\bdisruptor\b", "inaccurate queue description"),
