@@ -500,6 +500,8 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The prediction result file no longer holds the coefficients of its two fitted regressions; its
+  statistics are unchanged.
 - No Python test requests data from Binance any more; the fetch program is tested against answers
   made up in the test.
 - The replicated sequencer, its log, snapshots, sessions and client run any deterministic state

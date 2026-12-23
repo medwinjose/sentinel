@@ -1,5 +1,8 @@
 """Tests of the order-book prediction benchmark."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -261,6 +264,15 @@ def test_choices_and_fits_do_not_see_the_test_rows():
         "ofi_slope",
     ):
         assert a[k] == b[k], k
+
+
+def test_result_file_holds_no_fitted_model():
+    kept = {"n_test": 5, "auc": {"ridge": 0.6}}
+    full = {"fit_days": 4, "horizons": {"1": kept | {k: [1.0] for k in m.FITTED_MODEL}}}
+    assert m.without_models(full) == {"fit_days": 4, "horizons": {"1": kept}}
+    published = Path(__file__).parents[2] / "docs" / "evidence" / "prediction.json"
+    for r in json.loads(published.read_text(encoding="utf-8"))["horizons"].values():
+        assert not set(r) & set(m.FITTED_MODEL)
 
 
 def test_benchmark_finds_a_real_signal_and_the_micro_price_column():

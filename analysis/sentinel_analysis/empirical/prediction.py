@@ -686,6 +686,24 @@ def _round(o):
     return o
 
 
+# The fitted models themselves stay out of the result file: the data's licence covers derived
+# statistics, not trained models.
+FITTED_MODEL = (
+    "ridge_coef_standardised",
+    "ridge_intercept",
+    "logistic_coef_standardised",
+    "logistic_intercept",
+)
+
+
+def without_models(res: dict) -> dict:
+    horizons = {
+        h: {k: v for k, v in r.items() if k not in FITTED_MODEL}
+        for h, r in res["horizons"].items()
+    }
+    return res | {"horizons": horizons}
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--processed", type=Path)
@@ -695,7 +713,7 @@ def main(argv=None) -> None:
     if args.recovery:
         res = recovery()
     elif args.processed is not None:
-        res = analyse(args.processed)
+        res = without_models(analyse(args.processed))
     else:
         ap.error("give --processed or --recovery")
     text = json.dumps(_round(res), indent=2, sort_keys=True) + "\n"

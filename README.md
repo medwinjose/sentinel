@@ -171,7 +171,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 477 Rust tests (and two longer checks run by name) and 400 Python tests: unit, property-based, differential (the book
+- **Tests:** 477 Rust tests (and two longer checks run by name) and 401 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
