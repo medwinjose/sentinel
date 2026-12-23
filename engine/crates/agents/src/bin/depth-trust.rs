@@ -6,7 +6,8 @@
 //!     [--first-seed N] [--seeds N] [--steps N] [--threads N]
 //!     [--prior K] [--memory TAU] [--following]
 //!     [--layer-orders N] [--layer-size X] [--layer-distance D] [--spoofer-rate X]
-//!     [--theta X] [--psi X]
+//!     [--theta X] [--psi X] [--no-spoofer] [--signal SIGNAL.csv]
+//!     [--informed-quotes X]
 //! ```
 //!
 //! Arms: `ignore` (ψ = 0), `unweighted`, `widening` (unweighted depth, the
@@ -21,8 +22,12 @@
 //! best price. `--theta` is how strongly the noise trader's crossing orders lean
 //! with the imbalance, `--psi` the market maker's response to it in ticks (0 in
 //! the arm `ignore` whatever it says). `--following` uses the configuration whose noise trader follows the price
-//! in place of the standard one, with its spoofer unchanged. Money is in
-//! ticks × lots. Simulated; no test statistic is computed here.
+//! in place of the standard one, with its spoofer unchanged. `--informed-quotes` is how many resting orders per second
+//! people who observe the value place besides the noise trader's. `--no-spoofer`
+//! leaves out the runs with the spoofer. The signal file holds, for every run and
+//! whole second, the order imbalance and the direction of the mid's next change
+//! ([`sentinel_agents::depth_signal`]). Money is in ticks × lots. Simulated; no
+//! test statistic is computed here.
 
 use sentinel_agents::depth_trust::{
     DepthTrustSetup, DepthWeights, MEMORY_SECONDS, PRIOR_SECONDS, SCORES,
@@ -58,6 +63,9 @@ struct Options {
     theta: Option<f64>,
     psi: Option<f64>,
     following: bool,
+    no_spoofer: bool,
+    signal: Option<String>,
+    informed_quotes: Option<f64>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -78,11 +86,18 @@ fn parse(args: &[String]) -> Result<Options, String> {
         theta: None,
         psi: None,
         following: false,
+        no_spoofer: false,
+        signal: None,
+        informed_quotes: None,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         if flag == "--following" {
             o.following = true;
+            continue;
+        }
+        if flag == "--no-spoofer" {
+            o.no_spoofer = true;
             continue;
         }
         let v = it
@@ -92,6 +107,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         match flag.as_str() {
             "--out" => o.out = v.clone(),
             "--orders" => o.orders = Some(v.clone()),
+            "--signal" => o.signal = Some(v.clone()),
             "--arms" => o.arms = v.split(',').map(str::to_string).collect(),
             "--first-seed" => o.first_seed = v.parse().map_err(|e| bad(&e))?,
             "--seeds" => o.seeds = v.parse().map_err(|e| bad(&e))?,
@@ -104,6 +120,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--layer-distance" => o.layer_distance = Some(v.parse().map_err(|e| bad(&e))?),
             "--spoofer-rate" => o.spoofer_rate = v.parse().map_err(|e| bad(&e))?,
             "--theta" => o.theta = Some(v.parse().map_err(|e| bad(&e))?),
+            "--informed-quotes" => o.informed_quotes = Some(v.parse().map_err(|e| bad(&e))?),
             "--psi" => o.psi = Some(v.parse().map_err(|e| bad(&e))?),
             _ => return Err(format!("unknown option {flag}")),
         }
@@ -129,6 +146,11 @@ fn parse(args: &[String]) -> Result<Options, String> {
     }
     if o.theta.is_some_and(|x| !(0.0..=1.0).contains(&x)) {
         return Err("--theta must be between 0 and 1".to_string());
+    }
+    if o.informed_quotes
+        .is_some_and(|x| !(x.is_finite() && x >= 0.0))
+    {
+        return Err("--informed-quotes must be 0 or more".to_string());
     }
     if o.psi.is_some_and(|x| !(x.is_finite() && x >= 0.0)) {
         return Err("--psi must be 0 or more".to_string());
@@ -171,8 +193,12 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
         memory_seconds: o.memory,
         record,
     });
+    cfg.record_signal = o.signal.is_some();
     if let (Some(noise), Some(theta)) = (cfg.noise.as_mut(), o.theta) {
         noise.imbalance_reaction = theta;
+    }
+    if let (Some(noise), Some(rate)) = (cfg.noise.as_mut(), o.informed_quotes) {
+        noise.informed_quote_rate = rate;
     }
     if let Some(mm) = cfg.mm.as_mut() {
         mm.imbalance_weight = o.psi.unwrap_or(mm.imbalance_weight);
@@ -301,6 +327,38 @@ fn write_orders(path: &str, jobs: &[Job], results: &[SimResult]) -> Result<(), S
     w.flush().map_err(io)
 }
 
+fn write_signal(path: &str, jobs: &[Job], results: &[SimResult]) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("write failed: {e}");
+    let mut w = create(path)?;
+    writeln!(
+        w,
+        "seed,spoofer,arm,second,mid,value,touch,touch_others,near_others,next_move"
+    )
+    .map_err(io)?;
+    // An imbalance that a one-sided book does not have is left empty.
+    let cell = |x: Option<f64>| x.map_or(String::new(), |v| v.to_string());
+    for (j, r) in jobs.iter().zip(results) {
+        for s in &r.depth_signal {
+            writeln!(
+                w,
+                "{},{},{},{},{},{},{},{},{},{}",
+                j.seed,
+                u8::from(j.spoofer),
+                j.arm,
+                s.second,
+                s.mid,
+                s.value,
+                cell(s.touch),
+                cell(s.touch_others),
+                cell(s.near_others),
+                s.next_move
+            )
+            .map_err(io)?;
+        }
+    }
+    w.flush().map_err(io)
+}
+
 fn main_with(args: &[String]) -> Result<(), String> {
     let o = parse(args)?;
     let recorded = o.arms.iter().find(|a| weights(a).is_some());
@@ -310,6 +368,9 @@ fn main_with(args: &[String]) -> Result<(), String> {
     let mut jobs = Vec::new();
     for seed in o.first_seed..o.first_seed + o.seeds {
         for spoofer in [true, false] {
+            if spoofer && o.no_spoofer {
+                continue;
+            }
             for arm in &o.arms {
                 jobs.push(Job {
                     seed,
@@ -324,6 +385,9 @@ fn main_with(args: &[String]) -> Result<(), String> {
     write_runs(&o.out, &jobs, &results)?;
     if let Some(path) = &o.orders {
         write_orders(path, &jobs, &results)?;
+    }
+    if let Some(path) = &o.signal {
+        write_signal(path, &jobs, &results)?;
     }
     Ok(())
 }

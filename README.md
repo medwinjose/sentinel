@@ -82,7 +82,7 @@ cluster.
 | Fuzzing, and clients that flood or do not read | [fuzzing](docs/fuzzing.md) |
 | Agreement under crashes and under lying replicas; everything started at once | [consensus](docs/consensus.md) · [bft](docs/bft.md) · [cluster](docs/cluster.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
-| Agents, market maker, trust weights and their test, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [confirmatory](docs/confirmatory.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
+| Agents, market maker, trust weights and their test, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [confirmatory](docs/confirmatory.md) · [informative-depth](docs/informative-depth.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [execution-schedules](docs/execution-schedules.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) · [exchange-latency](docs/exchange-latency.md) |
 
@@ -171,7 +171,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 477 Rust tests (and two longer checks run by name) and 401 Python tests: unit, property-based, differential (the book
+- **Tests:** 484 Rust tests (and two longer checks run by name) and 414 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer

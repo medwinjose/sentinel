@@ -36,7 +36,8 @@ arrival. The mean is a working value, not an estimate: it was chosen, as the lar
 lifetimes. In four standard runs the spoofer's layers lived 0.40 s at the median and the noise
 trader's cancelled orders 0.35 s to 9.06 s between the 10th and the 90th percentile, 24 % of them
 1 s or less. Before this, the noise trader never cancelled, so cancelling alone separated its
-orders from the spoofer's layers.
+orders from the spoofer's layers. In a second market, resting orders of the same sizes, distances and
+lifetimes also come from people who observe V ([informative-depth.md](informative-depth.md)).
 
 **Spoofer.** It works in cycles of two arrivals. At the first it places a layer of 500 to 1,000
 lots on a random side, 2 ticks behind the other agents' best price there, close enough to move I.
@@ -59,8 +60,8 @@ spoofer.
 V plus an error drawn uniformly from the integers −2 to 2. If another agent's best ask is at least
 2 ticks below its observation, it buys with a limit price 2 ticks below the observation, taking
 every ask up to that price; if the best bid is at least 2 ticks above, it sells in the same way;
-otherwise it does nothing. Its orders are the only channel from V to the price: no other agent
-sees V and the mid-price has no drift term. It has no inventory limit and does not model its own
+otherwise it does nothing. Its orders are the only channel from V to the price in the standard market: no
+other agent there sees V and the mid-price has no drift term. It has no inventory limit and does not model its own
 price impact.
 
 **Defender.** Two defences exist, both off by default. The first weights each resting order by

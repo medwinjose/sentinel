@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A simulated market whose honest depth is as informative as in the exchange data: resting orders of
+  people who observe the value with an error (`NoiseSetup::informed_quote_rate`, off by default),
+  their rate set by a rule fixed beforehand, and the measure it rests on, how well the order
+  imbalance foretells the next move of the mid (`depth_signal`, `depth-trust --signal`,
+  `sentinel_analysis.informative_depth`, `docs/informative-depth.md`).
 - The confirmatory experiment on the depth weights, carried out once as planned on 1,000 seeds: the
   weights lower the market maker's adverse selection against reading depth in full and lose to
   ignoring depth (`docs/confirmatory.md`, `docs/evidence/confirmatory.json`,

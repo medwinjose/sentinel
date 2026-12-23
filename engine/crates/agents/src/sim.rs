@@ -22,6 +22,7 @@
 
 use crate::action::{micros, AgentAction};
 use crate::adaptive_spoofer::{AdaptiveSpoofer, AdaptiveSpooferConfig, QTable};
+use crate::depth_signal::{SignalSample, SignalTracker};
 use crate::depth_trust::{DepthTrust, DepthTrustSetup, OrderTrace};
 use crate::fundamental::Fundamental;
 use crate::hawkes::HawkesSimulator;
@@ -99,6 +100,11 @@ pub struct NoiseSetup {
     /// α: its crossing orders come in runs of one side, at least n orders long
     /// with probability n^−α; 0 draws the side of each on its own.
     pub crossing_run_exponent: f64,
+    /// ν: resting orders per second placed besides its own by people who
+    /// observe V, on the side that observation favours; 0 draws nothing.
+    pub informed_quote_rate: f64,
+    /// Largest error of that observation, in ticks (uniform on −n … n).
+    pub informed_quote_error: i64,
     /// Size range of passive orders in lots; equal to the crossing orders'
     /// range when it is (`min_qty`, `max_qty`).
     pub passive_min_qty: u64,
@@ -218,6 +224,9 @@ pub struct SimConfig {
     /// Trust weights for the depth the market maker reads
     /// ([`crate::depth_trust`]); None reads every order in full.
     pub depth_trust: Option<DepthTrustSetup>,
+    /// Record the order imbalance and the mid's next move at every whole
+    /// second ([`crate::depth_signal`]); changes nothing in the run.
+    pub record_signal: bool,
 }
 
 pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
@@ -234,6 +243,8 @@ pub const DEFAULT_NOISE: NoiseSetup = NoiseSetup {
     follow_rate: 0.0,
     follow_fraction: 1.0,
     crossing_run_exponent: 0.0,
+    informed_quote_rate: 0.0,
+    informed_quote_error: DEFAULT_INFORMED.observation_noise,
     passive_min_qty: 10,
     passive_max_qty: 50,
     passive_size_table: None,
@@ -358,6 +369,7 @@ impl SimConfig {
             },
             fundamental: DEFAULT_FUNDAMENTAL,
             depth_trust: None,
+            record_signal: false,
         }
     }
 
@@ -640,6 +652,8 @@ pub struct SimResult {
     pub book_shape: BookShape,
     /// What each depth score said about every order, when recorded.
     pub order_traces: Vec<OrderTrace>,
+    /// Imbalance and next move of the mid by second, when recorded.
+    pub depth_signal: Vec<SignalSample>,
 }
 
 impl SimResult {
@@ -923,6 +937,7 @@ struct Simulation<'v, V: Venue> {
     venue: &'v mut V,
     scorer: TrustScorer,
     depth_trust: Option<DepthTrust>,
+    signal: Option<SignalTracker>,
     noise: Option<(NoiseTrader, StdRng)>,
     informed: Option<(InformedTrader, StdRng)>,
     spoofer: Option<(Spoofer, StdRng)>,
@@ -988,6 +1003,8 @@ impl<'v, V: Venue> Simulation<'v, V> {
         let rng_noise_following = StdRng::seed_from_u64(master.next_u64());
         // The lengths of the runs of its crossing orders.
         let rng_noise_runs = StdRng::seed_from_u64(master.next_u64());
+        // The resting orders placed on an observation of V.
+        let rng_noise_informed = StdRng::seed_from_u64(master.next_u64());
         let fundamental = Fundamental::new(
             cfg.fundamental.initial,
             cfg.fundamental.sigma_sq,
@@ -1025,6 +1042,11 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 rng_noise_following,
             )
             .with_crossing_runs(n.crossing_run_exponent, rng_noise_runs)
+            .with_informed_quotes(
+                n.informed_quote_rate,
+                n.informed_quote_error,
+                rng_noise_informed,
+            )
             .with_passive_sizes(n.passive_min_qty, n.passive_max_qty);
             let agent = match (n.passive_size_table, n.crossing_size_table) {
                 (Some(p), Some(x)) => agent.with_size_tables(p, x),
@@ -1155,6 +1177,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
             venue,
             scorer: TrustScorer::new(cfg.trust.window_size, cfg.trust.markout_horizon_steps),
             depth_trust,
+            signal: cfg
+                .record_signal
+                .then(|| SignalTracker::new(MM_ID, INITIAL_MID)),
             noise,
             informed,
             spoofer,
@@ -1272,6 +1297,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
         let book = self.venue.book();
         if let (Some(b), Some(a)) = (book.best_bid(), book.best_ask()) {
             self.current_mid = (b as f64 + a as f64) / 2.0;
+        }
+        if let Some(s) = self.signal.as_mut() {
+            s.on_mid(self.now, self.current_mid);
         }
         for (i, m) in self.view_mid.iter_mut().enumerate() {
             let view = self.venue.view(i as AgentId);
@@ -1605,6 +1633,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
             self.mid_step_max = self.mid_step_max.max(step.abs());
             self.prev_sample_mid = self.current_mid;
             self.shape.sample(self.venue.book(), self.current_mid);
+            if let Some(s) = self.signal.as_mut() {
+                s.sample_until(g, v, self.venue.book(), self.current_mid);
+            }
             self.grid_sampled = k;
         }
     }
@@ -1715,6 +1746,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
             agent_markouts,
             price_discovery,
             book_shape: self.shape.finish(),
+            depth_signal: self.signal.map(SignalTracker::finish).unwrap_or_default(),
             order_traces: self
                 .depth_trust
                 .map(DepthTrust::into_traces)

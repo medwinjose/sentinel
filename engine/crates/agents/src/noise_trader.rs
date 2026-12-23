@@ -40,6 +40,10 @@ use std::collections::{BTreeMap, BinaryHeap};
 /// the book's shape is kept and its place changes. An order that joins the
 /// touch while the spread is wider than one tick is then placed inside it, at
 /// the tick next to V. Without it, resting orders stay where they were placed.
+///
+/// With [`with_informed_quotes`](Self::with_informed_quotes), resting orders of
+/// people who observe V with an error arrive besides its own, on the side that
+/// observation favours, so that displayed depth says something about V.
 pub struct NoiseTrader {
     hawkes: HawkesSimulator,
     p_bid: f64,
@@ -70,6 +74,40 @@ pub struct NoiseTrader {
     size_tables: Option<(&'static [u64], &'static [u64])>,
     following: Option<Following>,
     crossing_runs: Option<CrossingRuns>,
+    informed: Option<InformedQuotes>,
+}
+
+/// Resting orders of people who observe V ([`NoiseTrader::with_informed_quotes`]).
+struct InformedQuotes {
+    /// Mean number per second.
+    rate: f64,
+    error: i64,
+    next_time: f64,
+    rng: StdRng,
+}
+
+impl InformedQuotes {
+    fn draw_next(&mut self) {
+        // Exponential by inversion, as the lifetimes.
+        let u: f64 = self.rng.random();
+        self.next_time += -(1.0 - u).ln() / self.rate;
+    }
+
+    /// True for a bid: V plus the error is above the mid. A fair coin when it is
+    /// at the mid or the book lacks a side.
+    fn is_bid(&mut self, book: &OrderBook, value: i64) -> bool {
+        let coin = self.rng.random_bool(0.5);
+        let observed = value + self.rng.random_range(-self.error..=self.error);
+        let Some((bid, ask)) = book.best_bid().zip(book.best_ask()) else {
+            return coin;
+        };
+        // Twice the distance from the mid, which can lie between two ticks.
+        match (2 * observed).cmp(&(bid + ask)) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal => coin,
+        }
+    }
 }
 
 /// Runs of crossing orders of one side ([`NoiseTrader::with_crossing_runs`]).
@@ -123,6 +161,29 @@ impl Following {
     }
 }
 
+/// Ticks behind the best price: 0 with probability `touch_join`, else drawn from
+/// the placement law's cumulative probabilities.
+fn distance(cumulative: &[f64], touch_join: f64, rng: &mut StdRng) -> i64 {
+    if touch_join > 0.0 && rng.random::<f64>() < touch_join {
+        return 0;
+    }
+    let u: f64 = rng.random();
+    // The last entry is 1 up to rounding; an index past it is D.
+    cumulative
+        .iter()
+        .position(|&c| u < c)
+        .unwrap_or(cumulative.len() - 1) as i64
+}
+
+/// Price of a passive order `d` ticks behind the best price on its side.
+fn passive_price(book: &OrderBook, is_bid: bool, d: i64) -> i64 {
+    if is_bid {
+        (join_bid(book, 99_990) - d).max(1)
+    } else {
+        join_ask(book, 100_010) + d
+    }
+}
+
 impl NoiseTrader {
     pub fn new(
         hawkes: HawkesSimulator,
@@ -151,6 +212,7 @@ impl NoiseTrader {
             size_tables: None,
             following: None,
             crossing_runs: None,
+            informed: None,
         }
     }
 
@@ -165,6 +227,26 @@ impl NoiseTrader {
             is_bid: true,
             left: 0,
             rng,
+        });
+        self
+    }
+
+    /// Add resting orders of people who observe V plus an error uniform on
+    /// −`error` … `error`, `rate` per second as a Poisson stream: a bid if the
+    /// observation is above the book's mid, an ask if below. Their sizes,
+    /// distances and lifetimes follow the laws of the other passive orders.
+    /// `rng` makes every draw for them, so the other orders keep their
+    /// streams. A rate of 0 or below leaves it off and draws nothing.
+    pub fn with_informed_quotes(mut self, rate: f64, error: i64, rng: StdRng) -> Self {
+        self.informed = (rate > 0.0 && rate.is_finite()).then(|| {
+            let mut q = InformedQuotes {
+                rate,
+                error: error.max(0),
+                next_time: 0.0,
+                rng,
+            };
+            q.draw_next();
+            q
         });
         self
     }
@@ -247,17 +329,7 @@ impl NoiseTrader {
     fn passive_distance(&mut self) -> i64 {
         match self.placement.as_mut() {
             None => 0,
-            Some((cumulative, rng)) => {
-                if self.touch_join > 0.0 && rng.random::<f64>() < self.touch_join {
-                    return 0;
-                }
-                let u: f64 = rng.random();
-                // The last entry is 1 up to rounding; an index past it is D.
-                cumulative
-                    .iter()
-                    .position(|&c| u < c)
-                    .unwrap_or(cumulative.len() - 1) as i64
-            }
+            Some((cumulative, rng)) => distance(cumulative, self.touch_join, rng),
         }
     }
 
@@ -306,12 +378,16 @@ impl NoiseTrader {
         self
     }
 
-    /// Time of its next event: the next arrival, or an earlier expiry or
-    /// comparison with V.
+    /// Time of its next event: the next arrival, or an earlier expiry,
+    /// comparison with V or informed order.
     pub fn next_event_time<R: RngExt>(&mut self, rng: &mut R) -> f64 {
         let t = self.next_order_time(rng);
-        match &self.following {
+        let t = match &self.following {
             Some(f) if f.next_time < t => f.next_time,
+            _ => t,
+        };
+        match &self.informed {
+            Some(q) if q.next_time < t => q.next_time,
             _ => t,
         }
     }
@@ -333,6 +409,10 @@ impl NoiseTrader {
         book: &OrderBook,
         fundamental: i64,
     ) -> Vec<AgentAction> {
+        let t = self.next_event_time(rng);
+        if self.informed.as_ref().is_some_and(|q| q.next_time == t) {
+            return self.place_informed(book, fundamental).into_iter().collect();
+        }
         let t = self.next_order_time(rng);
         if let Some(f) = self.following.as_mut().filter(|f| f.next_time < t) {
             let timestamp = micros(f.next_time);
@@ -344,6 +424,42 @@ impl NoiseTrader {
             return self.move_orders(book, shift, timestamp);
         }
         self.pop(rng, book, Some(fundamental)).into_iter().collect()
+    }
+
+    /// The next order of someone who observes V.
+    fn place_informed(&mut self, book: &OrderBook, value: i64) -> Option<AgentAction> {
+        let q = self.informed.as_mut()?;
+        let time = q.next_time;
+        q.draw_next();
+        let is_bid = q.is_bid(book, value);
+        let (lo, hi) = self.passive_qty.unwrap_or((self.min_qty, self.max_qty));
+        let quantity = match self.size_tables {
+            Some((passive, _)) => table_draw(passive, q.rng.random()),
+            None => q.rng.random_range(lo..=hi),
+        };
+        let d = match &self.placement {
+            Some((cumulative, _)) => distance(cumulative, self.touch_join, &mut q.rng),
+            None => 0,
+        };
+        let u: f64 = q.rng.random();
+        let order = Order {
+            id: order_id(self.agent_id, self.next_seq),
+            agent_id: self.agent_id,
+            side: if is_bid { Side::Bid } else { Side::Ask },
+            price: passive_price(book, is_bid, d),
+            quantity,
+            timestamp: micros(time),
+        };
+        self.next_seq += 1;
+        if let Some((mean, _)) = self.cancellation {
+            self.expire(order.id, time - mean * (1.0 - u).ln());
+        }
+        Some(AgentAction::PlaceOrder(order))
+    }
+
+    fn expire(&mut self, id: u64, at: f64) {
+        self.expiries.push(Reverse((at.to_bits(), id)));
+        self.resting.insert(id, at.to_bits());
     }
 
     /// Cancels every resting order and places it again `shift` ticks away, in
@@ -471,8 +587,7 @@ impl NoiseTrader {
                 let d = self.passive_distance();
                 match self.price_inside(book, is_bid, value).filter(|_| d == 0) {
                     Some(inside) => inside,
-                    None if is_bid => (join_bid(book, 99_990) - d).max(1),
-                    None => join_ask(book, 100_010) + d,
+                    None => passive_price(book, is_bid, d),
                 }
             }
         };
@@ -491,8 +606,7 @@ impl NoiseTrader {
             // Exponential by inversion; 1 − u is in (0, 1], so its log is finite.
             let u: f64 = lifetimes.random();
             let expiry = current_time + -*mean * (1.0 - u).ln();
-            self.expiries.push(Reverse((expiry.to_bits(), order.id)));
-            self.resting.insert(order.id, expiry.to_bits());
+            self.expire(order.id, expiry);
         }
 
         Some(AgentAction::PlaceOrder(order))
@@ -1137,5 +1251,136 @@ mod tests {
             }
         }
         assert!(changed > 100, "{changed}");
+    }
+
+    /// Bid 100, ask 103: the mid is 101.5.
+    fn wide_book() -> OrderBook {
+        let mut book = OrderBook::new();
+        rest(&mut book, 1, 0, Side::Bid, 100, 1);
+        rest(&mut book, 2, 0, Side::Ask, 103, 1);
+        book
+    }
+
+    fn observers(rate: f64, error: i64) -> (NoiseTrader, StdRng) {
+        let (a, rng) = setup_agent();
+        let a = a
+            .with_cancellation(5.0, StdRng::seed_from_u64(1))
+            .with_placement(20, 0.6, StdRng::seed_from_u64(2))
+            .with_informed_quotes(rate, error, StdRng::seed_from_u64(3));
+        (a, rng)
+    }
+
+    fn first_order(actions: &[AgentAction]) -> Option<Order> {
+        actions.iter().find_map(|a| match a {
+            AgentAction::PlaceOrder(o) => Some(*o),
+            AgentAction::CancelOrder { .. } => None,
+        })
+    }
+
+    /// The orders of people who observe V, `n` of them, in a book that stays.
+    fn informed_orders(error: i64, value: i64, book: &OrderBook, n: usize) -> Vec<Order> {
+        // So many that the others hardly ever arrive between them.
+        let (mut a, _) = observers(1e6, error);
+        (0..n)
+            .filter_map(|_| first_order(a.place_informed(book, value).as_slice()))
+            .collect()
+    }
+
+    /// Without error only bids just above the mid and only asks just below it.
+    /// With an error of 2 ticks and V at 102, 100 and 101 of the observations
+    /// 100 ... 104 are below 101.5: 3 in 5 are bids.
+    #[test]
+    fn informed_quotes_rest_on_the_side_the_value_favours() {
+        let book = wide_book();
+        let bids = |error, value, book: &OrderBook| {
+            let o = informed_orders(error, value, book, 4_000);
+            assert_eq!(o.len(), 4_000);
+            o.iter().filter(|o| o.side == Side::Bid).count() as f64 / 4_000.0
+        };
+        assert_eq!(bids(0, 102, &book), 1.0);
+        assert_eq!(bids(0, 101, &book), 0.0);
+        assert!((bids(2, 102, &book) - 0.6).abs() < 0.025);
+        // At the mid, or without one, a fair coin.
+        let mut even = OrderBook::new();
+        rest(&mut even, 1, 0, Side::Bid, 100, 1);
+        assert!((bids(0, 200, &even) - 0.5).abs() < 0.025);
+        rest(&mut even, 2, 0, Side::Ask, 102, 1);
+        assert!((bids(0, 101, &even) - 0.5).abs() < 0.025);
+    }
+
+    /// Sizes, distances and lifetimes follow the laws of the other passive
+    /// orders: uniform 10 ... 50, P(0) of the placement law, mean 5 s.
+    #[test]
+    fn informed_quotes_look_like_the_other_passive_orders() {
+        let book = wide_book();
+        let (mut a, _) = observers(2.0, 0);
+        let weights: f64 = (0..=20).map(|d| f64::from(d + 1).powf(-1.6)).sum();
+        let (mut size, mut at_best, mut life, mut last) = (0.0, 0.0, 0.0, 0.0);
+        let n = 20_000;
+        for _ in 0..n {
+            let o = first_order(a.place_informed(&book, 90).as_slice()).unwrap();
+            assert!((10..=50).contains(&o.quantity) && (103..=123).contains(&o.price));
+            size += o.quantity as f64;
+            at_best += f64::from(u8::from(o.price == 103));
+            last = o.timestamp as f64 / 1e6;
+            life += f64::from_bits(a.resting[&o.id]) - last;
+        }
+        let n = f64::from(n);
+        assert!((size / n - 30.0).abs() < 0.3, "{}", size / n);
+        assert!(
+            (at_best / n - 1.0 / weights).abs() < 0.01,
+            "{}",
+            at_best / n
+        );
+        assert!((life / n - 5.0).abs() < 0.12, "{}", life / n);
+        assert!((n / last - 2.0).abs() < 0.05, "{} per second", n / last);
+    }
+
+    /// They come besides the other orders, which stay as they are, in order of
+    /// time, and are cancelled once at the end of their lifetimes.
+    #[test]
+    fn informed_quotes_leave_the_other_orders_alone() {
+        let book = wide_book();
+        let ((mut plain, mut r1), (mut both, mut r2)) = (observers(0.0, 2), observers(3.0, 2));
+        assert!(plain.informed.is_none(), "a rate of 0 is off");
+        let key = |o: &Order| (o.timestamp, o.side, o.price, o.quantity);
+        let run = |a: &mut NoiseTrader, rng: &mut StdRng, until: f64| {
+            let (mut orders, mut open, mut last) = (Vec::new(), BTreeMap::new(), 0.0);
+            loop {
+                let t = a.next_event_time(rng);
+                assert!(t >= last, "event times do not decrease");
+                last = t;
+                if t > until {
+                    return (orders, open.len());
+                }
+                for x in a.pop_actions(rng, &book, 104) {
+                    assert_eq!(x.timestamp(), micros(t));
+                    match x {
+                        AgentAction::PlaceOrder(o) => {
+                            orders.push(key(&o));
+                            assert!(open.insert(o.id, t).is_none());
+                        }
+                        AgentAction::CancelOrder { order_id, .. } => {
+                            assert!(open.remove(&order_id).is_some(), "cancelled once");
+                        }
+                    }
+                }
+            }
+        };
+        let (own, _) = run(&mut plain, &mut r1, 1_000.0);
+        let (all, open) = run(&mut both, &mut r2, 1_000.0);
+        let mut rest = own.iter().peekable();
+        for o in &all {
+            if rest.peek() == Some(&o) {
+                rest.next();
+            }
+        }
+        assert!(
+            rest.next().is_none(),
+            "every other order is there, in order"
+        );
+        let extra = all.len() - own.len();
+        assert!((2_800..=3_200).contains(&extra), "{extra} at 3 per second");
+        assert!(open < 80, "{open} still resting at the end");
     }
 }

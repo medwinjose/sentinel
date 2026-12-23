@@ -3,9 +3,9 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 477 Rust tests (and two longer checks run by name) and 401 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 484 Rust tests (and two longer checks run by name) and 414 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
-  simulation tests of mechanics and counts, and two fixed-seed fingerprint tests. No test asserts
+  simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
   seeing it fail. Runs started from Python give the same fixed-seed fingerprints as the Rust tests.
 - **Depth trust.** With every weight set to 1 the market maker must behave exactly as when it
@@ -18,6 +18,10 @@ put into the code or a specification on purpose, one at a time, to see whether a
   made-up runs with known differences, and its power against simulated tests; of 25 bugs planted
   in it, 21 were caught at once and four after further tests. Its [result](confirmatory.md) was
   recomputed with separately written code, and repeated with the Linux build, byte for byte.
+- **Informative depth.** The rate, sizes, distances, lifetimes and sides of the added resting orders
+  are checked against their laws, and that the other orders stay as they are without them; the
+  measure of how well depth foretells the price against hand-made books and counting pairs. 19 of
+  19 planted bugs are caught ([details](informative-depth.md)).
 - **Matching engine.** A differential test runs the order book beside a reference implementation
   that finds every match by a linear scan, on 1,000 random sequences of up to 200 orders and
   cancels and on a seeded run of 20,000 actions. After each action both must return the same

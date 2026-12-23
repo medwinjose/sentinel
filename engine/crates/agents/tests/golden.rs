@@ -1,7 +1,7 @@
-//! Behaviour fingerprints of two fixed runs. A change to the simulation that
+//! Behaviour fingerprints of three fixed runs. A change to the simulation that
 //! alters any event shows up here; when the change is intended, the expected
 //! values are updated in the same commit. The values were produced by the
-//! `sentinel-sim run` command named in each test.
+//! command or configuration named in each test.
 
 use sentinel_agents::sim::{run, SimConfig, ADAPTIVE_ID, INFORMED_ID, MM_ID, NOISE_ID, SPOOFER_ID};
 
@@ -92,6 +92,33 @@ fn adaptive_run_fingerprint() {
         mm_max_quote_distance: 12.0,
         final_best_bid: Some(99988),
         final_best_ask: Some(99989),
+    };
+    assert_eq!(got, expected);
+}
+
+/// The market whose honest depth is informative: 3.59 resting orders per second
+/// from people who observe the value (docs/informative-depth.md).
+#[test]
+fn informative_run_fingerprint() {
+    let mut cfg = SimConfig::standard(42, 2000);
+    if let Some(noise) = cfg.noise.as_mut() {
+        noise.informed_quote_rate = 3.59;
+    }
+    let got = fingerprint(&cfg, &[NOISE_ID, INFORMED_ID, SPOOFER_ID, MM_ID]);
+    let expected = Fingerprint {
+        events: 2000,
+        trades: 201,
+        placed: vec![447, 60, 126, 1868],
+        cancels: vec![337, 16, 73, 1813],
+        mm_bid_fills: 28,
+        mm_ask_fills: 25,
+        mm_pnl: -101.5,
+        mm_effective_spread: 36.5,
+        mm_adverse_selection: 57.5,
+        mm_max_abs_inventory: 11,
+        mm_max_quote_distance: 7.0,
+        final_best_bid: Some(99987),
+        final_best_ask: Some(99988),
     };
     assert_eq!(got, expected);
 }
