@@ -822,6 +822,7 @@ name = "sentinel-cluster"
 version = "0.1.0"
 dependencies = [
  "sentinel-agents",
+ "sentinel-bft",
  "sentinel-core",
  "sentinel-gateway",
  "sentinel-netsim",

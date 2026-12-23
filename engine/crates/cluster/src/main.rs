@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! sentinel-cluster [--events N] [--seed N] [--dir DIR]
+//! sentinel-cluster byzantine [--behaviour NAME] [--requests N] [--seed N] [--dir DIR]
 //! ```
 //!
 //! It starts three nodes of the replicated sequencer, three replicas of the
@@ -13,6 +14,7 @@
 //! other commands (`node`, `replica`, `observer`, `trader`) are the
 //! processes it starts; each ends when its standard input closes.
 
+mod byzantine;
 mod parts;
 mod scenario;
 
@@ -80,6 +82,14 @@ fn main() -> ExitCode {
         Some("trader") => {
             options(&["clients", "feed", "seed", "events", "out"]).and_then(|o| parts::trader(&o))
         }
+        Some("byzantine") => {
+            options(&["behaviour", "requests", "seed", "dir"]).and_then(|o| byzantine::run(&o))
+        }
+        Some("bft-replica") => options(&["id", "ports", "keys", "dir", "behaviour"])
+            .and_then(|o| byzantine::replica(&o)),
+        Some("bft-client") => options(&["id", "ports", "keys", "requests", "seed", "out"])
+            .and_then(|o| byzantine::client(&o)),
+        Some("judge") => options(&["keys", "proof"]).and_then(|o| byzantine::judge(&o)),
         Some(c) => Err(format!("unknown command {c}")),
     };
     match done {

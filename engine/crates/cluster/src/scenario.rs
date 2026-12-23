@@ -80,7 +80,7 @@ impl Drop for Part {
 }
 
 /// Every process running and every line they have said, by name.
-struct Stage {
+pub struct Stage {
     parts: BTreeMap<String, Part>,
     said: BTreeMap<String, Vec<String>>,
     lines: Receiver<(String, String)>,
@@ -89,7 +89,7 @@ struct Stage {
 }
 
 impl Stage {
-    fn start(&mut self, name: &str, args: &[(&str, String)]) -> Result<(), String> {
+    pub fn start(&mut self, name: &str, args: &[(&str, String)]) -> Result<(), String> {
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
         let command = name.trim_end_matches(|c: char| c.is_ascii_digit());
         let mut child = Command::new(me)
@@ -117,12 +117,12 @@ impl Stage {
         Ok(())
     }
 
-    fn note(&self, what: &str) {
+    pub fn note(&self, what: &str) {
         println!("{:7.2} s  {what}", self.started.elapsed().as_secs_f64());
     }
 
     /// Takes in what was said; an error if a process ended by itself.
-    fn listen(&mut self) -> Result<(), String> {
+    pub fn listen(&mut self) -> Result<(), String> {
         while let Ok((who, line)) = self.lines.try_recv() {
             self.said.entry(who).or_default().push(line);
         }
@@ -131,7 +131,8 @@ impl Stage {
         }
         for (name, p) in &mut self.parts {
             if let Ok(Some(status)) = p.child.try_wait() {
-                if name != "trader" || !status.success() {
+                let ends = name == "trader" || name.starts_with("bft-client");
+                if !ends || !status.success() {
                     return Err(format!("{name} ended by itself: {status}"));
                 }
             }
@@ -140,7 +141,7 @@ impl Stage {
     }
 
     /// The words after `key` in every line of `who` that starts with it.
-    fn all<'a>(&'a self, who: &str, key: &'a str) -> impl Iterator<Item = Vec<&'a str>> + 'a {
+    pub fn all<'a>(&'a self, who: &str, key: &'a str) -> impl Iterator<Item = Vec<&'a str>> + 'a {
         let lines = self.said.get(who).map(Vec::as_slice).unwrap_or_default();
         lines.iter().filter_map(move |l| {
             let rest = l.strip_prefix(key)?;
@@ -150,11 +151,34 @@ impl Stage {
     }
 
     /// The first number after `key` in the last such line of `who`.
-    fn last(&self, who: &str, key: &str) -> Option<u64> {
+    pub fn last(&self, who: &str, key: &str) -> Option<u64> {
         self.all(who, key).last()?.first()?.parse().ok()
     }
 
-    fn finish(&mut self, name: &str) -> Result<(), String> {
+    /// Ends a process at once, as a crash would.
+    pub fn kill(&mut self, name: &str) -> Result<(), String> {
+        let gone = format!("{name} is not running");
+        self.parts.remove(name).ok_or(gone)?.kill();
+        self.listen()
+    }
+
+    /// Runs one of this program's commands to its end; what it printed.
+    pub fn ask(&self, command: &str, args: &[(&str, String)]) -> Result<String, String> {
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        let out = Command::new(me)
+            .arg(command)
+            .args(args.iter().flat_map(|(k, v)| [format!("--{k}"), v.clone()]))
+            .output()
+            .map_err(|e| format!("{command}: {e}"))?;
+        let said = if out.status.success() {
+            out.stdout
+        } else {
+            out.stderr
+        };
+        Ok(String::from_utf8_lossy(&said).trim().to_string())
+    }
+
+    pub fn finish(&mut self, name: &str) -> Result<(), String> {
         let status = match self.parts.get_mut(name) {
             Some(p) => p.finish().map_err(|e| format!("{name} {e}"))?,
             None => return Err(format!("{name} is not running")),
@@ -190,7 +214,7 @@ fn scrape(port: u16) -> Option<BTreeMap<String, f64>> {
     )
 }
 
-fn free_ports(n: usize) -> Result<Vec<u16>, String> {
+pub fn free_ports(n: usize) -> Result<Vec<u16>, String> {
     let held: Result<Vec<TcpListener>, _> = (0..n).map(|_| TcpListener::bind(local(0))).collect();
     let ports: Result<Vec<u16>, _> = held
         .map_err(|e| e.to_string())?
@@ -200,7 +224,7 @@ fn free_ports(n: usize) -> Result<Vec<u16>, String> {
     ports.map_err(|e| e.to_string())
 }
 
-fn list(ports: &[u16]) -> String {
+pub fn list(ports: &[u16]) -> String {
     let all: Vec<String> = ports.iter().map(u16::to_string).collect();
     all.join(",")
 }
@@ -255,7 +279,7 @@ impl Nodes {
     }
 }
 
-fn wait<T>(
+pub fn wait<T>(
     stage: &mut Stage,
     what: &str,
     mut f: impl FnMut(&Stage) -> Option<T>,
@@ -397,8 +421,7 @@ fn play(stage: &mut Stage, o: &Options, nodes: &Nodes, requests: u64) -> Result<
 
 fn take_down(stage: &mut Stage, id: usize, sent: u64, why: &str) -> Result<(), String> {
     let name = format!("node{id}");
-    let mut part = stage.parts.remove(&name).ok_or("no such node")?;
-    part.kill();
+    stage.kill(&name)?;
     stage.note(&format!("killed node {id}, {why}, after {sent} requests"));
     Ok(())
 }
@@ -430,12 +453,18 @@ fn hashes(mut r: Replica, log: &[Record]) -> (Replica, BTreeMap<u64, u64>) {
 
 /// The checks and whether each held.
 #[derive(Default)]
-struct Checks(Vec<bool>);
+pub struct Checks(Vec<bool>);
 
 impl Checks {
-    fn that(&mut self, holds: bool, what: &str, detail: String) {
+    pub fn that(&mut self, holds: bool, what: &str, detail: String) {
         println!("{}  {what}: {detail}", if holds { "ok  " } else { "FAIL" });
         self.0.push(holds);
+    }
+
+    pub fn summary(&self) -> Result<bool, String> {
+        let held = self.0.iter().filter(|h| **h).count();
+        println!("{held} of {} checks hold", self.0.len());
+        Ok(held == self.0.len())
     }
 }
 
@@ -582,9 +611,7 @@ fn check(stage: &Stage, nodes: &Nodes, o: &Options, seen: &Outcome) -> Result<bo
         "every book made from the feed is the exchange's",
         format!("{} books", feeds.len()),
     );
-    let held = c.0.iter().filter(|h| **h).count();
-    println!("{held} of {} checks hold", c.0.len());
-    Ok(held == c.0.len())
+    c.summary()
 }
 
 /// Runs the scenario and its checks; true if all of them hold.
@@ -593,26 +620,40 @@ pub fn run(o: &Options) -> Result<bool, String> {
         o.maybe("seed")?.unwrap_or(42),
         o.maybe("events")?.unwrap_or(EVENTS),
     );
+    in_folder(o, "cluster", |stage, dir| {
+        // How many requests the agents will make, from a run without
+        // processes.
+        let mut venue = NetVenue::new(NetConfig::sequenced());
+        run_on(&market(seed, events), &mut venue);
+        let requests = venue.finish().requests_sent;
+        let ports = free_ports(4 * NODES)?;
+        let nodes = Nodes {
+            dir: dir.to_path_buf(),
+            peers: ports[..NODES].to_vec(),
+            clients: ports[NODES..2 * NODES].to_vec(),
+            tails: ports[2 * NODES..3 * NODES].to_vec(),
+            metrics: ports[3 * NODES..].to_vec(),
+        };
+        let seen = play(stage, o, &nodes, requests)?;
+        check(stage, &nodes, o, &seen)
+    })
+}
+
+/// Runs a scenario in a folder of its own: the one named by `--dir`, which
+/// is kept, or one that goes when every check held.
+pub fn in_folder(
+    o: &Options,
+    kind: &str,
+    scenario: impl FnOnce(&mut Stage, &Path) -> Result<bool, String>,
+) -> Result<bool, String> {
     let own = o.maybe::<PathBuf>("dir")?;
     let dir = own.clone().unwrap_or_else(|| {
-        let name = format!("sentinel-cluster-{}", std::process::id());
+        let name = format!("sentinel-{kind}-{}", std::process::id());
         std::env::temp_dir().join(name)
     });
-    if dir.join("node1").exists() {
-        return Err(format!("{} holds an earlier run", dir.display()));
+    if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) {
+        return Err(format!("{} is not empty", dir.display()));
     }
-    // How many requests the agents will make, from a run without processes.
-    let mut venue = NetVenue::new(NetConfig::sequenced());
-    run_on(&market(seed, events), &mut venue);
-    let requests = venue.finish().requests_sent;
-    let ports = free_ports(4 * NODES)?;
-    let nodes = Nodes {
-        dir: dir.clone(),
-        peers: ports[..NODES].to_vec(),
-        clients: ports[NODES..2 * NODES].to_vec(),
-        tails: ports[2 * NODES..3 * NODES].to_vec(),
-        metrics: ports[3 * NODES..].to_vec(),
-    };
     let (say, lines) = mpsc::channel();
     let mut stage = Stage {
         parts: BTreeMap::new(),
@@ -621,22 +662,23 @@ pub fn run(o: &Options) -> Result<bool, String> {
         say,
         started: Instant::now(),
     };
-    let outcome = play(&mut stage, o, &nodes, requests);
-    let good = match &outcome {
-        Ok(seen) => check(&stage, &nodes, o, seen)?,
-        Err(why) => {
-            stage.parts.clear();
-            for (who, lines) in &stage.said {
-                eprintln!("{who}: {}", lines.last().map_or("", String::as_str));
-            }
-            return Err(format!("{why} (files kept in {})", dir.display()));
+    let good = scenario(&mut stage, &dir).map_err(|why| {
+        stage.parts.clear();
+        for (who, lines) in &stage.said {
+            eprintln!("{who}: {}", lines.last().map_or("", String::as_str));
         }
-    };
+        format!("{why} (files kept in {})", dir.display())
+    })?;
     if good && own.is_none() {
         // Made by this run, under its own name.
         let _ = std::fs::remove_dir_all(&dir);
     } else {
         println!("files kept in {}", dir.display());
     }
+    let seconds = stage.started.elapsed().as_secs_f64();
+    println!(
+        "{} in {seconds:.1} s",
+        if good { "passed" } else { "FAILED" }
+    );
     Ok(good)
 }

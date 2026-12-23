@@ -36,7 +36,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Turns false when standard input closes: when the scenario is done with
 /// this process, or is gone.
-fn wanted() -> Arc<AtomicBool> {
+pub fn wanted() -> Arc<AtomicBool> {
     let alive = Arc::new(AtomicBool::new(true));
     let flag = alive.clone();
     thread::spawn(move || {

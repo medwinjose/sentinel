@@ -47,6 +47,13 @@ reports and feed messages each request must cause; it waits until they have all 
 agents act on is what came over the network, and each message is compared with what it should be.
 Requests go one at a time, so the outcome can be compared with a run without a network.
 
+## A second scenario: a member that lies
+
+`cargo run --release -p sentinel-cluster -- byzantine` starts four replicas of the ordering that
+tolerates lying members and four clients. One replica lies, a correct one is killed and started
+again, and the outcome is checked ([bft.md](bft.md#over-a-network)). It takes about 5 s; CI runs it
+for four of the eight ways to lie.
+
 ## The scenario
 
 With the default 1,000 events (about 2,900 requests):
@@ -89,8 +96,8 @@ that comes back without its log gets it from the leader.
 
 - One machine: all processes share its disk and processor, and none of the ports leaves it.
 - **The wrong replica is outside the agreement.** The nodes that order the requests may stop, not
-  lie; a copy that lies is found by comparing states. The ordering that tolerates lying members
-  ([bft.md](bft.md)) runs only in its simulation.
+  lie; a copy that lies is found by comparing states. In the second scenario the members
+  themselves may lie, but no agents, feed or metrics run there.
 - One request at a time, so this says nothing about throughput or about requests that race; those
   are in the measurements and fault campaigns of [consensus.md](consensus.md).
 - The nodes take no snapshots here, so that the whole log can be read at the end. A follower that

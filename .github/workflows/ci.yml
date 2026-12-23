@@ -53,6 +53,13 @@ jobs:
       working-directory: ./engine
       run: cargo run --release -p sentinel-cluster
 
+    - name: The same with four replicas of which one lies
+      working-directory: ./engine
+      run: |
+        for behaviour in equivocating-primary bad-new-view corrupt-state consistent-reorder; do
+          cargo run --release -p sentinel-cluster -- byzantine --behaviour $behaviour
+        done
+
   kani:
     name: Kani proofs
     runs-on: ubuntu-latest

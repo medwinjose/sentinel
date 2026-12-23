@@ -10,5 +10,6 @@ workspace = true
 [dependencies]
 sentinel-core = { path = "../core" }
 sentinel-agents = { path = "../agents" }
+sentinel-bft = { path = "../bft" }
 sentinel-gateway = { path = "../gateway" }
 sentinel-netsim = { path = "../netsim" }
