@@ -39,8 +39,10 @@ simulation of a whole cluster) and `consensus_net.rs` (threads and loopback TCP)
   order.
 - **Snapshots and compaction.** Every 10,000 committed records (configurable), a node writes a
   snapshot of the committed state with the term of the record it covers, and the log segments the
-  snapshot covers are removed. A follower so far behind that the leader no longer holds the
-  records it needs is sent the leader's newest snapshot.
+  snapshot covers are removed. With the disk work off the protocol thread, a leader's log waits
+  for a follower that still answers and is a little behind, for up to 20 snapshots' worth of
+  records. A follower so far behind that the leader no longer holds the records it needs is sent
+  the leader's newest snapshot.
 - **Disk work off the protocol thread.** On TCP, one thread per node writes and syncs the log
   and another builds and writes the snapshots and removes the files they cover
   (`NodeConfig::deferred_sync`; off, the node does all of it itself). The
@@ -78,9 +80,10 @@ leader; a leader that loses its leadership, rolls back and sends nothing uncommi
 to the leader; message encoding and damaged messages; clusters of 1, 3 and 5 nodes without faults;
 seeded runs with faults; exact replay from a seed; every sync policy; a node that restarts after a
 crash at every point of 60 records with snapshots and compaction; and the timer's sync interval.
-Nine more cover the disk threads: a follower that does not acknowledge, and a leader that does not
+Ten more cover the disk threads: a follower that does not acknowledge, and a leader that does not
 commit, before the sync is done; one sync at a time, covering only what was written when it was
-issued; reports about replaced records ignored; a log compacted only when its snapshot is written;
+issued; reports about replaced records ignored; a log compacted only when its snapshot is written
+and kept for a live follower that is behind;
 a late snapshot that does not replace a newer one; a failed sync or snapshot that stops the node;
 and seeded runs with faults and slow disks. The last checks that a leader refuses a logon that
 does not fit its state only once a majority has confirmed that it still leads.
@@ -292,12 +295,14 @@ cargo run --release -p sentinel-gateway --bin consensus_bench -- flood --clients
 
 | Build and processors | Runs | Runs with an election | Longest step of the protocol thread |
 |---|---|---|---|
-| Release, Windows, 12 | 20 | 0 | 9 to 72 ms |
-| Release, Linux, 2 | 7 | 0 | 82 to 216 ms |
-| Unoptimised, Linux, 2 | 6 | 0 | 97 to 144 ms |
+| Release, Windows, 12 | 20 | 0 | 8 to 23 ms |
+| Release, Linux, 2 | 20 | 0 | 8 to 17 ms |
+| Unoptimised, Linux, 2 | 20 | 0 | 46 to 71 ms |
 | Before the second copy: release, Windows, 12 | 3 | 3 | 407 to 2,146 ms |
 
-The nodes committed up to 4.5 million requests in a run. Throughput as in the table above did not
+The nodes committed up to 6.2 million requests in a run. Steps are counted from the start of the
+flood; the first election before it took up to 139 ms on Windows in other runs, when the disk was
+slow to store a vote. Throughput as in the table above did not
 change measurably (14,358 requests per second against 14,132 before, medians of four alternating
 runs of 5 s each with every record synced).
 
@@ -317,7 +322,8 @@ The time to answer at a fixed request rate is in
   equals its committed state. Its leader applies requests before they commit, so under a steady
   stream of requests it may not snapshot, and its log is then not compacted until the stream
   pauses.
-- A follower's snapshot is sent whole in one message.
+- A follower's snapshot is sent whole in one message, and the follower reads and writes it on its
+  protocol thread.
 - A disk stall no longer holds up the protocol, but no request commits while a majority's disks
   are stalled. The file with the term and the vote is still written on the protocol thread: an
   election on a stalled disk took it up to 0.27 s.

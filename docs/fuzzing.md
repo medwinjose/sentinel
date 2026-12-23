@@ -70,7 +70,7 @@ The last two cannot be found by these targets, which use no sockets.
   held up the protocol thread: encoding a snapshot of the growing state, writing to the log while
   the disk flushed other files, and requests that waited for their commit by the million. Since
   the snapshot is built from a second copy, the log is written by the thread that syncs it, and a
-  slot is held until its requests are committed, none of 33 such runs had an election
+  slot is held until its requests are committed, none of 60 such runs had an election
   ([consensus.md](consensus.md#measurements)).
 - **Cost.** On one laptop, alternating with the previous version, the cluster of 3 nodes answered
   5 to 8 % more requests per second with every record synced (13,700 to 13,900 against 12,000 to

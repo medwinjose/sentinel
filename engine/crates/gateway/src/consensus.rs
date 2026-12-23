@@ -401,6 +401,9 @@ fn decode_base(b: &[u8]) -> Result<(u64, u64), &'static str> {
 /// The most records one snapshot job carries, so that handing it over takes
 /// the node a bounded time.
 const MAX_JOB_RECORDS: u64 = 250_000;
+/// For how many snapshots' worth of records a leader's log waits for a
+/// follower that is behind.
+const KEPT_SNAPSHOTS: u64 = 20;
 
 /// A snapshot to be built and written by the caller: the snapshot before it
 /// and the committed records since. The node copies the records, never its
@@ -637,6 +640,8 @@ struct Peer {
     /// The highest record sent since the last reset.
     sent: u64,
     last_sent_ms: u64,
+    /// When it last answered.
+    heard_ms: u64,
     /// When the last snapshot was sent to it.
     install_sent_ms: Option<u64>,
 }
@@ -1150,6 +1155,9 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
                 return out;
             }
         }
+        if let Some(p) = self.peers.get_mut(&from) {
+            p.heard_ms = now;
+        }
         match msg {
             PeerMsg::Vote {
                 term,
@@ -1359,6 +1367,7 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
                     matched: 0,
                     sent: noop.seq - 1,
                     last_sent_ms: self.now,
+                    heard_ms: self.now,
                     install_sent_ms: None,
                 },
             );
@@ -1881,6 +1890,22 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
         out
     }
 
+    /// How far a log covered by a snapshot at `index` may go. A leader keeps
+    /// what a follower that answers has yet to get, within a limit: one that
+    /// is a moment behind would otherwise have to take the whole state, on
+    /// its protocol thread. Without the disk work left to the caller, as in
+    /// the older campaigns, nothing is kept.
+    fn not_needed(&self, index: u64) -> u64 {
+        if !self.cfg.deferred_sync || self.role != Role::Leader {
+            return index;
+        }
+        let live = |p: &&Peer| self.now <= p.heard_ms + self.cfg.election_max_ms;
+        let behind = self.peers.values().filter(live).map(|p| p.matched).min();
+        let most = KEPT_SNAPSHOTS * self.cfg.snapshot_every;
+        let least = index.saturating_sub(most);
+        behind.map_or(index, |m| index.min(m.max(least)))
+    }
+
     /// The caller could not carry out a [`CompactJob`].
     pub fn on_compact_failed(&mut self, why: &str) {
         self.fail(format!("storage: {why}"));
@@ -1889,7 +1914,7 @@ impl<S: Storage, M: Machine> Replicated<S, M> {
     /// Takes over a snapshot whose file is written and removes the log
     /// segments it covers.
     fn compact_to(&mut self, snap: Arc<Snap>, out: &mut Vec<Step<M::Request>>) {
-        let index = snap.index;
+        let index = self.not_needed(snap.index);
         self.stats.snapshots += 1;
         self.snap = Some(snap);
         // Compaction: the base moves to the record before the first one

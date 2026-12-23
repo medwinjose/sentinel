@@ -442,6 +442,9 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - On Windows, a virus scanner that had one of its files open for a moment could stop a gateway or a
   node ("access is denied"); such a file is now waited for, up to two seconds.
+- A leader removed a full log segment even while a follower that was a moment behind still needed
+  it, and the follower then had to take over the whole state on its protocol thread, 109 ms in one
+  of 20 runs under a flood. The log now waits for a live follower, within a limit.
 - A replica of the Byzantine-tolerant ordering kept every trade and price change it had ever
   applied, for a feed that nobody read.
 - A client that sent orders without pause made a cluster elect new leaders with no fault, in every

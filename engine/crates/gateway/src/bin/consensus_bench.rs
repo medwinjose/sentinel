@@ -283,7 +283,7 @@ fn newest_snapshot(dir: &std::path::Path) -> (u64, u64) {
 }
 
 fn flood(a: &Args) -> Result<(), String> {
-    println!("nodes,run,elections,longest_step_ms,committed,snapshot,snapshot_bytes,early_bytes,slowest_answer_ms,cut_off");
+    println!("nodes,run,elections,longest_step_ms,committed,snapshot,snapshot_bytes,early_bytes,slowest_answer_ms,cut_off,start_step_ms");
     let (mut lost, mut longest) = (0, 0);
     for run in 1..=a.runs {
         let dirs = Dirs::new(&format!("d{run}"), a.nodes).map_err(|e| e.to_string())?;
@@ -299,6 +299,9 @@ fn flood(a: &Args) -> Result<(), String> {
         let term = view[leader].status().term;
         let addr = view[leader].order_addr;
         let mut other = Client::connect(addr, 1, 20_000).map_err(|e| e.to_string())?;
+        // The first election and the first logon are no part of the flood.
+        let start_step = view.iter().map(|n| n.take_longest_step()).max();
+        let start_step = start_step.unwrap_or(0);
         let stop = Arc::new(AtomicBool::new(false));
         let floods: Vec<_> = (0..a.clients)
             .map(|c| {
@@ -344,12 +347,15 @@ fn flood(a: &Args) -> Result<(), String> {
             .max()
             .unwrap_or((0, 0));
         println!(
-            "{},{run},{},{step},{commit},{index},{bytes},{early},{:.1},{cut_off}",
+            "{},{run},{},{step},{commit},{index},{bytes},{early},{:.1},{cut_off},{start_step}",
             a.nodes,
             now - term,
             slowest.as_secs_f64() * 1e3
         );
-        eprintln!("run {run}: leader {}, steps {steps:?} ms", leader + 1);
+        eprintln!(
+            "run {run}: leader {}, steps {steps:?} ms, {start_step} ms before the flood",
+            leader + 1
+        );
         lost += u32::from(now > term);
         longest = longest.max(step);
         drop(nodes);

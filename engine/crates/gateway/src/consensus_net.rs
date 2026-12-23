@@ -62,7 +62,8 @@ pub struct Status {
     pub commit_in_term: bool,
     pub failure: Option<String>,
     /// The longest time the core thread spent handling one event and its
-    /// timers (sync included), in milliseconds.
+    /// timers (sync included), in milliseconds, since the node started or
+    /// [`NetNode::take_longest_step`] was last called.
     pub longest_step_ms: u64,
 }
 
@@ -173,6 +174,12 @@ impl Watch {
 impl NetNode {
     pub fn status(&self) -> Status {
         self.status.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// The longest step so far; what follows is measured anew.
+    pub fn take_longest_step(&self) -> u64 {
+        let took = |mut s: MutexGuard<Status>| std::mem::take(&mut s.longest_step_ms);
+        self.status.lock().map(took).unwrap_or_default()
     }
 
     pub fn watch(&self) -> Watch {
@@ -561,7 +568,6 @@ fn core<M: Machine>(
     // bounded.
     let mut uncommitted: VecDeque<(u64, Slot)> = VecDeque::new();
     let mut last_tick = 0;
-    let mut longest_step_ms = 0;
     // The end of the last long step: events that arrived before it go
     // before the timers.
     let mut stalled_until: Option<Instant> = None;
@@ -714,7 +720,6 @@ fn core<M: Machine>(
             i.metrics.step.observe(at.duration_since(step));
         }
         let took = step.elapsed();
-        longest_step_ms = longest_step_ms.max(took.as_millis() as u64);
         if disk.is_some() && took >= LONG_STEP {
             stalled_until = Some(Instant::now());
         }
@@ -726,7 +731,7 @@ fn core<M: Machine>(
                 commit,
                 commit_in_term: node.record(commit).map(|r| r.term) == Some(node.term()),
                 failure: node.failure().map(str::to_string),
-                longest_step_ms,
+                longest_step_ms: s.longest_step_ms.max(took.as_millis() as u64),
             };
         }
         if node.failure().is_some() {

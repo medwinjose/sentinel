@@ -1272,3 +1272,81 @@ fn a_leader_refuses_a_logon_only_once_a_majority_confirms_that_it_leads() {
     );
     assert_eq!(net.released.len(), before + 2, "then the connection closes");
 }
+
+/// A leader keeps the records that a follower a little behind still needs,
+/// but neither for one that no longer answers nor without a limit.
+#[test]
+fn a_log_waits_for_a_live_follower_that_is_behind() {
+    let mut c = config(1, 3);
+    c.deferred_sync = true;
+    c.snapshot_every = 5;
+    c.segment_bytes = 256;
+    let silent_after = c.election_max_ms;
+    let mut n = Node::recover(c, GatewayConfig::default(), MemStorage::new(), 0).unwrap();
+    let mut a = n.on_tick(1_000);
+    let term = n.term();
+    let granted = true;
+    a.extend(n.on_message(2, Msg::VoteReply { term, granted }, 1_000));
+    assert_eq!(n.role(), Role::Leader);
+    n.on_connect(1, 1_000);
+    let logon = ClientMsg::Logon {
+        client_id: 7,
+        next_seq: 1,
+        last_received: 0,
+        heartbeat_ms: 60_000,
+    };
+    a.extend(n.on_data(1, &logon.encode(), 1_000));
+    let mut writer = SnapshotWriter::<Exchange>::new(GatewayConfig::default());
+    let (mut seq, mut writing) = (0, None);
+    // Requests, one a millisecond; follower 3 has what `third` says of the
+    // log's end, or does not answer.
+    let mut go = |n: &mut Node<MemStorage>, count: u64, third: &dyn Fn(u64) -> Option<u64>| {
+        for _ in 0..count {
+            seq += 1;
+            let now = 1_000 + seq;
+            let request = order(seq);
+            a.extend(n.on_data(1, &ClientMsg::App { seq, request }.encode(), now));
+            let ok = true;
+            let index = n.last_index();
+            a.extend(n.on_message(2, Msg::AppendReply { term, ok, index }, now));
+            if let Some(index) = third(index) {
+                a.extend(n.on_message(3, Msg::AppendReply { term, ok, index }, now));
+            }
+            while !a.is_empty() {
+                for step in std::mem::take(&mut a) {
+                    match step {
+                        Action::Sync(j) => {
+                            j.write(n.storage_mut()).unwrap();
+                            a.extend(n.on_synced(&j, Ok(()), now));
+                        }
+                        Action::Snapshot(j) => writing = Some((now + 12, j)),
+                        Action::Compact(c) => c.run(n.storage_mut()).unwrap(),
+                        _ => {}
+                    }
+                }
+            }
+            // The disk takes a while for a snapshot.
+            if let Some((_, j)) = writing.take_if(|(ready, _)| now >= *ready) {
+                let done = writer.write(&j, n.storage_mut());
+                a.extend(n.on_snapshot_written(&j, done, now));
+                assert!(n.base_index() <= j.index(), "not in the snapshot");
+            }
+            assert_eq!(n.failure(), None);
+        }
+    };
+    let behind = |by: u64| move |last: u64| Some(last.saturating_sub(by));
+    go(&mut n, 200, &behind(0));
+    go(&mut n, 200, &behind(60));
+    let kept = n.last_index() - n.base_index();
+    assert!((60..90).contains(&kept), "{kept} kept for one 60 behind");
+    assert_eq!(n.stats().installs_sent, 0);
+    // The limit is 20 snapshots' worth, 100 records.
+    go(&mut n, 200, &behind(150));
+    let kept = n.last_index() - n.base_index();
+    assert!((95..135).contains(&kept), "{kept} kept for one 150 behind");
+    go(&mut n, 200, &behind(60));
+    let base = n.base_index();
+    go(&mut n, silent_after + 50, &|_| None);
+    let kept = n.last_index() - n.base_index();
+    assert!(n.base_index() > base && kept < 40, "{kept} kept for nobody");
+}
