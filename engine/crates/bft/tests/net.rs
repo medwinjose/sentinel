@@ -16,10 +16,10 @@ use sentinel_bft::crypto::Keypair;
 use sentinel_bft::exec::{Applied, Executor};
 use sentinel_bft::faults::Behaviour;
 use sentinel_bft::keys;
-use sentinel_bft::msg::{batch_digest, tag, Enc};
+use sentinel_bft::msg::{batch_digest, tag, Enc, Phase};
 use sentinel_bft::net::{read_audit, run_client, ClientConfig, Node, NodeConfig};
 use sentinel_bft::proof::{verify_proof, Verifier};
-use sentinel_bft::replica::ReplicaConfig;
+use sentinel_bft::replica::{Replica, ReplicaConfig};
 use sentinel_bft::sim::{make_request, Rng};
 use sentinel_bft::store::{Kept, Store};
 use sentinel_bft::wire::decode_proof;
@@ -119,7 +119,7 @@ impl Four {
         }
         let mut reference = Executor::new(ReplicaConfig::KEPT);
         let mut results = BTreeMap::new();
-        let mut states = BTreeMap::new();
+        let mut states = BTreeMap::from([(0, reference.state_digest())]);
         for (i, (seq, (_, batch))) in (1..).zip(&agreed) {
             assert_eq!(*seq, i, "a place nobody executed");
             for r in batch {
@@ -166,26 +166,42 @@ fn end(nodes: Vec<(u32, Node)>) -> Vec<(u32, u64, [u8; 32])> {
     nodes.into_iter().map(last).collect()
 }
 
+/// Every vote a stopped replica has cast can be answered for from its files.
+/// What it only executed, on the commits of the others, need not be there.
+fn votes_are_on_disk(r: &Replica, home: &Path) {
+    let (_, memory) = Store::open(DirStorage::open(home).unwrap()).unwrap();
+    assert!(r.stable_seq() == 0 || memory.stable.is_some());
+    for v in r.votes() {
+        let there = memory.kept.iter().any(|k| match (v.phase, k) {
+            (Phase::Prepare, Kept::Accepted(p)) => {
+                (p.header.seq, p.header.view, p.header.digest) == (v.seq, v.view, v.digest)
+            }
+            // A later certificate for the place takes over from an earlier.
+            (Phase::Commit, Kept::Prepared { header: h, .. }) => {
+                h.seq == v.seq && (h.view > v.view || (h.view, h.digest) == (v.view, v.digest))
+            }
+            _ => false,
+        });
+        // In a view it has left, a prepare that came to nothing binds nobody.
+        let past = v.phase == Phase::Prepare && v.view < r.view();
+        assert!(there || past, "replica {}: {v:?} is not on disk", r.id());
+    }
+}
+
 #[test]
 fn four_replicas_answer_and_all_can_start_again() {
     let (mut four, nodes) = Four::new("plain", None);
     let clients: Vec<_> = (0..2).map(|c| four.client(c, 100)).collect();
     let clients: Vec<Client> = clients.into_iter().map(|c| c.join().unwrap()).collect();
     assert!(clients.iter().all(|c| c.accepted().len() == 100));
-    let before = end((0..).zip(nodes).collect());
+    let mut before = Vec::new();
+    for (id, n) in (0..).zip(nodes) {
+        let r = n.stop().unwrap();
+        votes_are_on_disk(&r, &four.home(id));
+        before.push((id, r.last_executed(), r.executor().state_digest()));
+    }
     let furthest = before.iter().map(|b| b.1).max().unwrap();
     four.check(before.clone(), &clients);
-    // What a replica said is on its disk: all it executed was accepted.
-    for (id, executed, _) in &before {
-        let files = DirStorage::open(four.home(*id)).unwrap();
-        let (_, memory) = Store::open(files).unwrap();
-        let accepted = memory.kept.iter().filter_map(|k| match k {
-            Kept::Accepted(p) => Some(p.header.seq),
-            _ => None,
-        });
-        let stable = memory.stable.as_ref().map_or(0, |s| s.seq);
-        assert!(accepted.max().unwrap_or(stable) >= *executed, "{id}");
-    }
     // All of them again, from their files alone.
     let nodes: Vec<Node> = (0..4).map(|id| four.start(id, None)).collect();
     assert!(nodes.iter().all(|n| n.status().executed > 0));

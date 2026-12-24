@@ -443,6 +443,10 @@ impl Replica {
     pub fn checkpoint_states(&self) -> &[(u64, Vec<u8>)] {
         &self.checkpoint_states
     }
+    /// Its own votes above the stable checkpoint.
+    pub fn votes(&self) -> impl Iterator<Item = &Vote> {
+        self.slots.values().flat_map(|s| &s.own)
+    }
     pub fn is_primary(&self) -> bool {
         self.primary(self.view) == self.cfg.id
     }
