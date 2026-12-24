@@ -562,6 +562,16 @@ fn a_traced_record_passes_its_stages_in_order_on_every_node() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
+        // A commit needs two disks; the third may still be writing, and a node
+        // keeps a trace once it is complete.
+        let done = |node: &NetNode| {
+            let traces = node.traces();
+            (2..=n + 1).all(|i| traces.iter().any(|t| t.index == i))
+        };
+        while nodes.iter().all(|n| n.status().term == term) && !nodes.iter().all(done) {
+            assert!(Instant::now() < deadline, "a trace was never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         std::thread::sleep(Duration::from_millis(50));
         if nodes.iter().any(|n| n.status().term != term) {
             // An election with no fault, on a machine under load: the
