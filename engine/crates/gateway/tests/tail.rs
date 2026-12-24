@@ -129,7 +129,8 @@ fn every_node_serves_the_same_log_from_any_record() {
         late.extend(tail.poll::<Request>(Duration::from_millis(5)));
     }
     c.nodes.clear();
-    let log = log_of(&c.dirs[0]);
+    // What is served is on two of the three disks, not always the server's.
+    let log = c.dirs.iter().map(log_of).max_by_key(Vec::len).unwrap();
     for got in &logs {
         assert_eq!(got[..], log[..got.len()]);
     }
@@ -164,12 +165,15 @@ fn what_cannot_be_served_closes_the_connection() {
     c.leader();
     let mut link = Link::new(1, 1_000, c.clients.clone());
     trade(&mut link, 1, 100);
-    std::thread::sleep(Duration::from_millis(300));
-    // What arrives together shares a segment; the next one starts here, and
-    // the first goes with the snapshot after that.
-    trade(&mut link, 101, 1);
-    trade(&mut link, 102, 60);
-    std::thread::sleep(Duration::from_millis(300));
+    // What arrives together shares a segment, which goes with a later snapshot.
+    // How many requests that takes depends on the disk.
+    let first = c.dirs[0].join(format!("wal-{:020}.log", 1));
+    let (start, mut next) = (Instant::now(), 101);
+    while first.exists() {
+        assert!(start.elapsed() < LIMIT, "the first segment stays");
+        trade(&mut link, next, 10);
+        next += 10;
+    }
     let closed = |hello: &[u8]| {
         let mut s = TcpStream::connect(c.tails[0]).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
