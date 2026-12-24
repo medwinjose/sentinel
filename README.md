@@ -137,7 +137,7 @@ Seeded simulation unless marked otherwise; timings are from one laptop.
 Deribit BTC-PERPETUAL, twelve days (the first of each month, 2025-12 to 2026-11), from the free
 sample files of [Tardis.dev](https://tardis.dev). Models are
 fitted on the first six days and tested on the last six. Brackets are 95 % block-bootstrap
-intervals. Commands and data files: [empirical-microstructure](docs/empirical-microstructure.md).
+intervals. **Every finding on one page, with method and command: [docs/quant.md](docs/quant.md).**
 
 | Question | Result |
 |---|---|
@@ -151,6 +151,12 @@ intervals. Commands and data files: [empirical-microstructure](docs/empirical-mi
 | How should a 30-minute order be spread? | Trading early (Almgren–Chriss, κT = 3) lowers the cost's standard deviation from 15.7 to 11.9 bp, on every test day, at no measurable extra cost. Posting at the touch costs 1.5 bp on average against 0.6 for crossing at the start of each minute, but the replay's prices do not react to the order, and a rough model of the missing impact reverses that ranking ([details](docs/execution-schedules.md)) |
 | What does latency cost a market maker? | On the replayed days, 10 ms between a decision and its effect raises the daily loss of the better quoting rule to 2.4 times that without latency, on every day: not through more adverse selection per unit traded, which falls, but because more of its stale quotes are hit. In the simulation, the 2–6 ms that the replicated exchange typically adds show no measurable cost ([details](docs/exchange-latency.md)) |
 | Which of three exchanges moves first? | For bitcoin perpetuals on Binance, Bybit and OKX, trades on OKX move about 25 ms [25, 40] before those on Bybit (99.29 % interval). Between Binance and either of the others no leader is shown, and no venue dominates the long-run price. Shares computed from quotes are left out: on simulated feeds they measured how often each venue sends quotes ([details](docs/price-discovery.md)) |
+
+The depth weights were also applied to every order of a real exchange (bitcoin perpetual on
+Hyperliquid, 30 days of December 2025; [Albers et al.](https://doi.org/10.5281/zenodo.18184441),
+CC BY 4.0). They foretell well which orders will be cancelled within 5 s (AUC 0.84), but half of all
+orders near the best price are gone after 0.4 s, so they remove 76 % of the depth, and what is left
+says less about the next price change on each of the 30 days ([details](docs/order-level.md)).
 
 On the public FI-2010 dataset (five Nasdaq Nordic stocks, ten days of June 2010; Ntakaris et
 al., CC BY 4.0), with the dataset paper's nine anchored folds, boosted trees and a network that
@@ -179,7 +185,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 538 Rust tests (one of them for Windows only, and two longer checks run by name) and 472 Python tests: unit, property-based, differential (the book
+- **Tests:** 552 Rust tests (one of them for Windows only, and two longer checks run by name) and 518 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
@@ -235,7 +241,7 @@ the gradient-boosted trees and the network need the extra `ml` (scikit-learn) an
 without it, and those of the FI-2010 sequence network need the extra `deep` (PyTorch). No
 test uses the network beyond the loopback address.
 
-Results on real data need the sample files of Deribit, Binance, Bybit and OKX, which are not in
+Most results on real data need the sample files of Deribit, Binance, Bybit and OKX, which are not in
 the repository: the licence of Tardis.dev does not allow redistribution, so fetch the free
 first-of-month files from there
 ([which files](docs/data-pipeline.md)). The derived statistics behind each table are in
@@ -258,8 +264,9 @@ knows the defence and adapts, [no](docs/robustness.md).
   spoofer harms the market maker without making a profit itself.
 - **The defence pays only where honest depth is informative, and a spoofer that knows it beats it.**
   In the standard market a layer split into orders of honest size mostly escapes the weights, and they
-  fail where honest orders are cancelled as fast as spoofing ones.
-- **The real data are twelve separate days, for most results of one instrument on one
+  fail where honest orders are cancelled as fast as spoofing ones. On the
+  one real exchange whose orders were studied, most live for less than a second.
+- **Most results on real data rest on twelve separate days of one instrument on one
   venue.** The market changed between the training and the test days.
 - **The exchange runs on one machine.** The consensus cluster and the Byzantine-fault-tolerant
   ordering have run over loopback TCP only. Every port accepts loopback addresses

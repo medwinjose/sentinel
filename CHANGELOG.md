@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Every finding on markets on one page, with method, interval and command (`docs/quant.md`); a test
+  compares its figures with the result files (`analysis/tests/test_findings.py`).
 - The depth weights applied to every order of a real exchange on 30 days: they foretell cancels and
   make depth less informative (`docs/order-level.md`, `docs/evidence/order-level.json`,
   `docs/figures/order-level.svg`, `sentinel_agents::order_log`, the program `order-log` and

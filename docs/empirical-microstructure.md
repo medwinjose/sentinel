@@ -141,7 +141,7 @@ mostly by several ticks at once.
 | h | test intervals | variance of the change (ticks²) | skill, micro-price | skill, weighted mid | skill, OFI |
 |---|---|---|---|---|---|
 | 1 s | 507,844 | 64.7 | 0.47 % [0.43, 0.52] | −41 % [−120, 0.8] | 0.34 % [−0.29, 0.91] |
-| 10 s | 505,846 | 767 | 0.14 % [0.12, 0.16] | −3.2 % [−9.8, 0.4] | 0.19 % [−0.34, 0.67] |
+| 10 s | 505,846 | 767 | 0.13 % [0.12, 0.15] | −3.2 % [−9.8, 0.4] | 0.19 % [−0.34, 0.67] |
 | 60 s | 495,033 | 4,787 | 0.03 % [0.03, 0.04] | −0.43 % [−1.5, 0.14] | −0.36 % [−0.80, 0.05] |
 
 - **Micro-price against the mid: better at every horizon** (MSE lower by 0.31 ticks² [0.27,
