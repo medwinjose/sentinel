@@ -91,6 +91,9 @@ fn fails_over(deferred_sync: bool) {
     let mut base = NodeConfig::new(1, vec![1]);
     base.seed = 5;
     base.deferred_sync = deferred_sync;
+    // A disk that pauses for longer than the usual timeout costs a leader its
+    // office; here only the kill may.
+    (base.election_min_ms, base.election_max_ms) = (2_000, 3_000);
     let mut nodes: Vec<Option<NetNode>> = start_cluster(&base, GatewayConfig::default(), &dirs.1)
         .unwrap()
         .into_iter()
