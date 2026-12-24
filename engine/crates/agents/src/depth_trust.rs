@@ -106,29 +106,29 @@ pub struct AnonymousSetup {
 pub const PRIOR_SECONDS: f64 = 5.0;
 pub const MEMORY_SECONDS: f64 = 300.0;
 
-const QUANTITY_CELLS: usize = 8;
-const DISTANCE_CELLS: usize = 6;
-const AGE_CELLS: usize = 4;
-const CELLS: usize = QUANTITY_CELLS * DISTANCE_CELLS * AGE_CELLS;
+pub(crate) const QUANTITY_CELLS: usize = 8;
+pub(crate) const DISTANCE_CELLS: usize = 6;
+pub(crate) const AGE_CELLS: usize = 4;
+pub(crate) const CELLS: usize = QUANTITY_CELLS * DISTANCE_CELLS * AGE_CELLS;
 
 /// Upper ends of the first age groups, in microseconds.
-const AGE_ENDS: [u64; AGE_CELLS - 1] = [500_000, 2_000_000, 8_000_000];
+pub(crate) const AGE_ENDS: [u64; AGE_CELLS - 1] = [500_000, 2_000_000, 8_000_000];
 
 /// Weights are multiples of 1 / 2²⁰, so that the last bit of `exp`, which
 /// differs between platforms, does not reach them.
 const WEIGHT_STEPS: f64 = 1_048_576.0;
 
-fn rounded(w: f64) -> f64 {
+pub(crate) fn rounded(w: f64) -> f64 {
     (w.clamp(0.0, 1.0) * WEIGHT_STEPS).round() / WEIGHT_STEPS
 }
 
 /// Groups by powers of 4: 1–3, 4–15, 16–63, …
-fn quantity_cell(quantity: u64) -> usize {
+pub(crate) fn quantity_cell(quantity: u64) -> usize {
     ((quantity.max(1).ilog2() / 2) as usize).min(QUANTITY_CELLS - 1)
 }
 
 /// Ticks behind the best price: 0 (or better), 1, 2, 3–4, 5–8, more.
-fn distance_cell(ticks: i64) -> usize {
+pub(crate) fn distance_cell(ticks: i64) -> usize {
     match ticks {
         i64::MIN..=0 => 0,
         1 => 1,
@@ -146,7 +146,7 @@ fn side_index(side: Side) -> usize {
     }
 }
 
-fn age_cell(age_us: u64) -> usize {
+pub(crate) fn age_cell(age_us: u64) -> usize {
     AGE_ENDS.iter().filter(|&&end| age_us >= end).count()
 }
 
@@ -164,9 +164,41 @@ struct Resting {
 
 /// Cancels and order-seconds of one cell, both fading.
 #[derive(Clone, Copy, Debug, Default)]
-struct Cell {
-    cancels: f64,
-    seconds: f64,
+pub(crate) struct Cell {
+    pub(crate) cancels: f64,
+    pub(crate) seconds: f64,
+}
+
+impl Cell {
+    /// The weight of an order in this cell, `usual` being H.
+    pub(crate) fn weight(&self, usual: f64, setup: &AnonymousSetup) -> f64 {
+        let k = setup.prior_seconds;
+        let rate = (self.cancels + k * usual) / (self.seconds + k);
+        rounded((-(rate - usual).max(0.0) * setup.horizon).exp())
+    }
+}
+
+/// H: the median cancel rate of the cells, each counted by its order-seconds.
+/// None until `least` order-seconds have been seen.
+pub(crate) fn median_rate(cells: &[Cell], least: f64) -> Option<f64> {
+    let mut rates: Vec<(f64, f64)> = cells
+        .iter()
+        .filter(|c| c.seconds > 0.0)
+        .map(|c| (c.cancels / c.seconds, c.seconds))
+        .collect();
+    let total: f64 = rates.iter().map(|(_, s)| s).sum();
+    if rates.is_empty() || total < least {
+        return None;
+    }
+    rates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut seen = 0.0;
+    for (rate, seconds) in &rates {
+        seen += seconds;
+        if seen >= total / 2.0 {
+            return Some(*rate);
+        }
+    }
+    rates.last().map(|(rate, _)| *rate)
 }
 
 /// The anonymous score. It sees feed messages and nothing else.
@@ -175,7 +207,7 @@ pub struct AnonymousTrust {
     resting: BTreeMap<Reference, Resting>,
     /// Number of resting orders at each price, bids and asks.
     prices: [BTreeMap<i64, usize>; 2],
-    cells: [Cell; CELLS],
+    pub(crate) cells: [Cell; CELLS],
     now_us: u64,
     /// H and whether enough has been seen to score at all; set by `advance`.
     usual_rate: Option<f64>,
@@ -308,28 +340,8 @@ impl AnonymousTrust {
         self.usual_rate = self.median_rate();
     }
 
-    /// H: the median cancel rate of the cells, each counted by its
-    /// order-seconds. None until k order-seconds have been seen.
     fn median_rate(&self) -> Option<f64> {
-        let mut rates: Vec<(f64, f64)> = self
-            .cells
-            .iter()
-            .filter(|c| c.seconds > 0.0)
-            .map(|c| (c.cancels / c.seconds, c.seconds))
-            .collect();
-        let total: f64 = rates.iter().map(|(_, s)| s).sum();
-        if rates.is_empty() || total < self.setup.prior_seconds {
-            return None;
-        }
-        rates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        let mut seen = 0.0;
-        for (rate, seconds) in &rates {
-            seen += seconds;
-            if seen >= total / 2.0 {
-                return Some(*rate);
-            }
-        }
-        rates.last().map(|(rate, _)| *rate)
+        median_rate(&self.cells, self.setup.prior_seconds)
     }
 
     /// The weight of a resting order, 1 for one it does not know.
@@ -338,9 +350,7 @@ impl AnonymousTrust {
             return 1.0;
         };
         let cell = self.cells[o.group + age_cell(self.now_us.saturating_sub(o.placed_us))];
-        let k = self.setup.prior_seconds;
-        let rate = (cell.cancels + k * usual) / (cell.seconds + k);
-        rounded((-(rate - usual).max(0.0) * self.setup.horizon).exp())
+        cell.weight(usual, &self.setup)
     }
 
     /// The orders within `ticks` of the best price of their side.
@@ -387,6 +397,15 @@ pub struct OwnerTrust {
 }
 
 impl OwnerTrust {
+    /// The number of owners it knows.
+    pub fn len(&self) -> usize {
+        self.owners.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.owners.is_empty()
+    }
+
     pub fn traded(&mut self, owner: AgentId, quantity: u64) {
         self.owners.entry(owner).or_default().0 += quantity as f64;
     }

@@ -10,6 +10,7 @@ pub mod informed_trader;
 pub mod market_maker;
 pub mod mm_metrics;
 pub mod noise_trader;
+pub mod order_log;
 pub mod sim;
 pub mod spoofer;
 pub mod stylised;
