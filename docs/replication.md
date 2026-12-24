@@ -136,7 +136,7 @@ and votes again; three runs):
   make the same mistake outvote a correct one.
 - A replica that reports a false hash is flagged and rebuilt, but nothing proves to a third party
   which replica was wrong: the messages are not signed. The Byzantine-fault-tolerant ordering
-  ([bft.md](bft.md)) signs its messages and can prove it, but runs only in simulation.
+  ([bft.md](bft.md)) signs its messages and can prove it.
 - The sequencer is a single point of failure: when it stops, ordering stops. The replicated
   sequencer of [consensus.md](consensus.md) is the alternative: each node is a gateway with its
   own log, and a new leader is elected when the leader fails. Its own state is not compared at checkpoints,

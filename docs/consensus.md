@@ -315,8 +315,8 @@ The time to answer at a fixed request rate is in
 
 - The cluster's members are fixed when it starts; there is no change of membership.
 - Nodes are assumed to fail by stopping. A node that lies is not tolerated; the separate
-  Byzantine-fault-tolerant ordering of [bft.md](bft.md) tolerates such nodes, so far in a
-  simulation only. Messages between nodes carry checksums but are not
+  Byzantine-fault-tolerant ordering of [bft.md](bft.md) tolerates such nodes and signs its
+  messages. Here messages between nodes carry checksums but are not
   authenticated, and the ports have no authentication.
 - With the disk work on the protocol thread, a node writes a snapshot only when its applied state
   equals its committed state. Its leader applies requests before they commit, so under a steady
