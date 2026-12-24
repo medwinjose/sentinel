@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Fuzz target `ordering`: the wire decoder, a replica that has already executed requests, and its
+  files (`docs/fuzzing.md`).
 - Every finding on markets on one page, with method, interval and command (`docs/quant.md`); a test
   compares its figures with the result files (`analysis/tests/test_findings.py`).
 - The depth weights applied to every order of a real exchange on 30 days: they foretell cancels and

@@ -209,13 +209,13 @@ put into the code or a specification on purpose, one at a time, to see whether a
   44 in the statistics (all caught, 33 after tests were added) ([details](order-level.md)).
 - **The page of findings.** Every row of [quant.md](quant.md) that holds a result is compared with
   the result files.
-- **Hostile input.** Seven coverage-guided fuzz targets drive the message decoders, the gateway's
-  sessions, the feed client, log recovery, the state decoder, the replication and consensus frames
-  and the metrics endpoint, and check properties besides not crashing. On the code as it was
+- **Hostile input.** Eight coverage-guided fuzz targets drive the message decoders, the gateway's
+  sessions, the feed client, log recovery, the state decoder, the replication and consensus frames,
+  the Byzantine-fault-tolerant replica with its files and the metrics endpoint, and check properties besides not crashing. On the code as it was
   they found four overflows and a decoder that accepted states no gateway writes, each fixed and
   given an ordinary test; afterwards each ran for an hour without a failure. Tests over loopback TCP check that a client that floods
-  or never reads its reports holds up nobody else. Each of 16 bugs planted for the targets was
-  found, 4 of them only after the target was improved, and each of 43 in the parsers' limits, the
+  or never reads its reports holds up nobody else. Each of 20 bugs planted for the targets was
+  found, 6 of them only after the target was improved, and each of 43 in the parsers' limits, the
   queues and the network runners made a test fail ([details](fuzzing.md)).
 - **Agents as network clients.** With every latency 0, the whole result of a run equals the
   in-process run's on 82 runs (20 seeds of each of four configurations, and the two

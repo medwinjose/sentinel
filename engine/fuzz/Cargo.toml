@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 arbitrary = { version = "1", features = ["derive"] }
 libfuzzer-sys = "0.4"
+sentinel-bft = { path = "../crates/bft" }
 sentinel-core = { path = "../crates/core" }
 sentinel-gateway = { path = "../crates/gateway" }
 
@@ -68,6 +69,13 @@ bench = false
 [[bin]]
 name = "http"
 path = "fuzz_targets/http.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ordering"
+path = "fuzz_targets/ordering.rs"
 test = false
 doc = false
 bench = false

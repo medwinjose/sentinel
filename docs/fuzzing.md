@@ -20,6 +20,7 @@ sequence numbers, and checks properties besides "does not crash".
 | `state` | The decoder of the gateway's state: a valid state with changed bytes, or any bytes | An accepted state encodes to the same bytes and the gateway built from it works |
 | `replica` | Replication and consensus frames with right checksums into the decoders and a replica | Messages encode to the same bytes; the hash a replica reports after installing a state is that state's |
 | `http` | A request head into the metrics endpoint | One complete, well-formed response, and a page only for a `GET` of a known path |
+| `ordering` | Messages, proofs, memories and log files of the Byzantine-tolerant ordering, into a new replica and into one that has executed 40 requests, as they come and signed by the replica they name | What decodes encodes to the same bytes; a replica never goes back and can go on from what it has on disk; a record written after a damaged end is read again |
 
 They need Linux and a nightly toolchain; from `engine/fuzz`:
 
@@ -33,7 +34,7 @@ does not fuzz.
 
 ## What was found
 
-On the code as it was, four of the seven targets failed within 8,000 runs, in under two minutes.
+On the code as it was, four of the first seven targets failed within 8,000 runs, in under two minutes.
 A fifth defect needed a longer run. Some of the rest came from reading the code around the parsers.
 
 | Found by | Defect | Now |
@@ -103,9 +104,15 @@ under Linux (WSL2):
 | `state` | 7,195,646 | 1,792 | 470 |
 | `replica` | 2,088,313 | 3,225 | 2,733 |
 | `http` | 176,677,472 | 168 | 38 |
+| `ordering` | 12,164,981 | 6,895 | 771 |
 
-None failed. Of the functions of the parsing modules that a target's program contains, the kept
+None failed. `ordering` was written later, with the network version of the ordering
+([bft.md](bft.md)). In its first form it found two of four bugs planted for it: its replica had
+executed nothing, so the code for replicas that lag behind was out of reach. In the form above it
+finds all four, the slowest after 52 seconds.
+
+Of the functions of the parsing modules that the first seven targets' programs contain, the kept
 inputs reach all but the ones that print values for debugging and, in the targets without
-connections, one that sends to a connection and one that reads a report's reason code. Fuzzing for an hour shows that these inputs do
-no harm, not that none does: the overflow in the risk check needed 0.4 and 0.9 million runs of the
+connections, one that sends to a connection and one that reads a report's reason code. Fuzzing for an
+hour shows that these inputs do no harm, not that none does: the overflow in the risk check needed 0.4 and 0.9 million runs of the
 two targets that found it, and the short first runs had missed it.

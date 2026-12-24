@@ -188,7 +188,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 - **Tests:** 552 Rust tests (one of them for Windows only, and two longer checks run by name) and 518 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
-- **Fuzzing:** seven coverage-guided targets for everything that reads bytes from a client, a peer
+- **Fuzzing:** eight coverage-guided targets for everything that reads bytes from a client, a peer
   or a file; what they found is fixed and has a test each ([details](docs/fuzzing.md)).
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
   divergence check, with behaviours of the book's specification replayed through the Rust code;

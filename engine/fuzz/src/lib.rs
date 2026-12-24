@@ -7,6 +7,7 @@ use sentinel_gateway::gateway::{Gateway, GatewayConfig};
 use sentinel_gateway::protocol::{content, ClientMsg, FrameBuffer, ServerMsg, MAX_FRAME};
 use sentinel_gateway::telemetry::{Page, Registry, TraceRing};
 
+pub mod bft;
 pub mod feed;
 pub mod gateway;
 pub mod log;

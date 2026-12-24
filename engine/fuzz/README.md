@@ -1,6 +1,6 @@
 # Fuzz targets
 
-Coverage-guided targets (cargo-fuzz, libFuzzer) for everything in `sentinel-gateway` that reads
+Coverage-guided targets (cargo-fuzz, libFuzzer) for everything in `sentinel-gateway` and `sentinel-bft` that reads
 bytes from a peer, a client or a file. They need Linux and a nightly toolchain, so this crate is
 not a member of the engine's workspace; CI only checks that it compiles.
 
