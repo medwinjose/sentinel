@@ -6,11 +6,12 @@ requests. This page describes an ordering protocol for 3f + 1 replicas of the ga
 keeps one order of requests while up to f of them behave arbitrarily, and that excludes a replica
 when it leaves evidence of its fault that any party can check. The protocol follows PBFT with
 signatures (Castro and Liskov, "Practical Byzantine Fault Tolerance", OSDI 1999). The code is the
-crate `engine/crates/bft` (`sentinel-bft`); it depends on `ed25519-dalek` for signatures and `sha2`
-for hashes, the only cryptographic code in the project.
+crate `engine/crates/bft` (`sentinel-bft`); it depends on `ed25519-dalek` for signatures, `sha2`
+for hashes and `getrandom` for keys, the only cryptographic code in the project.
 
-Today the replicas run only inside a seeded simulation (`sentinel_bft::sim`); there is no network
-runner, and the gateway binary does not start them.
+The same replica code runs in two places: as processes over loopback TCP with its memory on disk
+([below](#over-a-network)), and inside a seeded simulation (`sentinel_bft::sim`), where faults are
+injected by the thousand and every run repeats exactly. The gateway binary does not start it.
 
 ## How it works
 
@@ -48,7 +49,51 @@ runner, and the gateway binary does not start them.
   is cut off cannot run ahead of the others alone.
 - **Catch-up.** Replicas announce their progress every 50 ms; a replica that sees another behind
   sends it its signed headers and commits for the missing batches, the current new-view message,
-  or the stable checkpoint certificate.
+  or the stable checkpoint certificate. A replica collects single checkpoint messages for at most
+  256 sequence numbers ahead, to bound its memory; one that is further behind is sent the whole
+  certificate in one message, which it can check at once.
+
+## Over a network
+
+```
+cargo run --release -p sentinel-cluster -- byzantine --behaviour equivocating-primary
+```
+
+starts four replicas and four clients as processes on 127.0.0.1. One replica lies in the way named
+(any of the eight behaviours [below](#how-it-is-checked), or `none`), and one correct replica is
+killed after a third of the answers and started again 0.7 s later. The command then checks that
+
+- each of the 1,200 requests has a result that two replicas signed;
+- the correct replicas executed the same batch at every place;
+- every accepted result, and the final state of every correct replica, is the one these batches
+  give when a separate process applies them in order;
+- the killed replica went on from its files;
+- every correct replica excluded the one that lies, if its fault leaves evidence, and no other;
+- a separate program, given only the public keys and the proof each of them wrote to a file, names
+  the same replica.
+
+**Who is there.** Whoever accepts a connection sends 32 random bytes; the other side answers with
+its role, its number and a signature over them and the acceptor's number, so an answer cannot be
+used again or elsewhere. A client's connection takes requests of at most 1 KiB and nothing else;
+between replicas a message has at most 15 MiB. The decoder is the exact inverse of the encoding
+that is signed: whatever it accepts encodes to the same bytes, and it takes no memory for more
+items than the bytes that arrived can hold. Each connection has 64 places for input that waits, so
+a replica that floods another waits itself, and what waits to be written has the limits of the
+gateway ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
+
+**Keys** are made for each run from the operating system's random source, one file per member,
+readable by the owner only on Unix, and removed with the run's folder.
+
+**What a restarted replica must remember.** A replica that forgot what it had signed could sign the
+opposite, and would then be a faulty one. So before it says so it writes down, and waits for the
+disk: each header it accepts, with its batch; each batch it prepared, with the prepares; that it
+leaves a view, or enters one; and each exclusion with its proof. Everything else it says follows
+from these, and Ed25519 signatures are deterministic, so what it says again is the same message.
+When a checkpoint becomes stable it writes a new file with the certificate, the state and what it
+knows above it, begins an empty log and removes the older files. A record cut off at the end of the
+log was never acted on and is dropped; any other damage stops the start with an error. After a
+restart it goes on in the view it was in, a primary after the last number it gave out, and gets what
+it missed by the catch-up above.
 
 ## Evidence and exclusion
 
@@ -140,6 +185,40 @@ already agreed on the first, and excluded the faulty replica on that quorum inst
 excluded; the requests a reordering primary put out of order were skipped and executed in their
 clients' order in later batches.
 
+**Restarts.** `tests/durable.rs` and the binary `bft_restarts` run the simulation with replicas that
+keep their memory on simulated disks and stop a correct replica at every single write of a run: with
+the write lost, with it kept but nothing said yet, and with it kept and its messages sent; and all
+correct replicas at once. Every message a replica sends in all its lives is compared with what it
+sent before: no two headers, votes or checkpoints for one place, no vote in a view it had left, and
+in every view change a certificate for each commit it signed above its stable checkpoint. The other
+checks are those of the campaign.
+
+```
+cargo run --release -p sentinel-bft --bin bft_restarts -- --seeds 3
+```
+
+| The faulty replica | Runs | Writes stopped at | Failed | Ended a few batches behind | Slowest answer |
+|---|---|---|---|---|---|
+| none | 2,464 | 616 | 0 | 0 | 498 ms |
+| silent | 1,792 | 448 | 0 | 0 | 1,256 ms |
+| equivocates as primary | 1,956 | 489 | 0 | 0 | 552 ms |
+| forges a request | 1,928 | 482 | 0 | 0 | 555 ms |
+| embeds a forged message | 2,024 | 506 | 0 | 0 | 523 ms |
+| corrupts its state | 2,076 | 519 | 0 | 2 | 785 ms |
+| sends a bad new view | 1,716 | 429 | 0 | 105 | 2,550 ms |
+| reorders requests | 3,332 | 833 | 0 | 0 | 810 ms |
+| signs conflicting checkpoints | 2,080 | 520 | 0 | 0 | 812 ms |
+
+In all 19,395 runs with 4 replicas (these, and one run without a stop for each behaviour and seed)
+every request was answered, no two correct replicas executed different batches, no replica
+contradicted what it had said in an earlier life and no correct one was excluded. The replicas that
+ended behind are the case described under Limits: nothing they hold is wrong.
+
+`tests/net.rs` runs four replicas in one process over TCP: all stopped and started again; a liar
+excluded while a correct replica is away; connections that answer with another key, an old answer,
+an answer meant for another replica or a role they do not have; and frames that are too long or that
+their sender may not send.
+
 **Planted bugs.** Each of 11 bugs planted in the protocol made a test fail: a batch prepared with
 2f − 1 prepares; commits from one replica counted more than once; replicas' signatures not
 checked; clients' signatures not checked; view changes without their prepared certificates; a
@@ -147,9 +226,32 @@ new view whose proposals are not compared in number, or not recomputed at all; b
 out of sequence order; a checkpoint hash that leaves out the reply table; a checkpoint-minority
 proof without a quorum; and conflicting headers accepted for two different slots.
 
+In the network version 39 more were planted: in the wire decoder, the store, what is written before
+it is said, the restart, the admission of connections, the state transfer and the queues. A test
+failed for 37 of them, for 9 only after tests had been added. The other two change nothing that can
+be seen, because a second check guards the same case: a limit on the number of items, behind which
+the frame's own length limits them, and the rule that an older certificate does not replace a newer
+one.
+
 ## Measurements
 
-`bft_bench` (from `engine/`) runs the BFT simulation and, for comparison, the simulation of the
+**Over a network.** Replicas and clients on one laptop over loopback TCP, every record on the one
+disk they share before it is said, the same orders on both sides, medians:
+
+```
+cargo run --release -p sentinel-bft --bin bft_bench -- network --runs 3 --requests 3000
+cargo run --release -p sentinel-gateway --bin consensus_bench -- throughput --nodes 3 --policy always
+```
+
+| Tolerates one node that | Nodes | Requests per second, 4 clients with 16 out each | Time to an answer (99th percentile) | One request at a time |
+|---|---|---|---|---|
+| lies | 4 | 2,087 (6 runs, 1,999 to 2,104) | 23 ms (51 to 300 ms) | 116 per second, 6 ms |
+| stops | 3 | 15,133 (3 runs, 15,073 to 15,137) | 4.2 ms (5.6 to 6.0 ms) | 438 per second, 2.1 ms |
+
+Tolerating a lie costs about seven times the throughput here. What takes the time was not measured
+over the network; the simulation below shows the messages and signatures it needs.
+
+**In simulation.** `bft_bench` (from `engine/`) runs the BFT simulation and, for comparison, the simulation of the
 crash-tolerant sequencer of [consensus.md](consensus.md), each with the same load (four clients,
 150 requests each, at most four outstanding per client), no faults and a fixed network delay of
 5 ms:
@@ -188,13 +290,17 @@ expire.
 
 ## Limits
 
-- The replicas run only inside the seeded simulation, on one thread: there is no network runner,
-  the gateway binary does not start them, and the messages have a canonical encoding for signing
-  and counting but no decoder from the wire.
-- Replicas keep their state in memory only. A replica that crashes counts as one of the f faulty
-  ones; there is no recovery of a replica from its own disk.
-- Members and keys are fixed when the replicas start. In the simulation every key is derived from
-  the run's seed, so the keys are not secret.
+- The replicas have run on one machine only, on loopback ports, and refuse any other address.
+  Messages are signed, not encrypted.
+- While a replica is stopped it counts as one of the f faulty ones. With four replicas, one that
+  lies and is excluded and one that is stopped, nothing is ordered until the stopped one is back.
+- A state of more than 15 MiB is not sent, so a replica that needs one cannot catch up. The states
+  here have 30 to 90 KB, because clients confirm their reports.
+- A correct replica that misses the last batches of a view while another is excluded gets them at
+  the next view change or checkpoint, not before: too few replicas are left to commit them again.
+  Without further requests it stays a few batches behind.
+- Members and keys are fixed when the replicas start; there is no way to replace a key.
+  In the simulation every key is derived from the run's seed, so those keys are not secret.
 - Faults that leave no evidence are tolerated but not excluded: silence, delaying requests,
   proposing a client's requests out of order in one consistent proposal, and telling different
   stories to different replicas where no correct replica receives both.

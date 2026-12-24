@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The Byzantine-fault-tolerant ordering as processes over loopback TCP (`sentinel_bft::net`): a wire
+  decoder with one encoding for each message, connections that prove their key, keys from the
+  operating system, and clients that accept f + 1 matching signed answers. `bft_bench network` compares
+  it with the crash-tolerant cluster (`docs/bft.md`).
+- Its replicas keep votes, certificates, checkpoints and state on disk and write each before they
+  say it, so that one that restarts cannot contradict itself. `bft_restarts` stops them at every
+  single write of a simulated run.
+- `sentinel-cluster byzantine`: four replicas as processes, one of which lies, a correct one killed
+  and restarted, and the evidence against the liar checked from the public keys alone
+  (`docs/cluster.md`, a CI step).
 - `long_run`: one gateway over millions of requests, with the largest heap, snapshot and files on
   disk in each tenth of the run (`docs/durability.md`).
 - A client confirms the reports it has stored, and the server forgets them (request `Confirm`,
@@ -440,6 +450,9 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- A replica of the Byzantine-tolerant ordering that was more than four checkpoint windows behind
+  never caught up, because it dropped the checkpoints that could have told it so. The others now
+  send it the signed checkpoints that prove the present one.
 - On Windows, a virus scanner that had one of its files open for a moment could stop a gateway or a
   node ("access is denied"); such a file is now waited for, up to two seconds.
 - A leader removed a full log segment even while a follower that was a moment behind still needed

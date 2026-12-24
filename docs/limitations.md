@@ -153,9 +153,12 @@ criteria. The [README](../README.md#limitations) has the short version.
 - The market-data feed has no authentication, sends one level message per level per request
   rather than every change, and does not resend trades lost in a gap that a snapshot closes. A
   subscriber too slow for the load recovers but falls behind again.
-- The Byzantine-fault-tolerant ordering runs only inside a seeded simulation on one thread, with
-  replicas in memory, fixed members and keys derived from the run's seed. Faults that leave no
-  evidence (silence, delay, a consistent reordering) are tolerated but not excluded. In the
+- The Byzantine-fault-tolerant ordering has run on one machine only, over loopback, with four
+  replicas; seven were run in simulation. Its members and keys are fixed, a state above 15 MiB
+  cannot be sent to a replica that fell behind, and with one replica excluded and another stopped
+  nothing is ordered until the stopped one returns. Faults that leave no evidence (silence, delay, a
+  consistent reordering) are tolerated but not excluded. Over loopback it answered about 2,100
+  requests per second against 15,100 of the crash-tolerant cluster. In the
   simulation it sent about 6 to 10 times as many messages between replicas per request as the
   crash-tolerant sequencer and needed about 190 to 360 times its processor time, mostly
   signature checks ([details](bft.md#measurements)).

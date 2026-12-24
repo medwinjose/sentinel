@@ -150,7 +150,13 @@ put into the code or a specification on purpose, one at a time, to see whether a
   reference applying the agreed batches, every client result was correct and every request was
   answered; every replica whose fault left evidence was excluded by every correct replica on a
   proof that checks, and no correct replica was excluded. Each of 11 bugs planted in the protocol
-  made a test fail ([details](bft.md)).
+  made a test fail. With replicas that keep their memory on disk, a correct replica, or all of them,
+  was stopped at every single write in 19,395 further runs: no replica contradicted an earlier life
+  and every request was answered. Over loopback TCP, tests cover restarts, a liar excluded while a
+  correct replica is away, and connections that prove another key, replay an answer or claim a role
+  they do not have; a scenario runs four replicas as processes of which one lies. Of 39 bugs planted
+  in the network version tests caught 37, 9 of them after tests were added; two change nothing that
+  can be seen ([details](bft.md)).
 - **Backtester.** Its replay of the 12 days of Deribit data gives the same best bid and ask,
   segments and aggressive-order events as the Python pipeline, row by row, and so does every one
   of 24 generated days. Each fill rule has a test with fills computed by hand; on 1,000 random
