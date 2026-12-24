@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 522 Rust tests (one of them for Windows only, and two longer checks run by name) and 472 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 552 Rust tests (one of them for Windows only, and two longer checks run by name) and 516 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -201,6 +201,12 @@ put into the code or a specification on purpose, one at a time, to see whether a
   synthetic files whose derivative feature shows the next move a target from the input's own
   sample leaks while the gapped one does not; each of 30 bugs planted there made a test fail
   ([details](fi2010-benchmark.md)).
+- **Real orders.** The faster form of the depth score used on them equals the published one within
+  1e-9 on random streams, a small day is counted by hand, and the book rebuilt by separate code from
+  the raw records gives the same best prices, depth and imbalance in 21,600 looks at six days; three
+  hours of each of two days give the same bytes on Windows and Linux. Each of 52 bugs was planted in
+  the replay (49 caught, 8 of them only after tests were added; 3 change nothing visible) and each of
+  44 in the statistics (all caught, 33 after tests were added) ([details](order-level.md)).
 - **Hostile input.** Seven coverage-guided fuzz targets drive the message decoders, the gateway's
   sessions, the feed client, log recovery, the state decoder, the replication and consensus frames
   and the metrics endpoint, and check properties besides not crashing. On the code as it was

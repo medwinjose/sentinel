@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- The depth weights applied to every order of a real exchange on 30 days: they foretell cancels and
+  make depth less informative (`docs/order-level.md`, `docs/evidence/order-level.json`,
+  `docs/figures/order-level.svg`, `sentinel_agents::order_log`, the program `order-log` and
+  `sentinel_analysis.empirical.order_level`).
 - The Byzantine-fault-tolerant ordering as processes over loopback TCP (`sentinel_bft::net`): a wire
   decoder with one encoding for each message, connections that prove their key, keys from the
   operating system, and clients that accept f + 1 matching signed answers. `bft_bench network` compares

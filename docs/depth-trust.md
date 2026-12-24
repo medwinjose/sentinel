@@ -154,3 +154,6 @@ threads. The options of `depth-trust` are listed at the top of
 - If most orders at rest are spoofing orders, their cancel rate becomes the usual one.
 - The market is not calibrated to data, and the spoofer does not adapt to the defence here. One that
   does takes the gain away: [robustness.md](robustness.md).
+- On the orders of a real exchange, where most quotes near the best price live for less than a second,
+  the same settings discount three quarters of the depth and make it less informative:
+  [order-level.md](order-level.md).

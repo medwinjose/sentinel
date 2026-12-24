@@ -25,6 +25,11 @@ criteria. The [README](../README.md#limitations) has the short version.
   split layer keeps a mean weight of 0.59 on pilot seeds; and in the market whose honest orders
   live 0.59 s on average, as in the exchange data, layers are trusted more than honest orders
   ([depth-trust.md](depth-trust.md)).
+- On the orders of a real exchange (one instrument, 30 days) the weights as tuned in the simulator
+  remove 76 % of the depth near the best price, and the rest says less about the next price change
+  on every day. The data hold no partial fills, have holes that were left out, and say nothing of
+  what any order was meant for. What the weights would do to a market maker's result there is not
+  known ([order-level.md](order-level.md)).
 - As a detector the anonymous score misses most orders of a layer split into 25 (13.9 % flagged)
   and of a spoofer that acts a quarter as often (20.9 %); layers as small as honest orders are
   flagged together with 43.5 % of the honest ones. At first sight 60 % of honest orders have a
