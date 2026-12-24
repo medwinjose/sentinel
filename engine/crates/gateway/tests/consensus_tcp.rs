@@ -58,6 +58,21 @@ fn order(i: u64) -> Request {
     }
 }
 
+/// The leader once it has stayed for a second. A disk that pauses while the
+/// first votes are written can give way to a second election.
+fn settled_leader(nodes: &[&NetNode]) -> usize {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        let leader = wait_for_leader(nodes, 0, LIMIT).expect("a leader");
+        let term = nodes[leader].status().term;
+        std::thread::sleep(Duration::from_secs(1));
+        if nodes.iter().all(|n| n.status().term == term) {
+            return leader;
+        }
+        assert!(Instant::now() < deadline, "no leader stays");
+    }
+}
+
 /// Waits for the answer (acknowledgement or reject) to order `id`.
 fn answered(c: &mut Client, id: u64) {
     let deadline = Instant::now() + LIMIT;
@@ -160,7 +175,7 @@ fn a_client_that_never_reads_does_not_stop_the_leader() {
     base.deferred_sync = true;
     let nodes = start_cluster(&base, GatewayConfig::default(), &dirs.1).unwrap();
     let refs: Vec<&NetNode> = nodes.iter().collect();
-    let l = wait_for_leader(&refs, 0, LIMIT).expect("a leader");
+    let l = settled_leader(&refs);
     let mut c = Client::connect(refs[l].order_addr, 7, 20_000).unwrap();
     let unread = send_unread(refs[l].order_addr.port(), 8);
     let started = Instant::now();
@@ -187,7 +202,7 @@ fn a_client_is_slowed_to_the_pace_of_the_commits() {
     base.deferred_sync = true;
     let mut nodes = start_cluster(&base, GatewayConfig::default(), &dirs.1).unwrap();
     let refs: Vec<&NetNode> = nodes.iter().collect();
-    let l = wait_for_leader(&refs, 0, LIMIT).expect("a leader");
+    let l = settled_leader(&refs);
     let leader = nodes.remove(l);
     for n in nodes {
         n.kill();
