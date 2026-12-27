@@ -4,8 +4,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use sentinel_agents::costly_evidence::{LossWidth, LossWidthSetup, SpreadTable, SpreadTableSetup};
+use sentinel_core::order::Side as BookSide;
+
 use crate::sim::{OrderId, OrderKind, Orders, Report, Side, Strategy, View};
-use crate::tardis::TradeRow;
+use crate::tardis::{TakerSide, TradeRow};
 
 /// Places no orders.
 pub struct Idle;
@@ -139,6 +142,7 @@ pub struct QuoteParams {
 /// h and w follow from their inputs. Quotes are post-only and kept at or behind the touch.
 pub struct Quoter {
     pub p: QuoteParams,
+    learning: Option<Learning>,
     position: i64,
     bid: Option<Quote>,
     ask: Option<Quote>,
@@ -151,11 +155,18 @@ impl Quoter {
     pub fn new(p: QuoteParams) -> Quoter {
         Quoter {
             p,
+            learning: None,
             position: 0,
             bid: None,
             ask: None,
             live: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// Lets it set its distances by its own fills, the trades it sees, or both.
+    pub fn learning(mut self, setup: LearningSetup) -> Quoter {
+        self.learning = Some(Learning::new(setup));
+        self
     }
 
     /// Fair value in `price2` units from the touch (bid, bid size, ask, ask size).
@@ -172,8 +183,14 @@ impl Quoter {
     pub fn prices(&self, bp: i64, bq: i64, ap: i64, aq: i64) -> (i64, i64) {
         let f = self.fair(bp, bq, ap, aq);
         let q = self.position as f64 / self.p.qty as f64;
-        let bid = (f - (self.p.half_spread + q * self.p.skew)).floor() as i64;
-        let ask = (f + (self.p.half_spread - q * self.p.skew)).ceil() as i64;
+        let (mut below, mut above) = (self.p.half_spread, self.p.half_spread);
+        if let Some(l) = &self.learning {
+            let half = l.half_spread.map_or(self.p.half_spread, |h| h as f64);
+            below = half + l.wider(BookSide::Bid);
+            above = half + l.wider(BookSide::Ask);
+        }
+        let bid = (f - (below + q * self.p.skew)).floor() as i64;
+        let ask = (f + (above - q * self.p.skew)).ceil() as i64;
         (bid.min(bp), ask.max(ap))
     }
 
@@ -182,14 +199,126 @@ impl Quoter {
     }
 }
 
+/// How a [`Quoter`] sets its distances by what trades did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LearningSetup {
+    /// Widens each side by the losses of its own fills.
+    pub width: Option<LossWidthSetup>,
+    /// Takes the half-spread that would have earned most from the trades seen.
+    pub table: Option<SpreadTableSetup>,
+}
+
+/// Time between two refreshes, µs: ten a second, as in the simulator.
+const REFRESH_US: i64 = 100_000;
+
+struct Learning {
+    width: Option<LossWidth>,
+    table: Option<SpreadTable>,
+    half_spread: Option<usize>,
+    /// The last mid seen, in `price2` units.
+    level: Option<f64>,
+    /// The next refresh: its time and its number.
+    next: Option<(i64, u64)>,
+    /// The incoming order whose trades are arriving: exchange time, whether
+    /// it buys, the farthest price, and the level before it.
+    incoming: Option<(i64, bool, f64, f64)>,
+}
+
+impl Learning {
+    fn new(setup: LearningSetup) -> Learning {
+        Learning {
+            width: setup.width.map(LossWidth::new),
+            table: setup.table.map(SpreadTable::new),
+            half_spread: setup.table.map(|_| 1),
+            level: None,
+            next: None,
+            incoming: None,
+        }
+    }
+
+    fn wider(&self, side: BookSide) -> f64 {
+        self.width.as_ref().map_or(0.0, |w| w.width(side))
+    }
+
+    fn may_quote(&self, side: Side) -> bool {
+        self.width.as_ref().is_none_or(|w| w.may_quote(named(side)))
+    }
+
+    fn end_of_order(&mut self) {
+        let number = self.next.map_or(0, |n| n.1);
+        if let (Some((_, buy, price, level)), Some(t)) = (self.incoming.take(), &mut self.table) {
+            t.on_order(buy, price, level, number);
+        }
+    }
+
+    /// Every refresh that was due by `now`, at the level that stood then.
+    fn advance(&mut self, now: i64) {
+        let Some(level) = self.level else { return };
+        let (mut at, mut number) = self.next.unwrap_or((now, 0));
+        while at <= now {
+            self.next = Some((at, number));
+            self.end_of_order();
+            if let Some(w) = &mut self.width {
+                w.refresh(number, level);
+            }
+            if let Some(t) = &mut self.table {
+                self.half_spread = Some(t.refresh(number, level));
+            }
+            at += REFRESH_US;
+            number += 1;
+        }
+        self.next = Some((at, number));
+    }
+
+    fn on_trade(&mut self, trade: &TradeRow) {
+        let (Some(price2), Some(level)) = (trade.price2, self.level) else {
+            return;
+        };
+        let (buy, price) = (trade.side == TakerSide::Buy, price2 as f64);
+        match &mut self.incoming {
+            Some((ts, b, far, _)) if *ts == trade.ts && *b == buy => {
+                *far = if buy { far.max(price) } else { far.min(price) };
+            }
+            _ => {
+                self.end_of_order();
+                self.incoming = Some((trade.ts, buy, price, level));
+            }
+        }
+    }
+
+    fn on_fill(&mut self, side: Side, price2: i64) {
+        let number = self.next.map_or(0, |n| n.1);
+        if let Some(w) = &mut self.width {
+            w.on_fill(named(side), price2, number);
+        }
+    }
+}
+
+fn named(side: Side) -> BookSide {
+    match side {
+        Side::Buy => BookSide::Bid,
+        Side::Sell => BookSide::Ask,
+    }
+}
+
 impl Strategy for Quoter {
-    fn on_book(&mut self, _now: i64, view: &View<'_>, out: &mut Orders) {
+    fn on_book(&mut self, now: i64, view: &View<'_>, out: &mut Orders) {
         let (bp, bq, ap, aq) = view.top;
         let two_sided = bp > 0 && ap > 0 && bp < ap;
+        if let Some(l) = &mut self.learning {
+            l.advance(now);
+            if two_sided {
+                l.level = Some((bp + ap) as f64 / 2.0);
+            }
+        }
         let limit = self.p.max_lots * self.p.qty;
         let (want_bid, want_ask) = if two_sided {
             let (b, a) = self.prices(bp, bq, ap, aq);
-            (Some(b).filter(|b| *b > 0), Some(a))
+            let open = |s| self.learning.as_ref().is_none_or(|l| l.may_quote(s));
+            (
+                (b > 0 && open(Side::Buy)).then_some(b),
+                open(Side::Sell).then_some(a),
+            )
         } else {
             (None, None)
         };
@@ -234,9 +363,27 @@ impl Strategy for Quoter {
         }
     }
 
+    fn on_trade(&mut self, now: i64, trade: &TradeRow, _out: &mut Orders) {
+        if let Some(l) = &mut self.learning {
+            l.advance(now);
+            l.on_trade(trade);
+        }
+    }
+
     fn on_report(&mut self, _now: i64, report: &Report, _out: &mut Orders) {
         match *report {
-            Report::Fill { id, side, qty, .. } => {
+            Report::Fill {
+                id,
+                side,
+                qty,
+                price2,
+                ..
+            } => {
+                // An order counts once, at its first fill.
+                let whole = self.live.get(&id).is_some_and(|(_, l)| *l == self.p.qty);
+                if let Some(l) = self.learning.as_mut().filter(|_| whole) {
+                    l.on_fill(side, price2);
+                }
                 self.position += match side {
                     Side::Buy => qty,
                     Side::Sell => -qty,

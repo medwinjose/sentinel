@@ -9,6 +9,8 @@
 //!                            [--attribution-horizon-us 1000000]
 //!                            [--strategy join-touch|quote|idle] [--half-spread-ticks X]
 //!                            [--skew-ticks X] [--beta X] [--max-lots N]
+//!                            [--width-step X] [--width-fade X] [--width-open N]
+//!                            [--width-limit X] [--table-memory S]
 //! sentinel-backtest matching --l2 FILE --trades FILE [--windows-ms 0,1,5,10]
 //! sentinel-backtest execute  --l2 FILE --trades FILE --plan FILE [--lead-us 5000000]
 //!                            [--models ...] [--latencies-us ...] [--window-us N]
@@ -21,6 +23,12 @@
 //! parent order and configuration). A plan line of `execute` is
 //! `LABEL buy|sell post|cross|lean:THETA START_US SLOT_US Q1,Q2,...`; the lines of a label run
 //! one after another in one simulated exchange and must be in time order.
+//!
+//! With `--width-step` the `quote` strategy widens a side by X ticks per tick its fills lost
+//! 5 s later; the width falls by `--width-fade` ticks a second, a side is not quoted with
+//! `--width-open` fills not yet judged or above `--width-limit` ticks of width. With
+//! `--table-memory` its half-spread is the one that would have earned most from the trades of
+//! about the last S seconds.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -28,11 +36,12 @@ use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use sentinel_agents::costly_evidence::{LossWidthSetup, SpreadTableSetup};
 use sentinel_backtest::book::{AggressiveEvent, TopRow};
 use sentinel_backtest::depth::{self, DepthSampler};
 use sentinel_backtest::exec::{Child, DepthProbe, Executor, Outcome, Parent};
 use sentinel_backtest::sim::{CancelModel, Contract, Side, SimConfig, Simulator};
-use sentinel_backtest::strategy::{Idle, JoinTouch, QuoteParams, Quoter};
+use sentinel_backtest::strategy::{Idle, JoinTouch, LearningSetup, QuoteParams, Quoter};
 use sentinel_backtest::tardis::{L2Reader, Merged, Source, TradeReader};
 use sentinel_backtest::Driver;
 
@@ -275,6 +284,51 @@ fn metric_fields(s: &mut Simulator) -> String {
     out
 }
 
+const NOTHING: LearningSetup = LearningSetup {
+    width: None,
+    table: None,
+};
+/// Refreshes a second, and those after which a fill or a trade is judged.
+const REFRESHES: f64 = 10.0;
+const HORIZON: u64 = 50;
+
+/// What the `quote` strategy learns from trades, by the options.
+fn learning(a: &Args) -> Res<LearningSetup> {
+    let mut setup = NOTHING;
+    if a.get("width-step").is_some() {
+        let w = LossWidthSetup {
+            step: a.float("width-step", 0.0)?,
+            target: 0.0,
+            fade: a.float("width-fade", 0.02)? / REFRESHES,
+            max_open: a.int("width-open", 10)?.max(0) as usize,
+            widest: a.float("width-limit", 100.0)?,
+            horizon: HORIZON,
+        };
+        let usable = |x: f64| x.is_finite() && x >= 0.0;
+        if !usable(w.step) || !usable(w.fade) || !usable(w.widest) || w.max_open == 0 {
+            return Err("the width options must be at least 0 and --width-open above 0".into());
+        }
+        setup.width = Some(w);
+    } else if ["width-fade", "width-open", "width-limit"]
+        .iter()
+        .any(|k| a.get(k).is_some())
+    {
+        return Err("--width-fade, --width-open and --width-limit need --width-step".into());
+    }
+    if a.get("table-memory").is_some() {
+        let seconds = a.float("table-memory", 0.0)?;
+        if !(seconds.is_finite() && seconds > 0.0) {
+            return Err("--table-memory must be above 0".into());
+        }
+        setup.table = Some(SpreadTableSetup {
+            memory: seconds * REFRESHES,
+            least: 5.0,
+            horizon: HORIZON,
+        });
+    }
+    Ok(setup)
+}
+
 fn cmd_run(a: &Args) -> Res<()> {
     a.check_known(&[
         "l2",
@@ -292,6 +346,11 @@ fn cmd_run(a: &Args) -> Res<()> {
         "skew-ticks",
         "beta",
         "max-lots",
+        "width-step",
+        "width-fade",
+        "width-open",
+        "width-limit",
+        "table-memory",
         "horizons-us",
         "attribution-horizon-us",
     ])?;
@@ -331,11 +390,22 @@ fn cmd_run(a: &Args) -> Res<()> {
     {
         return Err("--qty and --max-lots must be positive, the quote parameters finite".into());
     }
+    let learning = learning(a)?;
     let strategy_fields = if strategy == "quote" {
-        format!(
+        let mut fields = format!(
             " half_spread_ticks={} skew_ticks={} beta={} max_lots={}",
             quote.half_spread, quote.skew, quote.beta, quote.max_lots
-        )
+        );
+        if let Some(w) = learning.width {
+            fields += &format!(
+                " width_step={} width_fade={} width_open={} width_limit={}",
+                w.step, w.fade, w.max_open, w.widest
+            );
+        }
+        if let Some(t) = learning.table {
+            fields += &format!(" table_memory_s={}", t.memory / REFRESHES);
+        }
+        fields
     } else {
         String::new()
     };
@@ -354,7 +424,8 @@ fn cmd_run(a: &Args) -> Res<()> {
             };
             let strat: Box<dyn sentinel_backtest::sim::Strategy> = match strategy.as_str() {
                 "join-touch" => Box::new(JoinTouch::new(qty, max_position)),
-                "quote" => Box::new(Quoter::new(quote)),
+                "quote" if learning == NOTHING => Box::new(Quoter::new(quote)),
+                "quote" => Box::new(Quoter::new(quote).learning(learning)),
                 "idle" => Box::new(Idle),
                 s => return Err(format!("unknown strategy {s:?}")),
             };

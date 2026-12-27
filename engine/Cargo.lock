@@ -805,6 +805,8 @@ name = "sentinel-backtest"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "sentinel-agents",
+ "sentinel-core",
  "sentinel-metrics",
 ]
 

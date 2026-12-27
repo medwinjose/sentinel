@@ -1,11 +1,13 @@
 //! The inventory-linear quoter with hand-computed prices. Prices are half-units of the
 //! 0.5 USD grid, so one tick is one unit (200 = 100.0 USD).
 
+use sentinel_agents::costly_evidence::{LossWidthSetup, SpreadTableSetup};
 use sentinel_backtest::book::LevelBook;
 use sentinel_backtest::sim::{
     Action, CancelReason, OrderKind, Orders, Report, Side, Strategy, View,
 };
-use sentinel_backtest::strategy::{QuoteParams, Quoter};
+use sentinel_backtest::strategy::{LearningSetup, QuoteParams, Quoter};
+use sentinel_backtest::tardis::{TakerSide, TradeRow};
 
 fn params(half_spread: f64, skew: f64, beta: f64, max_lots: i64) -> QuoteParams {
     QuoteParams {
@@ -36,13 +38,17 @@ impl H {
 
     /// Calls `on_book` with the given touch and returns the actions it sent.
     fn book(&mut self, top: (i64, i64, i64, i64)) -> Vec<Action> {
+        self.book_at(0, top)
+    }
+
+    fn book_at(&mut self, ms: i64, top: (i64, i64, i64, i64)) -> Vec<Action> {
         let lb = LevelBook::default();
         let view = View {
             top,
             book: &lb,
             segment: 0,
         };
-        self.q.on_book(0, &view, &mut self.out);
+        self.q.on_book(ms * 1_000, &view, &mut self.out);
         let new = self.out.actions()[self.seen..].to_vec();
         self.seen = self.out.actions().len();
         new
@@ -53,11 +59,28 @@ impl H {
         self.seen = self.out.actions().len();
     }
 
+    fn trade(&mut self, ms: i64, side: TakerSide, price2: i64) {
+        let row = TradeRow {
+            local_ts: ms * 1_000,
+            ts: ms * 1_000,
+            id: 0,
+            side,
+            price2: Some(price2),
+            price_e2: price2 * 50,
+            amount: 100,
+        };
+        self.q.on_trade(ms * 1_000, &row, &mut self.out);
+    }
+
     fn fill(&mut self, id: u64, side: Side, qty: i64) {
+        self.fill_at(id, side, 200, qty);
+    }
+
+    fn fill_at(&mut self, id: u64, side: Side, price2: i64, qty: i64) {
         self.report(Report::Fill {
             id,
             side,
-            price2: 200,
+            price2,
             qty,
             maker: true,
             local_ts: 0,
@@ -177,4 +200,97 @@ fn an_unchanged_price_sends_nothing() {
     let mut q = H::new(params(1.0, 0.0, 0.0, 10));
     q.book((200, 100, 202, 100));
     assert!(q.book((200, 50, 202, 70)).is_empty());
+}
+
+const TOUCH: (i64, i64, i64, i64) = (200, 100, 202, 100);
+
+fn learning(p: QuoteParams, setup: LearningSetup) -> H {
+    let mut h = H::new(p);
+    h.q = Quoter::new(p).learning(setup);
+    h
+}
+
+/// Judged after five refreshes, half a second.
+fn widening(max_open: usize) -> LearningSetup {
+    LearningSetup {
+        width: Some(LossWidthSetup {
+            step: 0.5,
+            target: 0.0,
+            fade: 0.0,
+            max_open,
+            widest: 100.0,
+            horizon: 5,
+        }),
+        table: None,
+    }
+}
+
+/// The bid is filled at 199 between refreshes 0 and 1. It is judged at refresh
+/// 6, at 0.7 s, when the mid is 181: 18 ticks lost, so the bid stands 9 further.
+#[test]
+fn a_side_that_lost_stands_further_away() {
+    let mut q = learning(params(1.5, 0.0, 0.0, 10), widening(1));
+    q.book_at(0, TOUCH);
+    let a = q.book_at(100, TOUCH);
+    assert!(a.is_empty());
+    q.fill_at(1, Side::Buy, 199, 100);
+    // No second bid while the first fill is not judged.
+    assert!(q.book_at(160, TOUCH).is_empty());
+    let a = q.book_at(600, (180, 100, 182, 100));
+    assert_eq!(placed(&a), vec![(Side::Sell, 183)]);
+    let a = q.book_at(700, (180, 100, 182, 100));
+    assert_eq!(placed(&a), vec![(Side::Buy, 170)]);
+}
+
+/// The same for the ask: sold at 203, judged when the mid is 221.
+#[test]
+fn an_ask_that_lost_stands_further_away() {
+    let mut q = learning(params(1.5, 0.0, 0.0, 10), widening(1));
+    let a = q.book_at(0, TOUCH);
+    q.book_at(100, TOUCH);
+    q.fill_at(ids(&a, Side::Sell)[0], Side::Sell, 203, 100);
+    let a = q.book_at(600, (220, 100, 222, 100));
+    assert_eq!(placed(&a), vec![(Side::Buy, 219)]);
+    let a = q.book_at(700, (220, 100, 222, 100));
+    assert_eq!(placed(&a), vec![(Side::Sell, 232)]);
+}
+
+/// Two parts of one order are one fill: a side with room for two goes on.
+#[test]
+fn an_order_filled_in_parts_counts_once() {
+    let mut q = learning(params(1.5, 0.0, 0.0, 10), widening(2));
+    q.book_at(0, TOUCH);
+    q.fill_at(1, Side::Buy, 199, 40);
+    q.fill_at(1, Side::Buy, 199, 60);
+    let a = q.book_at(10, TOUCH);
+    assert_eq!(placed(&a), vec![(Side::Buy, 199)]);
+    // Its fill is the second one open.
+    q.fill_at(ids(&a, Side::Buy)[0], Side::Buy, 199, 100);
+    assert!(q.book_at(20, TOUCH).is_empty());
+}
+
+/// An order buys up to 5 ticks from the mid through two prices, another sells
+/// 2 away; the price stays. A quote 5 away would have earned 5, one 2 away
+/// twice 2.
+#[test]
+fn the_half_spread_is_the_one_that_would_have_paid_most() {
+    let table = Some(SpreadTableSetup {
+        memory: 1e9,
+        least: 1.0,
+        horizon: 5,
+    });
+    let mut q = learning(
+        params(99.0, 0.0, 0.0, 10),
+        LearningSetup { width: None, table },
+    );
+    // One tick until it has seen something.
+    let a = q.book_at(0, TOUCH);
+    assert_eq!(placed(&a), vec![(Side::Buy, 200), (Side::Sell, 202)]);
+    q.book_at(100, TOUCH);
+    q.trade(150, TakerSide::Buy, 203);
+    q.trade(150, TakerSide::Buy, 206);
+    q.trade(150, TakerSide::Sell, 199);
+    assert!(q.book_at(699, TOUCH).is_empty());
+    let a = q.book_at(700, TOUCH);
+    assert_eq!(placed(&a), vec![(Side::Buy, 196), (Side::Sell, 206)]);
 }

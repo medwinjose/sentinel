@@ -4,7 +4,7 @@ The backtester replays licensed level-2 market data and lets a strategy place an
 against it. Level-2 data gives the size at each price, not the individual orders behind it, so
 where an order of the strategy would stand in a queue is not in the data: it is estimated by a
 stated queue-position model. The code is the crate `sentinel-backtest`
-(`engine/crates/backtest/`), standard library only.
+(`engine/crates/backtest/`). It uses no library from outside this project.
 
 ## What it does
 
