@@ -1,4 +1,5 @@
 use crate::action::{micros, AgentAction, IMBALANCE_TICKS};
+use crate::costly_evidence::{Depth, DepthLean, LossWidth, SpreadTable};
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{order_id, AgentId, Order, Side};
 
@@ -74,8 +75,13 @@ pub const QUOTE_DISTANCE_BUCKETS: usize = 101;
 /// Fernandez-Tapia (2013).
 ///
 /// At each refresh the market maker cancels both of its previous quotes and places
-/// a new bid and ask of size one, all at that one event time. A quote whose price would be
-/// zero or below is not placed. It stops quoting at the session end.
+/// a new bid and ask of size one (or [`set_quantity`](Self::set_quantity)), all at that one
+/// event time. A quote whose price would be zero or below is not placed. It stops quoting at
+/// the session end.
+///
+/// It can also learn from trades ([`crate::costly_evidence`]): widen each quote by its own
+/// losses, lean on depth as far as depth foretold the price, and choose its half-spread by
+/// what each distance would have earned.
 pub struct AvellanedaStoikovMM {
     gamma: f64,
     kappa: f64,
@@ -107,6 +113,19 @@ pub struct AvellanedaStoikovMM {
     /// Cash in ticks × lots.
     cash: f64,
 
+    /// Lots per quote.
+    quantity: u64,
+    /// Ticks added to the half-spread on both sides, whatever happens.
+    extra_width: f64,
+    loss_width: Option<LossWidth>,
+    depth_lean: Option<DepthLean>,
+    spread_table: Option<SpreadTable>,
+    /// Number of the next refresh.
+    next_refresh: u64,
+    /// The trades of the event in progress: whether a buy came in, the
+    /// furthest price it reached and the price level before it.
+    incoming: Option<(bool, f64, f64)>,
+
     trust_modifier_strength: f64,
     current_market_trust: f64,
     /// ψ, ticks of fair-value shift per unit of order imbalance.
@@ -125,6 +144,8 @@ pub struct AvellanedaStoikovMM {
     shift_clamped: u64,
     max_quote_distance: f64,
     quote_distances: [u64; QUOTE_DISTANCE_BUCKETS],
+    /// Σ over its refreshes of the ticks added to each side, both sides' mean.
+    width_sum: f64,
 }
 
 impl AvellanedaStoikovMM {
@@ -163,6 +184,13 @@ impl AvellanedaStoikovMM {
             refresh_interval,
             next_action_time: 0.0,
             cash: 0.0,
+            quantity: 1,
+            extra_width: 0.0,
+            loss_width: None,
+            depth_lean: None,
+            spread_table: None,
+            next_refresh: 0,
+            incoming: None,
             trust_modifier_strength: 0.0,
             current_market_trust: 1.0,
             imbalance_weight: 0.0,
@@ -178,7 +206,56 @@ impl AvellanedaStoikovMM {
             shift_clamped: 0,
             max_quote_distance: 0.0,
             quote_distances: [0; QUOTE_DISTANCE_BUCKETS],
+            width_sum: 0.0,
         }
+    }
+
+    /// Its first refresh is at `seconds` instead of 0.
+    pub fn starting_at(mut self, seconds: f64) -> Self {
+        self.next_action_time = seconds;
+        self
+    }
+
+    /// Lots per quote.
+    pub fn set_quantity(&mut self, lots: u64) {
+        self.quantity = lots.max(1);
+    }
+
+    /// Ticks added to the half-spread on both sides.
+    pub fn set_extra_width(&mut self, ticks: f64) {
+        self.extra_width = ticks;
+    }
+
+    /// Widens each quote by the losses of its own fills. The bound that comes
+    /// with it is for quotes of one lot.
+    pub fn set_loss_width(&mut self, rule: Option<LossWidth>) {
+        self.loss_width = rule;
+    }
+
+    pub fn loss_width(&self) -> Option<&LossWidth> {
+        self.loss_width.as_ref()
+    }
+
+    /// Leans on displayed depth by what it foretold, in place of ψ · I.
+    pub fn set_depth_lean(&mut self, lean: Option<DepthLean>) {
+        self.depth_lean = lean;
+    }
+
+    /// Chooses the half-spread by what each distance would have earned, in
+    /// place of the Avellaneda-Stoikov one.
+    pub fn set_spread_table(&mut self, table: Option<SpreadTable>) {
+        self.spread_table = table;
+    }
+
+    /// Refreshes at which it had a fair value.
+    pub fn refreshes(&self) -> u64 {
+        self.refreshes
+    }
+
+    /// Mean over its refreshes of the ticks added to its half-spread, by
+    /// itself or by its losses.
+    pub fn mean_width(&self) -> f64 {
+        self.width_sum / self.refreshes.max(1) as f64
     }
 
     pub fn agent_id(&self) -> AgentId {
@@ -257,6 +334,9 @@ impl AvellanedaStoikovMM {
         quantity: u64,
         order_done: bool,
     ) {
+        if let Some(w) = self.loss_width.as_mut() {
+            w.on_fill(side, price, self.next_refresh);
+        }
         let qty = quantity as i64;
         match side {
             Side::Bid => {
@@ -291,15 +371,39 @@ impl AvellanedaStoikovMM {
 
     /// The mid-price after an event.
     pub fn on_tick(&mut self, current_mid: f64) {
+        self.end_of_order();
         self.last_mid = Some(current_mid);
         if self.first_mid.is_none() {
             self.first_mid = Some(current_mid);
         }
     }
 
-    /// A trade at `price` between the owners of the resting and the incoming order.
+    /// Hands the incoming order whose trades it saw to the table of distances.
+    fn end_of_order(&mut self) {
+        if let (Some(t), Some((buy, price, level))) =
+            (self.spread_table.as_mut(), self.incoming.take())
+        {
+            t.on_order(buy, price, level, self.next_refresh);
+        }
+    }
+
+    /// A trade at `price` between the owners of the resting and the incoming
+    /// order. A trade at or above the last mid counts as a buy.
     pub fn on_trade(&mut self, price: i64, maker: AgentId, taker: AgentId) {
         let p = price as f64;
+        if let (true, Some(mid), Some(level)) = (
+            self.spread_table.is_some(),
+            self.last_mid,
+            self.fair_value(),
+        ) {
+            let buy = p >= mid;
+            if self.incoming.is_some_and(|(b, _, _)| b != buy) {
+                self.end_of_order();
+            }
+            // Trades of one order come in the order of their prices.
+            let level = self.incoming.map_or(level, |(_, _, before)| before);
+            self.incoming = Some((buy, p, level));
+        }
         self.last_trade = Some(p);
         if maker != self.agent_id && taker != self.agent_id {
             self.last_other_trade = Some(p);
@@ -417,7 +521,7 @@ impl AvellanedaStoikovMM {
     /// All actions of one refresh, in order: cancel the previous bid and ask, then place
     /// the new bid and ask. Every action carries the refresh time.
     pub fn pop_actions(&mut self, book: &OrderBook) -> Vec<AgentAction> {
-        let imbalance = if self.imbalance_weight != 0.0 {
+        let imbalance = if self.imbalance_weight != 0.0 && self.depth_lean.is_none() {
             book.imbalance(IMBALANCE_TICKS, Some(self.agent_id))
         } else {
             None
@@ -438,14 +542,28 @@ impl AvellanedaStoikovMM {
             return Vec::new(); // Session ended
         }
         self.next_action_time += self.refresh_interval;
+        let refresh = self.next_refresh;
+        self.next_refresh += 1;
 
         if self.fair_value_source == FairValue::OtherMicroPrice {
             self.update_micro_price(book);
         }
-        let Some(fair) = self.fair_value() else {
+        let Some(level) = self.fair_value() else {
             return Vec::new();
         };
-        let fair = fair + self.imbalance_weight * imbalance.unwrap_or(0.0);
+        if let Some(w) = self.loss_width.as_mut() {
+            w.refresh(refresh, level);
+        }
+        let lean = match self.depth_lean.as_mut() {
+            Some(d) => d.refresh(
+                refresh,
+                level,
+                depth_by_distance(book, Side::Bid, self.agent_id),
+                depth_by_distance(book, Side::Ask, self.agent_id),
+            ),
+            None => self.imbalance_weight * imbalance.unwrap_or(0.0),
+        };
+        let fair = level + lean;
 
         // Trust modification mechanism: if the market looks toxic (trust < 1.0),
         // effective_gamma increases, which widens the spread and skews the
@@ -466,15 +584,22 @@ impl AvellanedaStoikovMM {
         self.quote_centre = Some(r);
 
         let ln_term = (1.0 + effective_gamma / self.kappa).ln();
-        let raw_delta = risk + (2.0 / effective_gamma) * ln_term;
+        let raw_delta = match self.spread_table.as_mut() {
+            Some(t) => 2.0 * t.refresh(refresh, level) as f64,
+            None => risk + (2.0 / effective_gamma) * ln_term,
+        };
         let delta = raw_delta.clamp(MIN_SPREAD, MAX_SPREAD);
         if delta != raw_delta {
             self.spread_clamped += 1;
         }
 
+        let [wider_bid, wider_ask] = [Side::Bid, Side::Ask]
+            .map(|s| self.extra_width + self.loss_width.as_ref().map_or(0.0, |w| w.width(s)));
+        self.width_sum += (wider_bid + wider_ask) / 2.0;
+
         // Half spread on each side of the reservation price
-        let mut bid_price = (r - delta / 2.0).round() as i64;
-        let mut ask_price = (r + delta / 2.0).round() as i64;
+        let mut bid_price = (r - delta / 2.0 - wider_bid).round() as i64;
+        let mut ask_price = (r + delta / 2.0 + wider_ask).round() as i64;
 
         // Post-only against the other agents' touch, the market maker's own
         // quotes (cancelled below) set aside.
@@ -515,11 +640,13 @@ impl AvellanedaStoikovMM {
         }
 
         for (side, price) in [(Side::Bid, bid_price), (Side::Ask, ask_price)] {
+            let lots = self.quantity as i64;
             let after_fill = match side {
-                Side::Bid => self.inventory.saturating_add(1),
-                Side::Ask => self.inventory.saturating_sub(1),
+                Side::Bid => self.inventory.saturating_add(lots),
+                Side::Ask => self.inventory.saturating_sub(lots),
             };
-            if after_fill.unsigned_abs() > self.inventory_limit {
+            let open = self.loss_width.as_ref().is_none_or(|w| w.may_quote(side));
+            if after_fill.unsigned_abs() > self.inventory_limit || !open {
                 self.quotes_withheld += 1;
                 continue;
             }
@@ -543,13 +670,24 @@ impl AvellanedaStoikovMM {
                 agent_id: self.agent_id,
                 side,
                 price,
-                quantity: 1,
+                quantity: self.quantity,
                 timestamp,
             }));
         }
 
         actions
     }
+}
+
+/// The lots others show at each distance behind their best price on `side`.
+fn depth_by_distance(book: &OrderBook, side: Side, me: AgentId) -> Depth {
+    let mut nearer = 0;
+    std::array::from_fn(|d| {
+        let within = book.depth_within(side, d as i64, Some(me));
+        let here = within - nearer;
+        nearer = within;
+        here
+    })
 }
 
 #[cfg(test)]
@@ -935,5 +1073,180 @@ mod tests {
         }
         assert_eq!(mm.next_event_time(), f64::INFINITY);
         assert!(mm.pop_actions(&OrderBook::new()).is_empty());
+    }
+
+    use crate::costly_evidence::{DepthLeanSetup, LossWidthSetup, SpreadTableSetup};
+
+    /// The width added to both sides moves both quotes by it; the lots per
+    /// quote are the ones set, and count for the inventory limit.
+    #[test]
+    fn an_added_width_and_a_quantity_reach_the_quotes() {
+        let mut mm = quoting_mm();
+        mm.set_extra_width(3.0);
+        mm.set_quantity(20);
+        mm.set_inventory_limit(30);
+        let first = mm.pop_actions(&OrderBook::new());
+        assert_eq!(quotes(&first), (Some(99_996), Some(100_004)));
+        assert!(first
+            .iter()
+            .all(|a| matches!(a, AgentAction::PlaceOrder(o) if o.quantity == 20)));
+        assert_eq!(mm.mean_width(), 3.0);
+        mm.on_fill(order_id(5, 0), Side::Bid, 99_996, 20, true);
+        let second = mm.pop_actions(&OrderBook::new());
+        assert_eq!(quotes(&second).0, None, "40 lots would pass the limit");
+        assert!(quotes(&second).1.is_some());
+    }
+
+    /// Its bid is filled at 99,999, the price falls to 99,979 and stays: when
+    /// the fill is judged, the bid stands 0.5 x 20 ticks further away than the
+    /// ask, and not before.
+    #[test]
+    fn its_own_losses_widen_the_side_that_lost() {
+        let mut mm = quoting_mm();
+        mm.set_loss_width(Some(LossWidth::new(LossWidthSetup {
+            step: 0.5,
+            target: 0.0,
+            fade: 0.0,
+            max_open: 5,
+            widest: 10.0,
+            horizon: 2,
+        })));
+        let book = OrderBook::new();
+        let id = |a: &AgentAction| match a {
+            AgentAction::PlaceOrder(o) => o.id,
+            AgentAction::CancelOrder { order_id, .. } => *order_id,
+        };
+        let bid = id(&mm.pop_actions(&book)[0]);
+        mm.on_fill(bid, Side::Bid, 99_999, 1, true);
+        mm.on_trade(99_979, 1, 2);
+        // Long one lot: both quotes one tenth of a tick lower.
+        for _ in 0..2 {
+            assert_eq!(quotes(&mm.pop_actions(&book)), (Some(99_978), Some(99_980)));
+        }
+        assert_eq!(quotes(&mm.pop_actions(&book)), (Some(99_968), Some(99_980)));
+        let w = mm.loss_width().unwrap();
+        assert_eq!(w.side(Side::Bid).loss, 20.0);
+        assert_eq!(w.width(Side::Ask), 0.0);
+    }
+
+    /// A side with as many open fills as allowed is not quoted.
+    #[test]
+    fn a_side_with_its_fills_open_waits() {
+        let mut mm = quoting_mm();
+        mm.set_loss_width(Some(LossWidth::new(LossWidthSetup {
+            step: 0.5,
+            target: 0.0,
+            fade: 0.0,
+            max_open: 1,
+            widest: 10.0,
+            horizon: 1,
+        })));
+        let book = OrderBook::new();
+        let _ = mm.pop_actions(&book);
+        mm.on_fill(order_id(5, 0), Side::Bid, 99_999, 1, true);
+        assert_eq!(quotes(&mm.pop_actions(&book)).0, None);
+        assert_eq!(mm.quotes_withheld(), 1);
+        assert!(quotes(&mm.pop_actions(&book)).0.is_some());
+    }
+
+    /// Three orders trade 4, 5 and 4 ticks away, one of them through three
+    /// prices, which counts once. By the time they are judged the price has moved
+    /// 0, 4 and 1 ticks their way: 3 ticks earn 4, 4 earn 7, 5 earn 1.
+    #[test]
+    fn it_quotes_where_the_trades_it_saw_would_have_paid_most() {
+        let mut mm = quoting_mm();
+        mm.set_spread_table(Some(SpreadTable::new(SpreadTableSetup {
+            memory: 1e9,
+            least: 3.0,
+            horizon: 1,
+        })));
+        let book = OrderBook::new();
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(99_999), Some(100_001))
+        );
+        // Up to 4 ticks away through three prices, down 5, up 4.
+        for prices in [&[100_001, 100_003, 100_004][..], &[99_999], &[100_003]] {
+            for &p in prices {
+                mm.on_trade(p, 1, 2);
+            }
+            mm.on_tick(100_000.0);
+        }
+        // One order the wrong way round the level counts for nothing.
+        mm.on_trade(100_000, 1, 2);
+        mm.on_tick(100_000.0);
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(99_999), Some(100_001))
+        );
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(99_996), Some(100_004))
+        );
+    }
+
+    /// An order that trades through three prices reached 4 ticks from the
+    /// level before its first trade, not 1 from its last but one; and a sell
+    /// after a buy within one event is an order of its own.
+    #[test]
+    fn the_table_sees_whole_orders() {
+        let seen = |prices: &[i64]| {
+            let mut mm = quoting_mm();
+            mm.set_spread_table(Some(SpreadTable::new(SpreadTableSetup {
+                memory: 1e9,
+                least: 0.5,
+                horizon: 1,
+            })));
+            let book = OrderBook::new();
+            mm.pop_actions(&book);
+            for &p in prices {
+                mm.on_trade(p, 1, 2);
+            }
+            mm.on_tick(100_000.0);
+            mm.pop_actions(&book);
+            quotes(&mm.pop_actions(&book))
+        };
+        assert_eq!(
+            seen(&[100_001, 100_003, 100_004]),
+            (Some(100_000), Some(100_008))
+        );
+        assert_eq!(seen(&[100_004, 99_999]), (Some(99_995), Some(100_003)));
+    }
+
+    /// Depth is read by distance from the others' best price, own orders left
+    /// out, and leans the quotes once it has foretold the price.
+    #[test]
+    fn learned_depth_moves_the_quotes() {
+        let mut book = OrderBook::new();
+        for (id, agent, price, side) in [
+            (1, 1, 99_990, Side::Bid),
+            (2, 1, 99_988, Side::Bid),
+            (3, 5, 99_995, Side::Bid),
+            (4, 1, 99_970, Side::Bid),
+        ] {
+            book.add_limit_order(resting(id, agent, side, price))
+                .unwrap();
+        }
+        assert_eq!(depth_by_distance(&book, Side::Bid, 5), [5, 0, 5, 0, 0, 0]);
+        assert_eq!(depth_by_distance(&book, Side::Ask, 5), [0; 6]);
+        let mut mm = quoting_mm();
+        mm.set_imbalance_weight(2.0);
+        mm.set_depth_lean(Some(DepthLean::new(DepthLeanSetup {
+            memory: 1e9,
+            prior: 0.001,
+            limit: 4.0,
+            horizon: 1,
+        })));
+        // The unlearned lean is 0, whatever the imbalance weight says.
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(99_999), Some(100_001))
+        );
+        mm.on_trade(100_003, 1, 2);
+        // The same depth foretold a rise of 3 ticks.
+        assert_eq!(
+            quotes(&mm.pop_actions(&book)),
+            (Some(100_005), Some(100_007))
+        );
     }
 }

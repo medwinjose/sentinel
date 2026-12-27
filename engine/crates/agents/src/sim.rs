@@ -22,6 +22,9 @@
 
 use crate::action::{micros, AgentAction};
 use crate::adaptive_spoofer::{AdaptiveSpoofer, AdaptiveSpooferConfig, QTable, Reward};
+use crate::costly_evidence::{
+    DepthLean, DepthLeanSetup, LossWidth, LossWidthSetup, SideLosses, SpreadTable, SpreadTableSetup,
+};
 use crate::depth_signal::{SignalSample, SignalTracker};
 use crate::depth_trust::{DepthTrust, DepthTrustSetup, OrderTrace};
 use crate::fundamental::Fundamental;
@@ -46,10 +49,16 @@ pub const INFORMED_ID: AgentId = 2;
 pub const SPOOFER_ID: AgentId = 3;
 pub const ADAPTIVE_ID: AgentId = 4;
 pub const MM_ID: AgentId = 5;
-const AGENT_SLOTS: usize = 6;
+/// A second market maker, absent from the standard configurations.
+pub const COMPETITOR_ID: AgentId = 6;
+const AGENT_SLOTS: usize = 7;
 
 /// Mid-price assumed before the book has both a bid and an ask.
 pub const INITIAL_MID: f64 = 100_000.0;
+
+/// Width at which a market maker that widens by its losses looks wary to the
+/// adaptive spoofer: its trust is 1 at no width and 0 from here on, in ticks.
+pub const WARY_TICKS: f64 = 5.0;
 
 /// Seconds of order flow over which the agents' trust scores are weighted
 /// into the one score the market maker receives.
@@ -160,6 +169,8 @@ pub struct SpooferSetup {
     pub max_layer_seconds: f64,
     /// False for the control that trades the same way without layers.
     pub layering: bool,
+    /// Seconds it works and seconds it is then idle, over and over.
+    pub pause: Option<(f64, f64)>,
 }
 
 /// See [`crate::adaptive_spoofer::AdaptiveSpoofer`].
@@ -203,7 +214,66 @@ pub struct MmSetup {
     pub imbalance_weight: f64,
     /// Where the fair value's price level comes from.
     pub fair_value: FairValue,
+    /// Lots per quote.
+    pub quantity: u64,
+    /// Ticks added to the half-spread on both sides, whatever happens.
+    pub extra_width: f64,
+    /// What it learns from trades ([`crate::costly_evidence`]); None of the
+    /// three in the standard configurations.
+    pub loss_width: Option<LossWidthSetup>,
+    pub depth_lean: Option<DepthLeanSetup>,
+    pub spread_table: Option<SpreadTableSetup>,
 }
+
+impl MmSetup {
+    fn build(&self, id: AgentId) -> AvellanedaStoikovMM {
+        let mut mm = AvellanedaStoikovMM::new(
+            self.gamma,
+            self.kappa,
+            self.sigma_sq,
+            self.risk_horizon,
+            self.session_seconds,
+            self.refresh_interval,
+            id,
+        );
+        mm.set_trust_modifier(self.trust_modifier_strength);
+        mm.set_imbalance_weight(self.imbalance_weight);
+        mm.set_fair_value(self.fair_value);
+        mm.set_inventory_limit(self.inventory_limit);
+        mm.set_quantity(self.quantity);
+        mm.set_extra_width(self.extra_width);
+        mm.set_loss_width(self.loss_width.map(LossWidth::new));
+        mm.set_depth_lean(self.depth_lean.map(DepthLean::new));
+        mm.set_spread_table(self.spread_table.map(SpreadTable::new));
+        mm
+    }
+}
+
+/// The market maker's refreshes in the horizon of its markouts, 5 s.
+pub const EVIDENCE_HORIZON: u64 = 50;
+
+/// A second market maker that ignores depth and always quotes 50 lots a side,
+/// one tick from the last trade between others, and up to 500 lots of
+/// inventory: it takes the business of a market maker that quotes wider.
+/// It refreshes half an interval after the other.
+pub const DEFAULT_COMPETITOR: MmSetup = MmSetup {
+    gamma: 0.002,
+    kappa: 1.0,
+    sigma_sq: DEFAULT_SIGMA_SQ,
+    risk_horizon: DEFAULT_RISK_HORIZON,
+    markout_horizon: DEFAULT_MARKOUT_HORIZON,
+    inventory_limit: 500,
+    refresh_interval: 0.1,
+    session_seconds: f64::INFINITY,
+    trust_modifier_strength: 0.0,
+    imbalance_weight: 0.0,
+    fair_value: DEFAULT_FAIR_VALUE,
+    quantity: 50,
+    extra_width: 0.0,
+    loss_width: None,
+    depth_lean: None,
+    spread_table: None,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrustSetup {
@@ -227,6 +297,9 @@ pub struct SimConfig {
     /// Starting Q-table for the adaptive spoofer (for training across runs).
     pub adaptive_q_table: Option<QTable>,
     pub mm: Option<MmSetup>,
+    /// A second market maker beside `mm`; agent [`COMPETITOR_ID`]. The venue
+    /// must know that many agents: the in-process exchange does.
+    pub competitor: Option<MmSetup>,
     pub trust: TrustSetup,
     pub fundamental: FundamentalSetup,
     /// Trust weights for the depth the market maker reads
@@ -307,6 +380,7 @@ pub const DEFAULT_SPOOFER: SpooferSetup = SpooferSetup {
     trade_max_qty: 50,
     max_layer_seconds: 1.0,
     layering: true,
+    pause: None,
 };
 
 pub const DEFAULT_ADAPTIVE: AdaptiveSetup = AdaptiveSetup {
@@ -374,7 +448,13 @@ impl SimConfig {
                 trust_modifier_strength: 0.0,
                 imbalance_weight: DEFAULT_IMBALANCE_WEIGHT,
                 fair_value: DEFAULT_FAIR_VALUE,
+                quantity: 1,
+                extra_width: 0.0,
+                loss_width: None,
+                depth_lean: None,
+                spread_table: None,
             }),
+            competitor: None,
             trust: TrustSetup {
                 window_size: 100,
                 markout_horizon_steps: 5,
@@ -667,10 +747,26 @@ pub struct MmSummary {
     /// Mean over its refreshes of |centre of its quotes − V|, in ticks: how
     /// far it quotes from the value.
     pub mean_quote_displacement: f64,
+    /// What its fills earned against V at the time of each, in ticks × lots.
+    pub fills_at_value: f64,
+    /// Mean over its refreshes of the ticks added to its half-spread.
+    pub mean_width: f64,
+    /// What its own losses did to its width, bids then asks, when it widens by them.
+    pub loss_width: Option<LossWidthSummary>,
     /// Number of fills of the market maker's orders, by counterparty.
     pub fills_by_counterparty: Vec<(AgentId, u64)>,
     /// `markout` split by who traded with the market maker.
     pub markout_by_counterparty: Vec<(AgentId, MarkoutSummary)>,
+}
+
+/// The two sides of the inequalities of [`crate::costly_evidence`], by side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LossWidthSummary {
+    pub sides: [SideLosses; 2],
+    /// The most the judged fills could have lost in this run.
+    pub allowed: [f64; 2],
+    /// Largest move of the price level within the time a fill is judged after.
+    pub largest_move: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -981,6 +1077,8 @@ struct Simulation<'v, V: Venue> {
     spoofer: Option<(Spoofer, StdRng)>,
     adaptive: Option<(AdaptiveSpoofer, StdRng)>,
     mm: Option<AvellanedaStoikovMM>,
+    competitor: Option<AvellanedaStoikovMM>,
+    adaptive_reward: Reward,
     fundamental: Fundamental,
     /// Grid step of V, and the number of grid times already sampled for the gap.
     grid_step: f64,
@@ -1019,6 +1117,8 @@ struct Simulation<'v, V: Venue> {
     /// their number.
     displacement_sum: f64,
     refreshes: u64,
+    /// Σ over the market maker's fills of what each earned against V then.
+    mm_fills_at_value: f64,
     /// The weight last given to the adaptive spoofer's resting orders.
     told_weight: f64,
     max_seconds: f64,
@@ -1128,6 +1228,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
                     trade_max_qty: s.trade_max_qty,
                     max_layer_seconds: s.max_layer_seconds,
                     layering: s.layering,
+                    pause: s.pause,
                     agent_id: SPOOFER_ID,
                 },
             );
@@ -1152,22 +1253,10 @@ impl<'v, V: Venue> Simulation<'v, V> {
             .with_q_table(cfg.adaptive_q_table.clone().unwrap_or_default());
             (agent, rng_adaptive)
         });
-        let mm = cfg.mm.map(|m| {
-            let mut mm = AvellanedaStoikovMM::new(
-                m.gamma,
-                m.kappa,
-                m.sigma_sq,
-                m.risk_horizon,
-                m.session_seconds,
-                m.refresh_interval,
-                MM_ID,
-            );
-            mm.set_trust_modifier(m.trust_modifier_strength);
-            mm.set_imbalance_weight(m.imbalance_weight);
-            mm.set_fair_value(m.fair_value);
-            mm.set_inventory_limit(m.inventory_limit);
-            mm
-        });
+        let mm = cfg.mm.map(|m| m.build(MM_ID));
+        let competitor = cfg
+            .competitor
+            .map(|m| m.build(COMPETITOR_ID).starting_at(m.refresh_interval / 2.0));
 
         let mut scored = Vec::new();
         if noise.is_some() {
@@ -1233,6 +1322,8 @@ impl<'v, V: Venue> Simulation<'v, V> {
             spoofer,
             adaptive,
             mm,
+            competitor,
+            adaptive_reward: cfg.adaptive.map_or(Reward::Profit, |a| a.reward),
             fundamental,
             grid_step: if cfg.fundamental.step_seconds > 0.0 {
                 cfg.fundamental.step_seconds
@@ -1269,6 +1360,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
             mm_position: 0,
             displacement_sum: 0.0,
             refreshes: 0,
+            mm_fills_at_value: 0.0,
             told_weight: 1.0,
             max_seconds: cfg.max_seconds.unwrap_or(f64::INFINITY),
             view_mid: [INITIAL_MID; AGENT_SLOTS],
@@ -1321,6 +1413,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
         }
         if let Some(mm) = self.mm.as_ref() {
             consider(MM_ID, mm.next_event_time());
+        }
+        if let Some(mm) = self.competitor.as_ref() {
+            consider(COMPETITOR_ID, mm.next_event_time());
         }
         next
     }
@@ -1413,15 +1508,31 @@ impl<'v, V: Venue> Simulation<'v, V> {
                         self.told_weight = d.mean_weight(ADAPTIVE_ID).unwrap_or(self.told_weight);
                         self.told_weight
                     }
-                    None => self.scorer.get_trust_score(ADAPTIVE_ID as u64),
+                    // It sees how wide a market maker that widens by its
+                    // losses stands, and may wait.
+                    None => match self.mm.as_ref().and_then(|mm| mm.loss_width()) {
+                        Some(w) => {
+                            let widest = w.width(Side::Bid).max(w.width(Side::Ask));
+                            (1.0 - widest / WARY_TICKS).max(0.0)
+                        }
+                        None => self.scorer.get_trust_score(ADAPTIVE_ID as u64),
+                    },
                 };
                 let mid = self.view_mid[slot(ADAPTIVE_ID)];
-                let displaced = self.displacement_sum;
+                let harm = match self.adaptive_reward {
+                    Reward::MakerLoss => -self.mm_fills_at_value,
+                    Reward::Profit | Reward::Displacement => self.displacement_sum,
+                };
                 self.adaptive
                     .as_mut()
-                    .map(|(a, rng)| a.pop_actions(rng, book, trust, mid, displaced))
+                    .map(|(a, rng)| a.pop_actions(rng, book, trust, mid, harm))
                     .unwrap_or_default()
             }
+            COMPETITOR_ID => self
+                .competitor
+                .as_mut()
+                .map(|mm| mm.pop_actions(book))
+                .unwrap_or_default(),
             _ => self
                 .mm
                 .as_mut()
@@ -1458,6 +1569,9 @@ impl<'v, V: Venue> Simulation<'v, V> {
             mm.on_tick(mm_mid);
             mm.update_market_trust(trust);
         }
+        if let Some(mm) = self.competitor.as_mut() {
+            mm.on_tick(self.view_mid[slot(COMPETITOR_ID)]);
+        }
     }
 
     /// Records one event of the venue: what the exchange did, or passes on
@@ -1478,7 +1592,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
                         Side::Ask => -1,
                     });
                 }
-                if agent != MM_ID && rests {
+                if ![MM_ID, COMPETITOR_ID].contains(&agent) && rests {
                     self.placed_at.insert(order.id, order.timestamp);
                 }
                 if self.is_scored(agent) {
@@ -1534,6 +1648,11 @@ impl<'v, V: Venue> Simulation<'v, V> {
                         mm.on_reject(order_id);
                     }
                 }
+                COMPETITOR_ID => {
+                    if let Some(mm) = self.competitor.as_mut() {
+                        mm.on_reject(order_id);
+                    }
+                }
                 ADAPTIVE_ID => {
                     if let Some((a, _)) = self.adaptive.as_mut() {
                         a.on_reject(order_id);
@@ -1559,6 +1678,11 @@ impl<'v, V: Venue> Simulation<'v, V> {
             VenueEvent::OwnFill(f) => match f.agent_id {
                 MM_ID => {
                     if let Some(mm) = self.mm.as_mut() {
+                        mm.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
+                    }
+                }
+                COMPETITOR_ID => {
+                    if let Some(mm) = self.competitor.as_mut() {
                         mm.on_fill(f.order_id, f.side, f.price, f.quantity, f.order_done);
                     }
                 }
@@ -1589,7 +1713,7 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 maker,
                 taker,
             } => {
-                if let Some(mm) = self.mm.as_mut() {
+                for mm in self.mm.iter_mut().chain(self.competitor.iter_mut()) {
                     mm.on_trade(price, maker, taker);
                 }
             }
@@ -1648,6 +1772,11 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 ] {
                     t.record_fill(self.now, f.side, f.price, f.quantity, self.current_mid);
                 }
+                let value = self.fundamental.value_at(self.now);
+                self.mm_fills_at_value += match f.side {
+                    Side::Bid => (value - f.price) as f64,
+                    Side::Ask => (f.price - value) as f64,
+                } * f.quantity as f64;
                 self.mm_position += match f.side {
                     Side::Bid => f.quantity as i64,
                     Side::Ask => -(f.quantity as i64),
@@ -1790,6 +1919,13 @@ impl<'v, V: Venue> Simulation<'v, V> {
                 } else {
                     0.0
                 },
+                fills_at_value: self.mm_fills_at_value,
+                mean_width: mm.mean_width(),
+                loss_width: mm.loss_width().map(|w| LossWidthSummary {
+                    sides: [Side::Bid, Side::Ask].map(|s| w.side(s)),
+                    allowed: [Side::Bid, Side::Ask].map(|s| w.allowed(s, mm.refreshes())),
+                    largest_move: w.largest_move(),
+                }),
                 fills_by_counterparty: self
                     .mm_counterparty_fills
                     .iter()

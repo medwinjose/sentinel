@@ -1,6 +1,7 @@
 pub mod action;
 pub mod adaptive_spoofer;
 pub mod adaptive_training;
+pub mod costly_evidence;
 pub mod depth_signal;
 pub mod depth_trust;
 pub mod estimated;

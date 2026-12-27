@@ -2,9 +2,12 @@
 //! it guards against. They check mechanics and counts, never whether the trust
 //! modifier helps.
 
+use sentinel_agents::adaptive_spoofer::Reward;
+use sentinel_agents::costly_evidence::{DepthLeanSetup, LossWidthSetup, SpreadTableSetup};
 use sentinel_agents::market_maker::FairValue;
 use sentinel_agents::sim::{
-    regimes, run, Exchange, SimConfig, ADAPTIVE_ID, INFORMED_ID, MM_ID, NOISE_ID, SPOOFER_ID,
+    regimes, run, Exchange, MmSetup, SimConfig, ADAPTIVE_ID, COMPETITOR_ID, DEFAULT_COMPETITOR,
+    EVIDENCE_HORIZON, INFORMED_ID, MM_ID, NOISE_ID, SPOOFER_ID,
 };
 use sentinel_core::order::{order_id, Order, Side};
 
@@ -736,4 +739,196 @@ fn quote_displacement_is_the_distance_from_the_value() {
     // Below the value or above it, the distance counts.
     cfg.fundamental.initial = 99_995;
     assert_eq!(run(&cfg).mm.unwrap().mean_quote_displacement, 5.0);
+}
+
+#[allow(clippy::unwrap_used)]
+fn learning(seed: u64) -> SimConfig {
+    let mut cfg = SimConfig::standard(seed, 0).lasting(120.0);
+    let mm = cfg.mm.as_mut().unwrap();
+    mm.loss_width = Some(LossWidthSetup {
+        step: 0.3,
+        target: 0.0,
+        fade: 0.002,
+        max_open: 10,
+        widest: 10.0,
+        horizon: EVIDENCE_HORIZON,
+    });
+    mm.depth_lean = Some(DepthLeanSetup {
+        memory: 600.0,
+        prior: 100.0,
+        limit: 4.0,
+        horizon: EVIDENCE_HORIZON,
+    });
+    mm.spread_table = Some(SpreadTableSetup {
+        memory: 3_000.0,
+        least: 5.0,
+        horizon: EVIDENCE_HORIZON,
+    });
+    cfg
+}
+
+/// In whole runs under a spoofer, the losses of the judged fills stay within
+/// what the rule allows, with nothing assumed, and the width within its limit
+/// for the largest move of the price that was seen.
+#[test]
+fn the_losses_of_a_run_stay_within_the_bound() {
+    let mut widened = 0;
+    for seed in 1..=20 {
+        let mut cfg = learning(seed);
+        cfg.competitor = (seed % 2 == 0).then_some(DEFAULT_COMPETITOR);
+        let r = run(&cfg);
+        let mm = r.mm.as_ref().expect("market maker");
+        let w = mm.loss_width.expect("widens by its losses");
+        let judged: u64 = w.sides.iter().map(|s| s.judged).sum();
+        assert!(judged > 0 && judged <= mm.bid_fills + mm.ask_fills);
+        // Lean 4, inventory 50 lots at 0.1 tick, half a tick of rounding, one
+        // tick of half-spread.
+        let limit = (4.0 + 5.0 + 0.5 - 1.0 + w.largest_move) * (1.0 + 0.3 * 10.0);
+        for (s, allowed) in w.sides.iter().zip(w.allowed) {
+            assert!(s.loss <= allowed + 1e-6, "{} over {allowed}", s.loss);
+            assert!(s.largest_width <= limit, "{} over {limit}", s.largest_width);
+            widened += u32::from(s.largest_width > 0.0);
+        }
+        assert_eq!(r, run(&cfg), "the same run twice");
+    }
+    assert!(widened > 10);
+}
+
+/// The second market maker quotes, trades and is accounted for; money and lots
+/// only change hands. A run without it is the run it always was.
+#[test]
+fn a_competitor_takes_part_and_nothing_is_lost() {
+    let alone = SimConfig::standard(3, 0).lasting(100.0);
+    let mut with = alone.clone();
+    with.competitor = Some(DEFAULT_COMPETITOR);
+    let (a, b) = (run(&alone), run(&with));
+    assert!(a.stats.agent(COMPETITOR_ID).is_none());
+    let c = b.stats.agent(COMPETITOR_ID).expect("it trades");
+    assert!(c.filled_quantity > 100, "{}", c.filled_quantity);
+    assert!(c.position.abs() <= 500);
+    // Its first refresh is half an interval after the other's.
+    assert_eq!(c.events, 1_000);
+    assert_eq!(b.stats.agent(MM_ID).unwrap().events, 1_001);
+    assert_eq!(b.stats.agents.iter().map(|a| a.position).sum::<i64>(), 0);
+    assert_eq!(b.stats.agents.iter().map(|a| a.cash).sum::<i64>(), 0);
+    assert!(
+        b.mm.unwrap().maker_fills < a.mm.unwrap().maker_fills,
+        "it takes business away"
+    );
+}
+
+/// Quotes 3 ticks further away are filled less often and earn more spread on
+/// every lot.
+#[test]
+fn an_added_width_reaches_the_market_maker() {
+    let near = SimConfig::standard(3, 0).lasting(100.0);
+    let mut far = near.clone();
+    far.mm.as_mut().unwrap().extra_width = 3.0;
+    let (near, far) = (run(&near).mm.unwrap(), run(&far).mm.unwrap());
+    assert!(far.maker_fills < near.maker_fills);
+    let per_lot =
+        |m: &sentinel_agents::sim::MmSummary| m.markout.effective_spread / m.markout.fills as f64;
+    assert!(per_lot(&far) > per_lot(&near) + 1.0);
+}
+
+/// Each of the three things a market maker may learn changes a run by itself.
+#[test]
+fn every_part_of_what_it_learns_reaches_the_market_maker() {
+    let all = learning(3);
+    let result = |change: fn(&mut MmSetup, MmSetup)| {
+        let mut cfg = SimConfig::standard(3, 0).lasting(120.0);
+        change(cfg.mm.as_mut().unwrap(), all.mm.unwrap());
+        let mm = run(&cfg).mm.unwrap();
+        (mm.pnl, mm.maker_fills, mm.quotes_placed)
+    };
+    let mut seen = [
+        result(|_, _| ()),
+        result(|mm, all| mm.loss_width = all.loss_width),
+        result(|mm, all| mm.depth_lean = all.depth_lean),
+        result(|mm, all| mm.spread_table = all.spread_table),
+    ];
+    seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert!(seen.windows(2).all(|w| w[0] != w[1]), "{seen:?}");
+}
+
+/// The second market maker follows the trades of others: with a value that
+/// runs away it goes on trading instead of standing at its first price.
+#[test]
+fn a_competitor_follows_the_price() {
+    let mut cfg = SimConfig::standard(3, 0).lasting(200.0);
+    cfg.competitor = Some(DEFAULT_COMPETITOR);
+    cfg.fundamental.sigma_sq = 10.0;
+    let r = run(&cfg);
+    let c = r.stats.agent(COMPETITOR_ID).unwrap();
+    assert!(c.filled_quantity > 3_000, "{}", c.filled_quantity);
+}
+
+/// A spoofer that works 2 seconds of every 12 sends about a sixth of the
+/// orders.
+#[test]
+fn a_spoofer_may_pause() {
+    let steady = SimConfig::standard(3, 0).lasting(240.0);
+    let mut paused = steady.clone();
+    paused.spoofer.as_mut().unwrap().pause = Some((2.0, 10.0));
+    let placed = |cfg| run(cfg).stats.agent(SPOOFER_ID).unwrap().orders_placed;
+    let (all, some) = (placed(&steady), placed(&paused));
+    assert!(some * 10 < all * 3 && some * 10 > all, "{some} of {all}");
+}
+
+/// The adaptive spoofer sees how wide a market maker stands that widens by
+/// its losses.
+#[test]
+fn a_learner_sees_how_wary_the_market_maker_is() {
+    let trust_seen = |step: f64| {
+        let mut cfg = SimConfig::adaptive(2, 0).lasting(200.0);
+        cfg.adaptive.as_mut().unwrap().epsilon = 1.0;
+        let mut width = learning(1).mm.unwrap().loss_width.unwrap();
+        width.step = step;
+        cfg.mm.as_mut().unwrap().loss_width = Some(width);
+        let table = run(&cfg).adaptive_q_table.unwrap();
+        let mut seen: Vec<String> = table.keys().map(|s| format!("{:?}", s.trust)).collect();
+        seen.sort();
+        seen.dedup();
+        seen
+    };
+    assert_eq!(trust_seen(0.0), ["High"]);
+    assert!(trust_seen(3.0).contains(&"Low".to_string()));
+}
+
+/// The learner's rewards add up to what the market maker's fills lost against
+/// V. With no value put on the future and a tiny step, every update adds the
+/// step times its reward to one cell of an empty table.
+#[test]
+fn a_learner_can_be_rewarded_for_the_market_makers_loss() {
+    let step = 1e-9;
+    let mut cfg = SimConfig::adaptive(2, 0).lasting(200.0);
+    let a = cfg.adaptive.as_mut().unwrap();
+    a.reward = Reward::MakerLoss;
+    a.epsilon = 1.0;
+    a.discount_factor = 0.0;
+    a.learning_rate = step;
+    let r = run(&cfg);
+    let rewards: f64 = r.adaptive_q_table.unwrap().values().flatten().sum::<f64>() / step;
+    let earned = r.mm.unwrap().fills_at_value;
+    // What was lost after its last arrival is not credited any more.
+    assert!(earned.abs() > 50.0, "{earned}");
+    assert!((rewards + earned).abs() < 20.0, "{rewards} and {earned}");
+}
+
+/// Fills are valued at V when they happen: while V stands still that is the
+/// market maker's cash and position at V.
+#[test]
+fn fills_are_valued_at_the_value_of_their_time() {
+    let mut cfg = SimConfig::standard(4, 0).lasting(200.0);
+    let moving = run(&cfg);
+    cfg.fundamental.sigma_sq = 0.0;
+    let still = run(&cfg);
+    let at_end = |r: &sentinel_agents::sim::SimResult| {
+        let value = r.price_discovery.final_value as f64;
+        r.stats.agent(MM_ID).unwrap().pnl(value)
+    };
+    let fills = still.mm.as_ref().unwrap().fills_at_value;
+    assert!(fills != 0.0);
+    assert_eq!(fills, at_end(&still));
+    assert_ne!(moving.mm.as_ref().unwrap().fills_at_value, at_end(&moving));
 }

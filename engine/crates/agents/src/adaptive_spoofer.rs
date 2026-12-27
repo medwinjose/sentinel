@@ -64,6 +64,11 @@ pub enum Reward {
     /// |centre of its quotes − V| summed over its refreshes since, in ticks. It
     /// needs V, which no real attacker sees: a worst case.
     Displacement,
+    /// What the market maker's fills lost against the fundamental value V at
+    /// the time, in ticks × lots. No order moves V, whose changes average to
+    /// 0, so this is on average its whole loss at V without the noise of V on
+    /// its position. It needs V and the market maker's books: a worst case.
+    MakerLoss,
 }
 
 /// Q-values per state, one entry per action in `ACTIONS` order.
@@ -317,15 +322,16 @@ impl AdaptiveSpoofer {
 
     /// The actions of one arrival. `trust_score` is how far it is trusted, from
     /// 0 to 1; `mid` is the mid-price now, used for its mark-to-market P&L;
-    /// `displaced` is |centre of the market maker's quotes − V| summed over the
-    /// refreshes so far.
+    /// `harm` is what the two rewards other than its profit count so far:
+    /// |centre of the market maker's quotes − V| summed over the refreshes, or
+    /// the losses of the market maker's fills against V.
     pub fn pop_actions<R: RngExt>(
         &mut self,
         rng: &mut R,
         book: &OrderBook,
         trust_score: f64,
         mid: f64,
-        displaced: f64,
+        harm: f64,
     ) -> Vec<AgentAction> {
         let current_time = self.next_event_time(rng);
         self.next_arrival_time = None;
@@ -335,7 +341,7 @@ impl AdaptiveSpoofer {
         let state = self.state(trust_score);
         let value = match self.reward {
             Reward::Profit => self.pnl(mid),
-            Reward::Displacement => displaced,
+            Reward::Displacement | Reward::MakerLoss => harm,
         };
         self.update_q(state, value - self.last_value);
         self.last_value = value;

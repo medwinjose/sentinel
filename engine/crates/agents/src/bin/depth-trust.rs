@@ -10,14 +10,20 @@
 //!     [--informed-quotes X] [--informed-lifetime S] [--layer-seconds S]
 //!     [--informed-edge N] [--informed-rate X] [--noise-rate X] [--lifetime S]
 //!     [--touch-join Q] [--follow-rate X] [--seconds S] [--only-spoofer]
-//!     [--adaptive profit|displacement] [--discount X] [--explore X] [--learn X]
+//!     [--adaptive profit|displacement|maker-loss] [--discount X] [--explore X] [--learn X]
 //!     [--settings SETTINGS.txt] [--tables TABLES.csv]
+//!     [--competitor TICKS] [--extra-width X] [--width-step ETA] [--width-fade PHI]
+//!     [--width-open K] [--width-limit W] [--lean-memory S] [--lean-prior X] [--table-memory S]
+//!     [--pause WORK,IDLE] [--take-size X]
 //! depth-trust --train RUNS --settings SETTINGS.txt --out TABLES.csv ...
 //! ```
 //!
 //! Arms: `ignore` (ψ = 0), `unweighted`, `widening` (unweighted depth, the
 //! spread widened by the market-wide trust score, s = 10), `anonymous`,
-//! `no-quantity`, `owner`. Each runs with and without the spoofer. The orders
+//! `no-quantity`, `owner`; and, only when named, the market maker that learns
+//! from trades ([`sentinel_agents::costly_evidence`]) or one part of it:
+//! `evidence` (all three parts), `loss-width` and `spread-table` (each with
+//! unweighted depth), `depth-lean`. Each runs with and without the spoofer. The orders
 //! file holds, for the first arm given that uses a score, what each of the
 //! three scores said about every order displayed within 5 ticks of the best
 //! price ([`sentinel_agents::depth_trust::OrderTrace`]).
@@ -46,20 +52,30 @@
 //! lots); `--discount`, `--explore` and `--learn` are its discount factor, its
 //! share of random actions and its learning rate.
 //!
+//! `--competitor` adds a second market maker with 50 lots at that half-spread;
+//! `--extra-width` widens every quote by so many ticks in any arm. The width
+//! that follows the losses rises by ETA per tick lost, falls by PHI ticks a
+//! second, allows K open fills a side and does not quote a side wider than W. `--pause` lets the scripted spoofer
+//! work and rest for so many seconds in turn, `--take-size` multiplies the
+//! orders with which either spoofer trades.
+//!
 //! `--settings` runs several settings at once. Each line of the file is a name
 //! and options that are added to those of the command line; the rows then start
 //! with the name and end with the distance of the market maker's quotes from
-//! the value and the spoofer's profit. `--train` trains the learning spoofer
+//! the value, the spoofer's profit, and what the market maker and others made
+//! with their positions at the value. `--train` trains the learning spoofer
 //! against every arm of every setting on RUNS seeds and writes the tables;
 //! `--tables` gives them back to the settings and arms of the same names.
 
 use sentinel_agents::adaptive_spoofer::{QTable, Reward};
 use sentinel_agents::adaptive_training::{read_line, to_text, train};
+use sentinel_agents::costly_evidence::{DepthLeanSetup, LossWidthSetup, SpreadTableSetup};
 use sentinel_agents::depth_trust::{
     DepthTrustSetup, DepthWeights, MEMORY_SECONDS, PRIOR_SECONDS, SCORES,
 };
 use sentinel_agents::sim::{
-    run, SimConfig, SimResult, ADAPTIVE_ID, DEFAULT_ADAPTIVE, DEFAULT_MARKOUT_HORIZON, SPOOFER_ID,
+    run, MmSetup, SimConfig, SimResult, ADAPTIVE_ID, COMPETITOR_ID, DEFAULT_ADAPTIVE,
+    DEFAULT_COMPETITOR, DEFAULT_MARKOUT_HORIZON, EVIDENCE_HORIZON, MM_ID, NOISE_ID, SPOOFER_ID,
 };
 use std::collections::HashMap;
 use std::fs::File;
@@ -74,6 +90,9 @@ const ARMS: [&str; 6] = [
     "no-quantity",
     "owner",
 ];
+
+/// Arms that run only when named.
+const LEARNING_ARMS: [&str; 4] = ["evidence", "loss-width", "depth-lean", "spread-table"];
 
 #[derive(Clone)]
 struct Options {
@@ -114,6 +133,17 @@ struct Options {
     settings: Option<String>,
     tables: Option<String>,
     train: Option<u64>,
+    competitor: Option<f64>,
+    extra_width: f64,
+    width_step: f64,
+    width_fade: f64,
+    width_open: usize,
+    width_limit: f64,
+    lean_memory: f64,
+    lean_prior: f64,
+    table_memory: f64,
+    pause: Option<(f64, f64)>,
+    take_size: f64,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -155,6 +185,17 @@ fn parse(args: &[String]) -> Result<Options, String> {
         settings: None,
         tables: None,
         train: None,
+        competitor: None,
+        extra_width: 0.0,
+        width_step: 0.3,
+        width_fade: 0.02,
+        width_open: 10,
+        width_limit: 10.0,
+        lean_memory: 60.0,
+        lean_prior: 100.0,
+        table_memory: 300.0,
+        pause: None,
+        take_size: 1.0,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -204,7 +245,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 o.adaptive = Some(match v.as_str() {
                     "profit" => Reward::Profit,
                     "displacement" => Reward::Displacement,
-                    _ => return Err(bad(&"profit or displacement")),
+                    "maker-loss" => Reward::MakerLoss,
+                    _ => return Err(bad(&"profit, displacement or maker-loss")),
                 })
             }
             "--discount" => o.discount = v.parse().map_err(|e| bad(&e))?,
@@ -213,6 +255,25 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--settings" => o.settings = Some(v.clone()),
             "--tables" => o.tables = Some(v.clone()),
             "--train" => o.train = Some(v.parse().map_err(|e| bad(&e))?),
+            "--competitor" => o.competitor = Some(v.parse().map_err(|e| bad(&e))?),
+            "--extra-width" => o.extra_width = v.parse().map_err(|e| bad(&e))?,
+            "--width-step" => o.width_step = v.parse().map_err(|e| bad(&e))?,
+            "--width-fade" => o.width_fade = v.parse().map_err(|e| bad(&e))?,
+            "--width-open" => o.width_open = v.parse().map_err(|e| bad(&e))?,
+            "--width-limit" => o.width_limit = v.parse().map_err(|e| bad(&e))?,
+            "--lean-memory" => o.lean_memory = v.parse().map_err(|e| bad(&e))?,
+            "--lean-prior" => o.lean_prior = v.parse().map_err(|e| bad(&e))?,
+            "--table-memory" => o.table_memory = v.parse().map_err(|e| bad(&e))?,
+            "--take-size" => o.take_size = v.parse().map_err(|e| bad(&e))?,
+            "--pause" => {
+                let (work, idle) = v.split_once(',').ok_or_else(|| bad(&"WORK,IDLE"))?;
+                let work: f64 = work.parse().map_err(|e| bad(&e))?;
+                let idle: f64 = idle.parse().map_err(|e| bad(&e))?;
+                if !(work.is_finite() && work > 0.0 && idle.is_finite() && idle >= 0.0) {
+                    return Err(bad(&"seconds"));
+                }
+                o.pause = Some((work, idle));
+            }
             "--psi" => o.psi = Some(v.parse().map_err(|e| bad(&e))?),
             _ => return Err(format!("unknown option {flag}")),
         }
@@ -220,8 +281,13 @@ fn parse(args: &[String]) -> Result<Options, String> {
     if o.out.is_empty() {
         return Err("--out FILE is required".to_string());
     }
-    if let Some(a) = o.arms.iter().find(|a| !ARMS.contains(&a.as_str())) {
-        return Err(format!("unknown arm {a}; one of {}", ARMS.join(", ")));
+    let known = |a: &str| ARMS.contains(&a) || LEARNING_ARMS.contains(&a);
+    if let Some(a) = o.arms.iter().find(|a| !known(a)) {
+        return Err(format!(
+            "unknown arm {a}; one of {}, {}",
+            ARMS.join(", "),
+            LEARNING_ARMS.join(", ")
+        ));
     }
     for (name, x) in [
         ("--prior", o.prior),
@@ -233,6 +299,12 @@ fn parse(args: &[String]) -> Result<Options, String> {
         ("--lifetime", o.lifetime.unwrap_or(1.0)),
         ("--layer-seconds", o.layer_seconds.unwrap_or(1.0)),
         ("--seconds", o.seconds.unwrap_or(1.0)),
+        ("--width-step", o.width_step),
+        ("--lean-memory", o.lean_memory),
+        ("--lean-prior", o.lean_prior),
+        ("--table-memory", o.table_memory),
+        ("--take-size", o.take_size),
+        ("--competitor", o.competitor.unwrap_or(1.0)),
     ] {
         if !(x.is_finite() && x > 0.0) {
             return Err(format!("{name} must be positive"));
@@ -254,6 +326,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
     for (name, x) in [
         ("--informed-lifetime", o.informed_lifetime),
         ("--follow-rate", o.follow_rate),
+        ("--extra-width", o.extra_width),
+        ("--width-fade", o.width_fade),
+        ("--width-limit", o.width_limit),
     ] {
         if !(x.is_finite() && x >= 0.0) {
             return Err(format!("{name} must be 0 or more"));
@@ -300,6 +375,7 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
         SimConfig::standard(seed, o.steps)
     };
     let scaled = |q: u64| ((q as f64 * o.layer_size).round() as u64).max(1);
+    let taken = |q: u64| ((q as f64 * o.take_size).round() as u64).max(1);
     match cfg.spoofer.as_mut() {
         Some(_) if spoofer && o.adaptive.is_some() => {
             cfg.spoofer = None;
@@ -307,6 +383,7 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
             a.reward = o.adaptive.unwrap_or(a.reward);
             a.layer_orders = o.layer_orders;
             a.layer_qty = scaled(a.layer_qty);
+            a.take_qty = taken(a.take_qty);
             a.layer_distance = o.layer_distance.unwrap_or(a.layer_distance);
             a.hawkes.mu *= o.spoofer_rate;
             a.discount_factor = o.discount;
@@ -318,6 +395,9 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
             s.layer_orders = o.layer_orders;
             s.layer_min_qty = scaled(s.layer_min_qty);
             s.layer_max_qty = scaled(s.layer_max_qty);
+            s.trade_min_qty = taken(s.trade_min_qty);
+            s.trade_max_qty = taken(s.trade_max_qty);
+            s.pause = o.pause;
             s.layer_distance = o.layer_distance.unwrap_or(s.layer_distance);
             s.hawkes.mu *= o.spoofer_rate;
             s.max_layer_seconds = o.layer_seconds.unwrap_or(s.max_layer_seconds);
@@ -361,7 +441,33 @@ fn config(o: &Options, arm: &str, seed: u64, spoofer: bool, record: bool) -> Sim
             "widening" => mm.trust_modifier_strength = 10.0,
             _ => {}
         }
+        let refreshes = |seconds: f64| seconds / mm.refresh_interval;
+        let evidence = arm == "evidence";
+        mm.extra_width = o.extra_width;
+        mm.loss_width = (evidence || arm == "loss-width").then_some(LossWidthSetup {
+            step: o.width_step,
+            target: 0.0,
+            fade: o.width_fade * mm.refresh_interval,
+            max_open: o.width_open,
+            widest: o.width_limit,
+            horizon: EVIDENCE_HORIZON,
+        });
+        mm.depth_lean = (evidence || arm == "depth-lean").then_some(DepthLeanSetup {
+            memory: refreshes(o.lean_memory),
+            prior: o.lean_prior,
+            limit: 4.0,
+            horizon: EVIDENCE_HORIZON,
+        });
+        mm.spread_table = (evidence || arm == "spread-table").then_some(SpreadTableSetup {
+            memory: refreshes(o.table_memory),
+            least: 5.0,
+            horizon: EVIDENCE_HORIZON,
+        });
     }
+    cfg.competitor = o.competitor.map(|ticks| MmSetup {
+        extra_width: ticks - 1.0,
+        ..DEFAULT_COMPETITOR
+    });
     match o.seconds {
         Some(seconds) => cfg.lasting(seconds),
         None => cfg,
@@ -640,18 +746,40 @@ fn run_settings(all: &[Options], tables: &Tables, path: &str) -> Result<(), Stri
             .agents
             .iter()
             .find(|a| [SPOOFER_ID, ADAPTIVE_ID].contains(&a.agent_id));
+        let value = r.price_discovery.final_value as f64;
+        let at_value = |id| r.stats.agent(id).map_or(0.0, |a| a.pnl(value));
+        let widened = r.mm.as_ref().and_then(|mm| mm.loss_width);
+        let judged = widened.map_or([0.0; 2], |w| w.sides.map(|s| s.loss));
         Ok(format!(
-            "{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             o.name,
             run_row(j, &r)?,
             r.mm.as_ref().map_or(0.0, |mm| mm.mean_quote_displacement),
             spoofer.map_or(0.0, |a| a.pnl(r.final_mid)),
             spoofer.map_or(0.0, |a| a.pnl(r.price_discovery.final_value as f64)),
-            spoofer.map_or(0, |a| a.position)
+            spoofer.map_or(0, |a| a.position),
+            at_value(MM_ID),
+            r.mm.as_ref().map_or(0.0, |mm| mm.fills_at_value),
+            r.mm.as_ref().map_or(0.0, |mm| mm.mean_width),
+            widened.map_or(0.0, |w| w
+                .sides
+                .map(|s| s.largest_width)
+                .iter()
+                .fold(0.0, |a, b| b.max(a))),
+            judged[0].max(judged[1]),
+            widened.map_or(0.0, |w| (w.allowed[0] - judged[0])
+                .min(w.allowed[1] - judged[1])),
+            widened.map_or(0.0, |w| w.largest_move),
+            at_value(NOISE_ID),
+            r.stats.agent(NOISE_ID).map_or(0, |a| a.filled_quantity),
+            at_value(COMPETITOR_ID),
+            r.stats
+                .agent(COMPETITOR_ID)
+                .map_or(0, |a| a.filled_quantity)
         ))
     })?;
     let header = format!(
-        "setting,{RUN_COLUMNS},quote_displacement,spoofer_pnl,spoofer_pnl_at_value,spoofer_position"
+        "setting,{RUN_COLUMNS},quote_displacement,spoofer_pnl,spoofer_pnl_at_value,spoofer_position,pnl_at_value,fills_at_value,width,largest_width,judged_loss,loss_allowance_left,largest_move,noise_pnl_at_value,noise_lots,competitor_pnl_at_value,competitor_lots"
     );
     write_lines(path, &header, rows)
 }

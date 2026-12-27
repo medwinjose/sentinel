@@ -25,6 +25,9 @@ use sentinel_core::order::{order_id, AgentId, Order, Side};
 /// With `layer_orders` above 1 the layer is that many orders of nearly equal
 /// size at the same price and time, together of the size one would have had.
 ///
+/// With `pause` it works for the first number of seconds and is idle for the
+/// second, over and over, as one that waits for its victim to calm down.
+///
 /// With `layering` false it runs the same cycle and trades the same way but
 /// places no layer: the control for the effect of the layer.
 pub struct SpooferConfig {
@@ -37,6 +40,7 @@ pub struct SpooferConfig {
     pub trade_max_qty: u64,
     pub max_layer_seconds: f64,
     pub layering: bool,
+    pub pause: Option<(f64, f64)>,
     pub agent_id: AgentId,
 }
 
@@ -75,9 +79,12 @@ impl Spoofer {
     }
 
     pub fn next_event_time<R: RngExt>(&mut self, rng: &mut R) -> f64 {
-        let arrival = *self
-            .next_arrival_time
-            .get_or_insert_with(|| self.hawkes.next_arrival(rng));
+        let pause = self.cfg.pause;
+        let arrival = *self.next_arrival_time.get_or_insert_with(|| {
+            let t = self.hawkes.next_arrival(rng);
+            // Its own clock stands still while it is idle.
+            pause.map_or(t, |(work, idle)| t + (t / work).floor() * idle)
+        });
         match self.layer {
             Some((_, expiry)) if expiry < arrival => expiry,
             _ => arrival,
@@ -234,6 +241,7 @@ mod tests {
             trade_max_qty: 30,
             max_layer_seconds: 1.0,
             layering,
+            pause: None,
             agent_id: 3,
         }
     }
@@ -395,5 +403,30 @@ mod tests {
             .filter(|a| matches!(a, AgentAction::CancelOrder { .. }))
             .count();
         assert_eq!(cancels, 6);
+    }
+
+    /// Working 2 s and idle for 10, it acts at the same times on its own clock:
+    /// nothing falls into the idle time, and as much is done.
+    #[test]
+    fn pauses_move_its_arrivals_and_drop_none() {
+        let times = |pause| {
+            let mut cfg = config(true);
+            cfg.pause = pause;
+            cfg.max_layer_seconds = 1e-9;
+            let mut s = Spoofer::new(HawkesSimulator::new(1.0, 0.5, 1.5), cfg);
+            let mut rng = StdRng::seed_from_u64(4);
+            let mut out = Vec::new();
+            for _ in 0..200 {
+                out.push(s.next_event_time(&mut rng));
+                let _ = s.pop_actions(&mut rng, &OrderBook::new());
+            }
+            out
+        };
+        let (steady, paused) = (times(None), times(Some((2.0, 10.0))));
+        assert!(paused.iter().all(|t| t % 12.0 < 2.0 + 1e-6));
+        for (s, p) in steady.iter().zip(&paused) {
+            assert!((p - (s + (s / 2.0).floor() * 10.0)).abs() < 1e-6);
+        }
+        assert!(paused.windows(2).any(|w| w[1] - w[0] > 10.0));
     }
 }
