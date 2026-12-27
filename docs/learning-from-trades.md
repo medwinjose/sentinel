@@ -6,6 +6,90 @@ believing depth has just cost it money. Displayed orders are free to fake; trade
 page tests a market maker that lets trades teach it: how far to stand from the price, and how much
 to believe of the depth it sees. Everything here is simulated, except where real data are named.
 
+**Result: it loses far less to manipulation than a market maker that reads depth, ignores it or
+weights it, but no less than one that simply always quotes 6 ticks wider.** Against that simple
+rival no difference is shown in the standard market, and in the informative one the rule is worse.
+The plan below was public before its seeds were run, said that this was to be expected, and was
+run once.
+
+## Results
+
+1,000 seeds, simulation, beside a second market maker. The rule less another market maker, each
+facing the strongest limited attack found against it: mean difference in the result at the true
+value, ticks × lots per run of 300 s, with its 95 % interval. Above 0 the rule is better.
+
+| The rule less a market maker that | Standard market | Informative market |
+|---|---|---|
+| **always quotes 6 ticks wider** | **−4.3 [−9.7, +1.0], not shown** | **−17.4 [−21.9, −13.0]** |
+| reads depth in full | +117.2 [+110.0, +124.4] | +123.7 [+112.6, +134.6] |
+| ignores depth | +190.0 [+180.9, +199.1] | +53.1 [+48.1, +58.1] |
+| weights depth, anonymous | +247.1 [+230.8, +263.7] | +98.1 [+88.7, +107.6] |
+
+![The result of each market maker](figures/costly-evidence.svg)
+
+**Against the fixed wider quote,** in every setting. "Rival" is the second market maker:
+
+| The rule less the fixed wider quote | Standard market | Informative market |
+|---|---|---|
+| no spoofer | −0.2 [−5.3, +4.9], not shown | −18.4 [−21.8, −15.0] |
+| the standard spoofer | −72.5 [−81.8, −63.1] | −101.1 [−106.4, −95.8] |
+| **limited attack made for each (main)** | −4.3 [−9.7, +1.0], not shown | −17.4 [−21.9, −13.0] |
+| unlimited attack made for each | −25.0 [−32.2, −17.6] | −14.3 [−43.7, +15.0], not shown |
+| no spoofer, rival of 2 ticks | +3.6 [+0.4, +6.6], not shown | −8.9 [−11.1, −6.7] |
+| standard spoofer, rival of 2 ticks | +31.6 [+25.6, +37.5] | +3.0 [−0.6, +6.7], not shown |
+| no spoofer, no rival | −25.0 [−32.2, −17.7] | −22.6 [−25.8, −19.4] |
+| standard spoofer, no rival | −56.6 [−75.5, −37.7] | −86.9 [−92.9, −81.1] |
+
+- **Learning when to stand back was worth nothing over always standing back.** The fixed quote is
+  found better in 10 of 16 comparisons and the rule in one, where a rival that loses money leaves
+  the fixed quote almost no trades (4 a run). When nobody attacks, the rule comes closer to the
+  price, trades three to five times as often and earns no more for it.
+- **Against the three that quote one tick from the price it wins in every main comparison.** These
+  lose without any spoofer too, so most of that gain is the distance, not a defence against lies.
+- **The parts.** In the standard market the whole rule is better than each part alone. In the
+  informative one its half-spread from trades does as well by itself (−1.7 [−7.2, 3.8]). Learned
+  depth alone does not protect.
+- **What stands behind it.** Adverse selection falls as well, but the fixed quote has the least of
+  all. Wider quotes cost others: the noise trader loses 1.38 ticks a lot in the standard market
+  beside the rule and 1.57 beside the fixed quote, against 0.80 beside full depth.
+- **The proof in the runs.** In 32,000 runs with a width the judged losses never exceeded what the
+  first line allows. The largest move of the level within the 5 s was 119 ticks
+  under a limited attack and 464 under an unlimited one: with a B like that the second bound
+  promises little.
+
+**Under the limited attack made for each,** standard market:
+
+| The market maker | Result at the true value | Adverse selection | Fills | The attacker at the true value | Noise trader per lot |
+|---|---|---|---|---|---|
+| **learns from its trades** | +15.1 [+11.1, +19.2] | 76 | 35 | −492 | −1.38 |
+| always quotes 6 ticks wider | +19.5 [+15.7, +23.2] | 27 | 12 | −1,496 | −1.57 |
+| reads depth in full | −102.1 [−108.3, −96.0] | 347 | 276 | −1,604 | −0.80 |
+| ignores depth | −174.8 [−182.8, −166.8] | 352 | 196 | −2,668 | −0.89 |
+| weights depth, anonymous | −232.0 [−248.4, −216.3] | 363 | 154 | −1,071 | −1.07 |
+| its width from losses alone | −65.8 [−75.1, −56.5] | 193 | 101 | −2,948 | −1.17 |
+| its learned depth alone | −134.0 [−140.5, −127.6] | 268 | 164 | −1,575 | −0.86 |
+| its half-spread from trades alone | −73.2 [−85.2, −60.7] | 208 | 92 | −2,385 | −1.41 |
+
+Informative market:
+
+| The market maker | Result at the true value | Adverse selection | Fills | The attacker at the true value | Noise trader per lot |
+|---|---|---|---|---|---|
+| **learns from its trades** | −12.6 [−15.6, −9.4] | 35 | 13 | −918 | −0.51 |
+| always quotes 6 ticks wider | +4.8 [+2.0, +7.8] | 10 | 6 | −296 | −0.45 |
+| reads depth in full | −136.3 [−147.4, −125.0] | 229 | 118 | −2,025 | −0.53 |
+| ignores depth | −65.7 [−70.2, −61.2] | 108 | 58 | −285 | −0.67 |
+| weights depth, anonymous | −110.7 [−120.5, −101.2] | 183 | 78 | −2,230 | −0.62 |
+| its width from losses alone | −42.3 [−48.6, −36.2] | 73 | 37 | −1,448 | −0.68 |
+| its learned depth alone | −67.3 [−71.0, −63.7] | 125 | 67 | −2,457 | −0.61 |
+| its half-spread from trades alone | −10.9 [−16.3, −5.6] | 35 | 16 | −895 | −0.57 |
+
+**What is left of the idea.** A width that follows its own losses is a safe thing to run: while
+the price moves by a bounded amount in 5 s, the losses it judges cannot add up without limit,
+whoever trades against it. But in these two markets the best answer to manipulation found so far
+is plain distance. The rule sees a loss 5 s late, and pays for each lesson; the fixed quote pays
+nothing for it and gives up trades that were not worth having. Whether learning pays in a market
+whose danger changes was not tested.
+
 ## The rule
 
 Quotes are replaced every 0.1 s, one lot a side. The *level* is the price of the last trade
@@ -100,8 +184,8 @@ the proof is checked as well, and the largest move of the level is recorded.
 
 ## The plan, fixed before the run
 
-Everything below was found on seeds 56000 to 59999. The comparisons run once on **seeds 60000 to
-60999**, after this page and [the plan](evidence/costly-evidence-plan.json) are public.
+Everything below was found on seeds 56000 to 59999. The comparisons were run once, on **seeds 60000
+to 60999**, after this text and [the plan](evidence/costly-evidence-plan.json) were public.
 
 **Settings.** One rule chose them, with the second market maker present: the largest value of the
 lowest mean result over six cells, the two markets each without a spoofer, with the standard one
@@ -191,4 +275,9 @@ python -m sentinel_analysis.costly_evidence choose --work WORK --out choice.json
 python -m sentinel_analysis.costly_evidence search --work WORK --choice choice.json --plan plan.json
 python -m sentinel_analysis.costly_evidence run --work WORK \
     --plan ../docs/evidence/costly-evidence-plan.json --runs runs.csv --out result.json
+python -m sentinel_analysis.costly_evidence plot --json result.json --out figure.svg
 ```
+
+Files: [costly-evidence.json](evidence/costly-evidence.json) (every mean and comparison),
+[costly-evidence-runs.csv](evidence/costly-evidence-runs.csv) (the rows of the main comparisons, one
+per seed) and [the plan](evidence/costly-evidence-plan.json) with the attacks.

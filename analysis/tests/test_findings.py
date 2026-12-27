@@ -209,6 +209,10 @@ CLAIMS = {
         f"p {value('learning-quotes', 'tests/rule less fixed/p'):.3f}",
         f"better on {6 - value('learning-quotes', 'tests/rule less fixed/days_better')} of 6",
     ],
+    "A market maker that learns its distance": lambda: [
+        estimate("costly-evidence", f"families/main/{m}:limited:rule_less_fixed_width", ".1f", "mean", "interval")
+        for m in ("standard", "informative")
+    ],
     "Weights learned from": lambda: [
         f"{value('learned-depth', 'tests/learned_less_full/days_above')} of 15",
         estimate("learned-depth", "statistics/learned_less_full", ".4f", "mean", "bootstrap"),

@@ -13,7 +13,8 @@ tested. All three have results, below, including the models that failed. **The m
 simulation the defence cuts a spoofed market maker's adverse selection by about a third. Ignoring
 the depth of the book does better still where honest depth says little about the price, and worse
 where it says as much as in exchange data. A spoofer that knows the defence and adapts to it takes
-the gain away.**
+the gain away. A market maker that learns from what its trades cost it holds up better, but no better
+than one that simply quotes wider.**
 
 ## Problem
 
@@ -84,7 +85,7 @@ cluster.
 | Fuzzing, and clients that flood or do not read | [fuzzing](docs/fuzzing.md) |
 | Agreement under crashes and under lying replicas; everything started at once | [consensus](docs/consensus.md) · [bft](docs/bft.md) · [cluster](docs/cluster.md) |
 | TLA+ specifications and Kani proofs | [formal-verification](docs/formal-verification.md) |
-| Agents, market maker, trust weights and their test, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [confirmatory](docs/confirmatory.md) · [informative-depth](docs/informative-depth.md) · [robustness](docs/robustness.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
+| Agents, market maker, trust weights and their test, metrics | [threat-model](docs/threat-model.md) · [depth-trust](docs/depth-trust.md) · [confirmatory](docs/confirmatory.md) · [informative-depth](docs/informative-depth.md) · [robustness](docs/robustness.md) · [learning-from-trades](docs/learning-from-trades.md) · [market-maker](docs/market-maker.md) · [execution-metrics](docs/execution-metrics.md) |
 | Data, estimates, simulator against data | [data-pipeline](docs/data-pipeline.md) · [empirical-microstructure](docs/empirical-microstructure.md) · [price-discovery](docs/price-discovery.md) · [signal-research](docs/signal-research.md) · [quoting-strategies](docs/quoting-strategies.md) · [execution-schedules](docs/execution-schedules.md) · [fi2010-benchmark](docs/fi2010-benchmark.md) · [stylised-facts](docs/stylised-facts.md) |
 | Backtester, Python interface, agents as clients | [backtester](docs/backtester.md) · [python-interface](docs/python-interface.md) · [network-clients](docs/network-clients.md) · [exchange-latency](docs/exchange-latency.md) |
 
@@ -105,6 +106,7 @@ bootstrap intervals.
 | Does it cost the market maker anything without a spoofer? | Not measurably against reading depth in full: +1.3 [−0.9, 3.5], within the margin of 23 set beforehand |
 | What does it cost honest traders? | 15.9 % of the quantity they display is discounted, and 15.6 % without a spoofer |
 | **Does it hold against a spoofer that adapts to it?** | **No.** Against the best of 384 scripted attacks made for each, the weights do no better than reading depth in full, in either market (−5.4 [−20.2, 9.2] and +2.4 [−4.0, 8.7]); against the strongest attack found, a learning spoofer, they do worse (+184 and +718 per run of 300 s). None of those attacks makes money. [Plan published first](docs/robustness.md), 1,000 other seeds |
+| Can a market maker learn its way out of it? | **Not better than by quoting wider.** One that sets its distance and its use of depth by what its trades cost it ends 53 to 247 ticks × lots per run above those that read, weight or ignore depth, each facing the strongest attack of limited cost made for it; against one that always quotes 6 ticks wider, −4.3 [−9.7, 1.0] and −17.4 [−21.9, −13.0]. Another measure: its result at the true value, beside a second market maker. [Plan published first](docs/learning-from-trades.md), 1,000 other seeds |
 | Does it hold in other settings, against the standard spoofer? | Yes, in 110 of 112 comparisons over 56 settings; not where honest orders follow the value ten times a second |
 | What if the spoofer splits its layer into 25 orders? | Most of the gain goes: 31.3 [26.8, 36.1] less than reading depth in full |
 | Would it help to know who owns each order, or to widen the spread instead? | Owner ids give no advantage (+5.8 [1.2, 10.4] against the anonymous weights). Widening the spread by a market-wide trust score is worse than no defence (+114.6 [108.9, 120.4]) |
@@ -185,7 +187,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 584 Rust tests (one of them for Windows only, and two longer checks run by name) and 557 Python tests: unit, property-based, differential (the book
+- **Tests:** 584 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** eight coverage-guided targets for everything that reads bytes from a client, a peer
@@ -256,7 +258,8 @@ layering causes, and what does it cost honest liquidity providers? The
 experiments answer it for a spoofer that does not adapt: yes against reading depth in full; against
 ignoring it, [no](docs/confirmatory.md) where honest depth says little about the price and
 [yes](docs/informative-depth.md) where it says as much as in the Deribit data. Against a spoofer that
-knows the defence and adapts, [no](docs/robustness.md).
+knows the defence and adapts, [no](docs/robustness.md); a market maker that learns from its trades
+does better there, but [not better](docs/learning-from-trades.md) than one that quotes wider.
 
 ## Limitations
 

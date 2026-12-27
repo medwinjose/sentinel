@@ -21,6 +21,13 @@ criteria. The [README](../README.md#limitations) has the short version.
   a learner, they are worse, by 183.7 and 717.9 ticks × lots per run of 300 s. That attacker loses
   money, knows the market and has rehearsed in it; stronger attacks than those found may exist
   ([robustness.md](robustness.md)).
+- **A market maker that learns from its trades does not beat one that always quotes 6 ticks wider**
+  ([learning-from-trades.md](learning-from-trades.md)): it is worse in 10 of 16 comparisons and
+  better in one. Its outcome, the result at the true value, was chosen after trials on other seeds had
+  shown that its adverse selection does not fall everywhere. What is proved about it concerns losses
+  judged 5 s after each trade, not the final result, and needs a price that moves by a bounded amount.
+  In a replay of recorded prices it loses less than the Avellaneda–Stoikov quotes only by trading a
+  fiftieth as much ([quoting-strategies.md](quoting-strategies.md)).
 - The weights discount 15.6 % of honest displayed quantity even without a spoofer; a
   split layer keeps a mean weight of 0.59 on pilot seeds; and in the market whose honest orders
   live 0.59 s on average, as in the exchange data, layers are trusted more than honest orders

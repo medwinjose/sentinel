@@ -20,9 +20,10 @@ All notable changes to this project are documented here. The format follows
   its own losses, leans on depth as far as depth foretold the price, and takes the half-spread that
   would have earned most; with a second market maker beside it, a scripted spoofer that pauses, and a
   learning spoofer rewarded for the market maker's loss. Off by default (options of `depth-trust`).
-- The plan of its comparison with a market maker that always quotes wider and with the earlier ones,
-  each facing the strongest attack found against it (`docs/learning-from-trades.md`,
-  `docs/evidence/costly-evidence-plan.json`, `sentinel_analysis.costly_evidence`).
+- Its comparison with a market maker that always quotes wider, which it does not beat, and with the
+  earlier ones, which it does, each facing the strongest attack found against it
+  (`docs/learning-from-trades.md`, `docs/evidence/costly-evidence.json`,
+  `sentinel_analysis.costly_evidence`).
 - Fuzz target `ordering`: the wire decoder, a replica that has already executed requests, and its
   files (`docs/fuzzing.md`).
 - Every finding on markets on one page, with method, interval and command (`docs/quant.md`); a test

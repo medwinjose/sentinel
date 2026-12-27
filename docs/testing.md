@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 584 Rust tests (one of them for Windows only, and two longer checks run by name) and 557 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 584 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -211,7 +211,9 @@ put into the code or a specification on purpose, one at a time, to see whether a
   judged losses never exceed what its width allows, and a planted fault in the width breaks that;
   with every part off the simulator's fixed-seed fingerprints are unchanged. Of 58 bugs planted in
   the engine 46 were caught at once and 12 after further tests; of 52 in the analysis 40 and 12; of 14
-  in the backtester's quoter 13 and one ([details](learning-from-trades.md)).
+  in the backtester's quoter 13 and one. The main comparisons were recomputed with separately written
+  code, and the Linux build gives the same rows on 100 seeds of every cell, byte for byte
+  ([details](learning-from-trades.md)).
 - **Daily variance.** The models are checked on simulated series with a known model before the data
   are read; of 25 bugs planted 21 were caught at once and two after further tests, and two change
   nothing ([details](empirical-microstructure.md#forecasting-the-next-days-variance)).

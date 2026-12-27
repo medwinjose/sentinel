@@ -77,6 +77,11 @@ against the alternative, negative meaning less loss.
 | Strongest attacker found, standard market | **+184 [137, 231]: the weights are worse** | −213 | attacks searched on other seeds ([page](robustness.md)) |
 | Strongest attacker found, informative market | **+718 [693, 743]: the weights are worse** | −1,192 | the same |
 
+- A market maker that learns its distance and its use of depth from what its trades cost it does better
+  than each of these, but not than one that always quotes 6 ticks wider: −4.3 [−9.7, 1.0] in the
+  standard market, not shown, and −17.4 [−21.9, −13.0] in the informative one, its result at the
+  true value, each facing the strongest attack of limited cost made for it (simulation, 1,000 paired
+  seeds, plan published first; [page](learning-from-trades.md)).
 - The weights help against a spoofer that does not adapt, and only where depth is worth reading
   are they better than not reading it. **An attacker that knows the weights beats them.**
 - As a detector the score tells the standard spoofer's orders from honest ones with an AUC of 0.962;
@@ -126,4 +131,5 @@ python -m $M.depth_detector run --out $E/depth-detector.json
 The remaining results take several steps, given on their pages: [FI-2010](fi2010-benchmark.md#reproduce),
 [latency](exchange-latency.md#reproduce), [the simulator's parameters](stylised-facts.md),
 [the queue models](empirical-microstructure.md#a-second-model-joint-moves-and-memory),
-[the adapting attacker](robustness.md#commands) and [real orders](order-level.md#reproduce).
+[the adapting attacker](robustness.md#commands), [the market maker that
+learns](learning-from-trades.md#commands) and [real orders](order-level.md#reproduce).

@@ -37,6 +37,10 @@ Every difference whose interval excludes 0 is also found by the corrected test.
   informative one 1,193, 1,911 and 3,103. So ignoring depth is no refuge either: this attacker also
   trades. Each defence faces a learner of its own, so the order of the three also depends on how well
   each learner was trained.
+- **Stronger attacks exist.** A later search that combines and alters whole policies, for another
+  measure and beside a second market maker, found attacks that harm every way of reading depth far more
+  than the learners here do, at a far higher cost to the attacker
+  ([learning-from-trades.md](learning-from-trades.md)).
 - **What it costs the attacker.** The strongest attacks lose 17,100 to 40,600 ticks × lots a run,
   valued at the fundamental value, to do 454 to 3,103 of harm. No attack found makes money by that
   measure. Marked at the mid, seven of the ten learners rewarded for profit seem to earn 5,900 to
