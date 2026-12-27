@@ -1,0 +1,29 @@
+{
+ "simulated": true,
+ "true": [
+  1.0,
+  0.35,
+  0.3,
+  0.2
+ ],
+ "mean_error": [
+  1.74752,
+  -0.0266518,
+  -0.0211708,
+  -0.200062
+ ],
+ "sd": [
+  2.0974,
+  0.11172,
+  0.196019,
+  0.284838
+ ],
+ "coefficients_come_back": true,
+ "false_rejections_at_5_percent": {
+  "0.0": 0.053,
+  "0.3": 0.069
+ },
+ "test_is_not_too_eager": true,
+ "best_models_in_the_90_percent_set": 0.936667,
+ "set_holds_the_best": true
+}

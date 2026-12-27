@@ -144,7 +144,7 @@ CLAIMS = {
         f"keeps {value('signals', 'holm_rejections')}",
         f"Hochberg {value('signals', 'bh_rejections')}",
     ],
-    "The variance of the next": lambda: [
+    "The variance of the next half": lambda: [
         estimate("volatility-forecast", HAR, ".3f", "mean", "ci", -1),
         f"{value('volatility-forecast', HAR + '/days_lower')} of 6 days",
     ],
@@ -197,6 +197,10 @@ CLAIMS = {
     "Strongest attacker found, informative": lambda: attacker("informative"),
     "As a detector": lambda: [
         shown(value("depth-detector", "settings/standard/scores/first_anonymous/auc/value"), ".3f"),
+    ],
+    "The variance of the next day": lambda: [
+        f"{value('volatility-daily', 'forecasts')} forecasts",
+        *(shown(value("volatility-daily", f"mean_loss/qlike/{m}"), ".3f") for m in ("har", "last", "garch")),
     ],
     "Weights learned from": lambda: [
         f"{value('learned-depth', 'tests/learned_less_full/days_above')} of 15",

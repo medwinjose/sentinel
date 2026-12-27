@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Forecasts of the next day's variance on four months of trades: too few days are left for a finding
+  (`docs/empirical-microstructure.md`, `docs/evidence/volatility-daily.json`,
+  `sentinel_analysis.empirical.volatility_daily`).
 - Depth weights learned from what the depth at each distance foretold, on real orders
   (`docs/order-level.md`, `docs/evidence/learned-depth.json`,
   `sentinel_analysis.empirical.learned_depth`, `order-log --distances-out`).

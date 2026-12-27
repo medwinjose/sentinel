@@ -37,6 +37,7 @@ their pages say so.
 | Its size? | Hardly: the best forecast lowers the squared error by 2.3 %, at 10 s | the same |
 | Do the signals survive the size of the search? | Of 39 trials Holm keeps 29 and Benjamini–Hochberg 32; the chosen rule breaks even at a fee of 0.3 to 0.7 bp, with no latency modelled | Deribit; purged folds, deflated Sharpe ratio, probability of overfitting ([page](signal-research.md)) |
 | The variance of the next half hour? | Better than by the last value: QLIKE lower by 0.096 [0.055, 0.138], on 6 of 6 days; no advantage over GARCH is shown | Deribit; regression on 0.5, 2 and 4 hours ([page](empirical-microstructure.md#forecasting-the-next-half-hours-variance)) |
+| The variance of the next day? | Not shown: 29 forecasts remain after a hole of 16 days in the data, and none of five comparisons passes. QLIKE 0.366 for averages of the last days, 0.727 for the last value, 0.335 for GARCH | Hyperliquid trades, October 2025 to January 2026 ([page](empirical-microstructure.md#forecasting-the-next-days-variance)) |
 | FI-2010, the public benchmark? | Macro F1 up to 0.767 on the published labels, but these mostly record moves already visible. On targets that lie ahead the best is 0.465, and direction is ranked with an AUC of up to 0.703 | FI-2010; the paper's nine folds ([page](fi2010-benchmark.md)) |
 
 ## Trading against the recorded market

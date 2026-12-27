@@ -312,6 +312,54 @@ persistence, and a model confidence set that kept both best models in 94 % of 30
   the first four hours of the test days, 129 could be forecast; the rest lack an unbroken book
   for at least 25 minutes or enough history, and two days contribute only 9 and 11.
 
+## Forecasting the next day's variance
+
+```bash
+python -m sentinel_analysis.empirical.volatility_daily check --out docs/evidence/volatility-daily-recovery.json
+python -m sentinel_analysis.empirical.volatility_daily extract --archives ARCHIVES --work SECONDS
+python -m sentinel_analysis.empirical.volatility_daily analyse \
+    --work SECONDS --out docs/evidence/volatility-daily.json
+```
+
+**Data.** The Deribit days are a month apart, so this part uses the trades of the bitcoin perpetual on
+Hyperliquid from October 2025 to January 2026, from the data set of
+[order-level.md](order-level.md#data) (Albers, Cucuringu, Howison and Shestopaloff,
+[doi 10.5281/zenodo.18184441](https://doi.org/10.5281/zenodo.18184441), CC BY 4.0). Only time, price
+and size are read. **The archive has no trades from 3 January 09:00 to 19 January 20:00 UTC**, and
+shorter holes on other days: 96 of the 123 days have at least 90 % of their 5-minute returns and
+count.
+
+**Method.** The models, the loss and the five comparisons of the half-hour study, fixed before a
+price was read: the realised variance of a day from overlapping 5-minute returns is forecast from the
+last day and the means of the last 5 and 22 days (Corsi 2009), with jumps or semivariances as variants,
+against the last value, the mean of the past and a GARCH(1,1) on daily returns. Every model is fitted
+again each day on all earlier days. The test is that of Diebold and Mariano over days with the
+small-sample correction of Harvey, Leybourne and Newbold, Holm at 5 %, and a finding also needs an
+interval from blocks of five days. On simulated days with a known model the coefficients come back, the
+test rejects a true null in 5.3 % of 1,000 sets (6.9 % with errors that depend on each other), and the
+confidence set holds the best models in 94 % of 300.
+
+**Results: too few days to show anything.** The first forecast needs 52 days of history, and after the
+January hole no window of 22 days is full enough, so 29 forecasts are left (5 December to 2 January)
+instead of the 70 the plan expected.
+
+| Forecast | QLIKE | HAR less this one | p |
+|---|---|---|---|
+| GARCH(1,1) | 0.335 | +0.031 [−0.058, 0.094] | 0.42 |
+| HAR | 0.366 | | |
+| HAR with jumps | 0.379 | −0.013 [−0.024, −0.001] | 0.047 |
+| HAR with semivariances | 0.393 | −0.027 [−0.045, 0.005] | 0.068 |
+| Mean of the past | 0.435 | −0.069 [−0.142, −0.022] | 0.034 |
+| Last value | 0.727 | −0.361 [−0.585, −0.083] | 0.015 |
+
+- **None of the five comparisons passes Holm's correction**; the smallest p, against the last value, is
+  0.015 and would need 0.010. The direction is that of the half-hour study: averages forecast better
+  than the last value, and jumps and semivariances add nothing.
+- The 90 % confidence set under QLIKE keeps GARCH, HAR and HAR with jumps. It leaves out the last value
+  and, narrowly, the two others (0.092 where 0.1 is needed).
+- The variance corresponds to a volatility of 50 % a year on average, from 12 % on the calmest day to
+  159 % on the wildest.
+
 ## Clustering of aggressive orders: a multivariate Hawkes model
 
 ```bash

@@ -1,0 +1,146 @@
+{
+ "data": "Hyperliquid BTC perpetual, trades, 2025-10-01 to 2026-01-31; doi 10.5281/zenodo.18184441, CC BY 4.0",
+ "days": 123,
+ "days_counted": 96,
+ "days_left_out": [
+  "20251013",
+  "20251018",
+  "20251101",
+  "20251108",
+  "20251113",
+  "20251116",
+  "20251122",
+  "20251129",
+  "20260103",
+  "20260104",
+  "20260105",
+  "20260106",
+  "20260107",
+  "20260108",
+  "20260109",
+  "20260110",
+  "20260111",
+  "20260112",
+  "20260113",
+  "20260114",
+  "20260115",
+  "20260116",
+  "20260117",
+  "20260118",
+  "20260119",
+  "20260120",
+  "20260121"
+ ],
+ "volatility_percent_a_year": {
+  "mean": 49.5768,
+  "calmest_day": 12.1546,
+  "wildest_day": 158.566
+ },
+ "har_coefficients_of_the_last_forecast": [
+  -0.391605,
+  0.337512,
+  0.200602,
+  0.474316
+ ],
+ "forecasts": 29,
+ "first": "20251205",
+ "last": "20260102",
+ "mean_loss": {
+  "qlike": {
+   "last": 0.727332,
+   "mean": 0.435338,
+   "har": 0.366111,
+   "har_jump": 0.378849,
+   "har_semi": 0.392968,
+   "garch": 0.334849
+  },
+  "mse": {
+   "last": 1084270000.0,
+   "mean": 1722020000.0,
+   "har": 1236840000.0,
+   "har_jump": 1324650000.0,
+   "har_semi": 1531960000.0,
+   "garch": 959270000.0
+  }
+ },
+ "tests_qlike": {
+  "har less last": {
+   "mean": -0.361221,
+   "t": -2.60414,
+   "p": 0.0145744,
+   "interval": [
+    -0.584647,
+    -0.0830342
+   ],
+   "days_lower": 15,
+   "days": 29,
+   "finding": "no difference shown"
+  },
+  "har less mean": {
+   "mean": -0.0692264,
+   "t": -2.22942,
+   "p": 0.0339851,
+   "interval": [
+    -0.141747,
+    -0.021887
+   ],
+   "days_lower": 19,
+   "days": 29,
+   "finding": "no difference shown"
+  },
+  "har less garch": {
+   "mean": 0.0312621,
+   "t": 0.810186,
+   "p": 0.424666,
+   "interval": [
+    -0.0583514,
+    0.094028
+   ],
+   "days_lower": 12,
+   "days": 29,
+   "finding": "no difference shown"
+  },
+  "har_jump less har": {
+   "mean": 0.0127384,
+   "t": 2.07739,
+   "p": 0.0470536,
+   "interval": [
+    0.000963867,
+    0.0237386
+   ],
+   "days_lower": 10,
+   "days": 29,
+   "finding": "no difference shown"
+  },
+  "har_semi less har": {
+   "mean": 0.0268566,
+   "t": 1.89884,
+   "p": 0.0679347,
+   "interval": [
+    -0.0053042,
+    0.0449534
+   ],
+   "days_lower": 12,
+   "days": 29,
+   "finding": "no difference shown"
+  }
+ },
+ "confidence_set_p": {
+  "qlike": {
+   "last": 0.0204,
+   "mean": 0.0916,
+   "har": 0.4578,
+   "har_jump": 0.1798,
+   "har_semi": 0.0916,
+   "garch": 1.0
+  },
+  "mse": {
+   "last": 0.5644,
+   "mean": 0.1716,
+   "har": 0.5644,
+   "har_jump": 0.2626,
+   "har_semi": 0.1716,
+   "garch": 1.0
+  }
+ }
+}
