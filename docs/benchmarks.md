@@ -115,20 +115,36 @@ it:
 
 | Benchmark | System | New design | Previous design |
 |---|---|---|---|
-| insert | Linux (WSL2) | 327 ns [317, 339]; 358 ns [337, 383] | 588 ns [568, 609]; 498 ns [478, 520] |
-| cancel | Linux (WSL2) | 487 ns [466, 513]; 489 ns [465, 523] | 678 ns [658, 700]; 742 ns [725, 759] |
-| cross_partial | Linux (WSL2) | 458 ns [436, 483]; 531 ns [508, 565] | 567 ns [551, 584]; 513 ns [502, 525] |
-| cross_full | Linux (WSL2) | 3.00 µs [2.77, 3.40]; 4.15 µs [3.00, 6.30] | 4.20 µs [4.08, 4.33]; 4.07 µs [3.89, 4.34] |
-| insert | Windows | 502 ns [461, 570]; 460 ns [444, 477] | 208 ns [189, 240]; 167 ns [162, 173] |
-| cancel | Windows | 639 ns [602, 680]; 612 ns [590, 638] | 979 ns [949, 1,016]; 971 ns [936, 1,020] |
-| cross_partial | Windows | 623 ns [606, 642]; 610 ns [593, 630] | 686 ns [655, 727]; 819 ns [782, 874] |
-| cross_full | Windows | 4.88 µs [4.64, 5.28]; 4.70 µs [4.56, 4.87] | 6.70 µs [6.45, 7.02]; 6.44 µs [6.32, 6.58] |
+| insert | Linux (WSL2) | 282 ns [260, 310]; 265 ns [255, 276] | 293 ns [268, 341]; 301 ns [267, 358] |
+| cancel | Linux (WSL2) | 815 ns [791, 847]; 877 ns [829, 939] | 1,382 ns [1,345, 1,426]; 1,224 ns [1,188, 1,268] |
+| cross_partial | Linux (WSL2) | 529 ns [516, 545]; 613 ns [485, 845] | 551 ns [530, 585]; 455 ns [449, 461] |
+| cross_full | Linux (WSL2) | 4.27 µs [4.19, 4.37]; 3.92 µs [3.77, 4.15] | 5.39 µs [5.09, 5.78]; 4.19 µs [4.11, 4.27] |
+| insert | Windows | 316 ns [252, 421]; 249 ns [233, 270] | 235 ns [194, 290]; 285 ns [254, 324] |
+| cancel | Windows | 959 ns [922, 1,002]; 980 ns [907, 1,068] | 1,442 ns [1,369, 1,524]; 1,647 ns [1,541, 1,770] |
+| cross_partial | Windows | 738 ns [674, 813]; 767 ns [715, 835] | 855 ns [783, 945]; 1,115 ns [982, 1,273] |
+| cross_full | Windows | 9.34 µs [9.05, 9.64]; 10.85 µs [10.48, 11.22] | 12.75 µs [12.17, 13.40]; 14.29 µs [13.79, 14.80] |
 
-On Windows, an insert into a freshly built book takes about 2.5 times as long with the new design
-as with the previous one, in both comparisons, while the same insert on a warm book (the harness
-above) is faster. Writing to the new order's slot before the timed insert, to rule out a first
-touch of new memory, did not change it. The cause has not been found. These figures are higher
-than the harness's because every timed operation runs on a book that was just built.
+Measured on 2026-12-28 in the order previous, new, new, previous. A cancel is faster with the new
+design in every pair; for an insert no difference is shown on either system. These figures are higher
+than the harness's because every timed operation runs on a book that was just built, and they are not
+comparable with the harness's or with one another across systems to better than the spread shown.
+
+**A slow insert that was not one.** Until then this page said that on Windows an insert into a fresh
+book takes 2.5 times as long with the new design. The cause was the benchmark. It let Criterion choose
+how many books to build before timing them, one for every ten iterations, and Criterion fits the
+number of iterations to the time they take. The new design builds a book faster, so it got more
+iterations and two books at a time where the previous one got one, and of two books the first has left
+the processor's caches when it is timed. Changing only the measurement time switches the effect for
+both designs:
+
+| Measurement time | Books built at a time | New design | Previous design |
+|---|---|---|---|
+| 3 s | 1 | 190 and 211 ns | 345 and 327 ns |
+| 5 s (as before) | 2 for the new, 1 for the previous | 922 and 1,324 ns | 307 and 315 ns |
+| 15 s | 1 to 10 for the new, 2 for the previous | 1,526 and 1,377 ns | 1,574 and 1,517 ns |
+
+The benchmark now builds one book at a time and passes it by reference, because moving the new
+design's larger book cost it about 50 ns more on Linux.
 
 ### Throughput on a mixed workload
 

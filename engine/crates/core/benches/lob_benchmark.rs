@@ -4,6 +4,13 @@ use rand::{RngExt, SeedableRng};
 use sentinel_core::book::OrderBook;
 use sentinel_core::order::{Order, Side};
 
+/// One book at a time, timed right after it was built. The batch sizes that
+/// follow the number of iterations would build one book for a design that is
+/// slow to build and several for a fast one; then all but the last have left
+/// the processor's caches, which costs more than the operation itself. The
+/// book is passed by reference: moving it is not part of the operation.
+const ONE_BOOK: BatchSize = BatchSize::PerIteration;
+
 fn populate_book(seed: u64, num_orders: usize) -> OrderBook {
     let mut book = OrderBook::new();
     let mut rng = StdRng::seed_from_u64(seed);
@@ -38,7 +45,7 @@ fn bench_lob(c: &mut Criterion) {
 
     // Benchmark 1: Insert (resting limit order)
     group.bench_function("insert", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let book = populate_book(42, num_initial_orders);
                 let order = Order {
@@ -51,32 +58,32 @@ fn bench_lob(c: &mut Criterion) {
                 };
                 (book, order)
             },
-            |(mut book, order)| {
-                let trades = book.add_limit_order(order);
+            |(book, order)| {
+                let trades = book.add_limit_order(*order);
                 assert!(matches!(&trades, Ok(t) if t.is_empty()), "insert must rest");
-                (book, trades)
+                trades
             },
-            BatchSize::SmallInput,
+            ONE_BOOK,
         )
     });
 
     // Benchmark 2: Cancel (resting order)
     group.bench_function("cancel", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || populate_book(42, num_initial_orders),
-            |mut book| {
+            |book| {
                 // Cancel an order near the middle of the insertion sequence
                 let cancelled = book.cancel_order(10_000);
                 assert!(cancelled.is_ok(), "the order to cancel must be resting");
-                (book, cancelled)
+                cancelled
             },
-            BatchSize::SmallInput,
+            ONE_BOOK,
         )
     });
 
     // Benchmark 3: Cross (partial fill)
     group.bench_function("cross_partial", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let book = populate_book(42, num_initial_orders);
                 let order = Order {
@@ -89,21 +96,21 @@ fn bench_lob(c: &mut Criterion) {
                 };
                 (book, order)
             },
-            |(mut book, order)| {
-                let trades = book.add_limit_order(order);
+            |(book, order)| {
+                let trades = book.add_limit_order(*order);
                 assert!(
                     matches!(&trades, Ok(t) if t.len() == 1),
                     "partial cross must fill once"
                 );
-                (book, trades)
+                trades
             },
-            BatchSize::SmallInput,
+            ONE_BOOK,
         )
     });
 
     // Benchmark 4: Cross (full fill walking the book)
     group.bench_function("cross_full", |b| {
-        b.iter_batched(
+        b.iter_batched_ref(
             || {
                 let book = populate_book(42, num_initial_orders);
                 let order = Order {
@@ -116,15 +123,15 @@ fn bench_lob(c: &mut Criterion) {
                 };
                 (book, order)
             },
-            |(mut book, order)| {
-                let trades = book.add_limit_order(order);
+            |(book, order)| {
+                let trades = book.add_limit_order(*order);
                 assert!(
                     matches!(&trades, Ok(t) if t.iter().map(|x| x.quantity).sum::<u64>() == 1000),
                     "full cross must fill its whole quantity"
                 );
-                (book, trades)
+                trades
             },
-            BatchSize::SmallInput,
+            ONE_BOOK,
         )
     });
 

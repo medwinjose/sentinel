@@ -146,9 +146,7 @@ criteria. The [README](../README.md#limitations) has the short version.
   not return the P&L attribution or the markout curve
   ([details](execution-metrics.md)).
 - Latency and throughput were measured on one laptop only, in-process. An order that trades
-  allocates the vector of trades the book returns. On Windows an insert into a freshly built
-  book of 20,000 orders takes 0.46 to 0.50 µs, about 2.5 times as long as with the book's
-  previous design, while inserts on a warm book are faster; the cause has not been found.
+  allocates the vector of trades the book returns.
 - The gateway has no authentication. It keeps up to 200,000 reports for a client that never
   confirms any, and an entry for every client id that was ever used, without a limit on their number
   ([docs/protocol.md](protocol.md#sessions)). Without a log directory a restart loses its state;

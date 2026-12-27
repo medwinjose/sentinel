@@ -476,6 +476,9 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- The benchmark of single book operations let the number of books in memory depend on how fast a design
+  builds one, which made an insert on Windows look 2.5 times slower than before the book's redesign. It
+  times one book at a time now; no difference is shown (`docs/benchmarks.md`).
 - On a machine so busy that a greeting between two replicas took two seconds, the Byzantine-tolerant
   ordering gave up its connections and began them again without end, and answered nobody. The limit
   is ten seconds now.
