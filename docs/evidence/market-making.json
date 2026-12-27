@@ -86,25 +86,29 @@
   },
   "selected_options": {
     "S0": {
-      "join-touch": "--max-position"
+      "--max-position": "1000",
+      "--strategy": "join-touch"
     },
     "S1": {
-      "0.0": "--max-lots",
-      "10.052415066801483": "--skew-ticks",
-      "18.28285950279349": "--beta",
-      "quote": "--half-spread-ticks"
+      "--beta": "0.0",
+      "--half-spread-ticks": "10.052415066801483",
+      "--max-lots": "10",
+      "--skew-ticks": "18.28285950279349",
+      "--strategy": "quote"
     },
     "S2": {
-      "0.0": "--max-lots",
-      "4.539510592073787": "--skew-ticks",
-      "7.257050553338094": "--beta",
-      "quote": "--half-spread-ticks"
+      "--beta": "0.0",
+      "--half-spread-ticks": "4.539510592073787",
+      "--max-lots": "10",
+      "--skew-ticks": "7.257050553338094",
+      "--strategy": "quote"
     },
     "S3": {
-      "1.0": "--max-lots",
-      "4.539510592073787": "--skew-ticks",
-      "7.257050553338094": "--beta",
-      "quote": "--half-spread-ticks"
+      "--beta": "1.0",
+      "--half-spread-ticks": "4.539510592073787",
+      "--max-lots": "10",
+      "--skew-ticks": "7.257050553338094",
+      "--strategy": "quote"
     }
   },
   "selection_training_mean_pnl": {

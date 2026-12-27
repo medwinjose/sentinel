@@ -224,7 +224,7 @@ def analyse(raw: Path, workers: int) -> dict:
                         rows, s, days, "proportional", 10_000, fee)
         return out
 
-    params = {s: dict(zip(chosen[s][1::2], chosen[s][2::2])) for s in chosen}
+    params = {s: dict(zip(chosen[s][::2], chosen[s][1::2])) for s in chosen}
     return {
         "description": "Quoting strategies on the level-2 backtester (Deribit BTC-PERPETUAL); "
                        "parameters chosen on the training days; the test days are a second "

@@ -462,6 +462,8 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- `docs/evidence/market-making.json` listed the chosen settings of the quoting rules with each option
+  paired with the wrong value (`selected_options`); no result was affected.
 - A replica of the Byzantine-tolerant ordering that was more than four checkpoint windows behind
   never caught up, because it dropped the checkpoints that could have told it so. The others now
   send it the signed checkpoints that prove the present one.
