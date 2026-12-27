@@ -143,7 +143,7 @@ impl RefBook {
     fn imbalance(&self, ticks: i64, exclude: Option<AgentId>) -> Option<f64> {
         let b = self.depth_within(Side::Bid, ticks, exclude) as f64;
         let a = self.depth_within(Side::Ask, ticks, exclude) as f64;
-        (a + b > 0.0).then(|| (b - a) / (b + a))
+        (a + b > 0.0).then_some((b - a) / (b + a))
     }
 
     fn levels(&self, side: Side) -> Vec<(i64, Vec<Order>)> {

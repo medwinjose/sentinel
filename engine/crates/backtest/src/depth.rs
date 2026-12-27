@@ -141,7 +141,7 @@ pub fn imbalance(book: &LevelBook) -> Option<f64> {
     };
     let b = near(BookSide::Bid) as f64;
     let a = near(BookSide::Ask) as f64;
-    (a + b > 0.0).then(|| (b - a) / (b + a))
+    (a + b > 0.0).then_some((b - a) / (b + a))
 }
 
 /// Drive with [`DepthSampler::before`] after `Driver::advance` and before `Driver::apply`, and

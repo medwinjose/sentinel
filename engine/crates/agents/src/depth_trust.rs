@@ -377,7 +377,7 @@ impl AnonymousTrust {
                 Side::Ask => a += q,
             }
         }
-        (a + b > 0.0).then(|| (b - a) / (b + a))
+        (a + b > 0.0).then_some((b - a) / (b + a))
     }
 }
 
@@ -611,7 +611,7 @@ impl DepthTrust {
                 n += 1;
             }
         }
-        (n > 0).then(|| sum / n as f64)
+        (n > 0).then_some(sum / n as f64)
     }
 
     /// The imbalance the market maker reads at its refresh at `now_us`.
