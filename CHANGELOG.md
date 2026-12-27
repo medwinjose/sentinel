@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Depth weights learned from what the depth at each distance foretold, on real orders
+  (`docs/order-level.md`, `docs/evidence/learned-depth.json`,
+  `sentinel_analysis.empirical.learned_depth`, `order-log --distances-out`).
 - A market maker that learns from trades (`sentinel_agents::costly_evidence`): it widens each side by
   its own losses, leans on depth as far as depth foretold the price, and takes the half-spread that
   would have earned most; with a second market maker beside it, a scripted spoofer that pauses, and a

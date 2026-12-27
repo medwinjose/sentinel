@@ -9,7 +9,8 @@ weights, with the same settings, would do to the orders of a real exchange.
 all orders near the best price are cancelled within seconds, so the weights remove three quarters of
 the depth, and what is left says less about the next price change than the depth in full, on each
 of 30 days. A cancelled order was not an empty one: the quotes that leave quickly carry a part of
-what depth has to say.
+what depth has to say. Weights learned from what the depth at each distance foretold do no such harm:
+they do a little better than depth in full ([below](#weights-learned-from-what-depth-foretold)).
 
 ## Data
 
@@ -97,7 +98,32 @@ No setting makes the weighted depth more informative than the whole. A coarse lo
 larger. A horizon of 1 s in place of 5 s removes less and does nearly no harm, but its difference is
 still below 0, [−0.0045, −0.0034]. The horizon enters only the anonymous score.
 
-**What this does not show.** Whether the weights would help or hurt a market maker's result on this
+## Weights learned from what depth foretold
+
+The published weights follow from one idea, that an order counts as far as it stays. The other way
+round, depth can be counted as far as it has foretold the price. Per look, the number of lots on the bid
+and on the ask at each of six distances from the best price (0 to 5 ticks) enters as
+ln(1 + bid) − ln(1 + ask), and a logistic regression without a constant (ridge penalty 5) learns from
+the three days before how these six numbers go with the direction of the next price change. Method,
+days and tests were settled on 4 to 16 December; it was then judged once on 17 to 31 December, 15 days
+that the results above had already used for the other weights.
+
+| Signal on 17 to 31 December | AUC of the next price change |
+|---|---|
+| Weights learned by distance | 0.777 [0.763, 0.790] |
+| Depth in full | 0.772 [0.757, 0.786] |
+| Published anonymous weights | 0.727 [0.720, 0.734] |
+| **Learned, less depth in full** | **+0.0044 [0.0032, 0.0056], above 0 on 15 of 15 days** |
+| **Learned, less the published weights** | **+0.050 [0.040, 0.059], above 0 on 15 of 15 days** |
+
+Intervals are from 10,000 resamples of the days. Both differences in bold are found by t tests over days (Holm). The
+gain over depth in full is real and small. Nearly all the weight falls on the best price (0.264,
+against at most 0.017 at any other distance): on this exchange the depth behind it adds little. So
+the harm above comes from how the published weights are set, not from weighting depth as such. This
+says nothing about manipulation: nobody is known to have placed these orders to mislead, and
+weights learned in a calm month can be learned against by whoever knows them.
+
+**What this page does not show.** Whether the weights would help or hurt a market maker's result on this
 exchange: that needs its own orders in the book. Whether any of these orders was meant to mislead.
 Anything about other coins, months or exchanges.
 
@@ -123,4 +149,8 @@ python -m sentinel_analysis.empirical.order_level analyse --work COUNTS \
     --out ../docs/evidence/order-level.json
 python -m sentinel_analysis.empirical.plot_order_level \
     --json ../docs/evidence/order-level.json --out ../docs/figures/order-level.svg
+# The learned weights: 18 more replays, then the 15 days.
+python -m sentinel_analysis.empirical.learned_depth replay --dir HOURLY_FILES --work DISTANCES
+python -m sentinel_analysis.empirical.learned_depth analyse --work DISTANCES --looks COUNTS \
+    --out ../docs/evidence/learned-depth.json
 ```

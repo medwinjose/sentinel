@@ -84,6 +84,9 @@ against the alternative, negative meaning less loss.
   AUC falls by 0.053 [0.045, 0.061] from 0.782, on 30 of 30 days (Hyperliquid;
   [page](order-level.md)). The defence as tuned in the simulator does not carry over to that
   market.
+- Weights learned from what the depth at each distance foretold do no such harm: on 15 of 15 later days
+  they say a little more than depth in full, by 0.0044 [0.0032, 0.0056], and more than the published
+  weights by 0.050 [0.040, 0.059] ([page](order-level.md#weights-learned-from-what-depth-foretold)).
 
 ![The weights against the alternatives, standard market](figures/confirmatory.svg)
 

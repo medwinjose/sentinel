@@ -366,7 +366,13 @@ pub struct Look {
     pub imbalance: [f64; 3],
     /// The quantity within reach, in the same three ways.
     pub lots: [f64; 3],
+    /// Bids and asks in full by their distance from the best price of their
+    /// side, in ticks; what is farther is left out.
+    pub by_distance: [[f64; LOOK_DISTANCES]; 2],
 }
+
+/// The distances told apart in [`Look::by_distance`].
+pub const LOOK_DISTANCES: usize = 6;
 
 /// What a day gave. The pairs are the anonymous score and the owner score.
 #[derive(Clone, Debug)]
@@ -629,6 +635,7 @@ impl Day {
         }
         let keep = (now / self.setup.look_us).is_multiple_of(self.setup.keep_every);
         let mut sides = [[0.0; 3]; 2];
+        let mut by_distance = [[0.0; LOOK_DISTANCES]; 2];
         let mut past = Vec::new();
         for o in self.book.near(self.setup.ticks) {
             let Some(life) = self.lives.get_mut(&o.id) else {
@@ -640,6 +647,13 @@ impl Day {
             side[0] += q;
             side[1] += q * w[0];
             side[2] += q * w[1];
+            let behind = match o.side {
+                Side::Bid => bid - o.price,
+                Side::Ask => o.price - ask,
+            };
+            if let Some(d) = by_distance[o.side as usize].get_mut(behind as usize) {
+                *d += q;
+            }
             if keep {
                 let [a, b] = w.map(|w| weight_bin(w, JOINT_BINS));
                 self.report.joint[a * JOINT_BINS + b] += 1;
@@ -656,6 +670,7 @@ impl Day {
             mid2: bid + ask,
             imbalance: std::array::from_fn(|i| (b[i] - a[i]) / (b[i] + a[i])),
             lots: std::array::from_fn(|i| b[i] + a[i]),
+            by_distance,
         });
     }
 
@@ -880,8 +895,12 @@ mod tests {
         assert_eq!(looks[0].mid2, 202);
         assert_eq!(looks[0].lots[0], 60.0);
         assert!((looks[0].imbalance[0] - 40.0 / 60.0).abs() < 1e-12);
+        let bids = [30.0, 0.0, 0.0, 0.0, 0.0, 20.0];
+        let asks = [10.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        assert_eq!(looks[0].by_distance, [bids, asks]);
         // At 13 s the best bid is 95 and the far order comes into reach.
         assert_eq!((looks[12].mid2, looks[12].lots[0]), (197, 530.0));
+        assert_eq!(looks[12].by_distance[0], [20.0, 0.0, 0.0, 0.0, 0.0, 500.0]);
         assert_eq!((looks[14].mid2, looks[14].lots[0]), (192, 510.0));
         // Lives: 12.4 s cancelled, 14.3 s filled, the ask stayed 19.9 s.
         let near = &r.lives[0];

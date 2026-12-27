@@ -198,6 +198,11 @@ CLAIMS = {
     "As a detector": lambda: [
         shown(value("depth-detector", "settings/standard/scores/first_anonymous/auc/value"), ".3f"),
     ],
+    "Weights learned from": lambda: [
+        f"{value('learned-depth', 'tests/learned_less_full/days_above')} of 15",
+        estimate("learned-depth", "statistics/learned_less_full", ".4f", "mean", "bootstrap"),
+        estimate("learned-depth", "statistics/learned_less_anonymous", ".3f", "mean", "bootstrap"),
+    ],
     "On real orders": lambda: [
         estimate("order-level", f"{ORDERS}/anonymous_auc_cancel", ".3f", "mean", "interval"),
         f"{100 * value('order-level', ORDERS + '/anonymous_discount/mean'):.1f} %",

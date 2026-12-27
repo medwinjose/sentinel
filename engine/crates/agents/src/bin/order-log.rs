@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! order-log --day YYYY-MM-DD --dir FOLDER [--coin btc] [--looks-out FILE]
+//!           [--distances-out FILE]
 //!           [--lots-per-coin 1000] [--horizon 5] [--warm-up-s 3600]
 //!           [--silence-ms 2000] [--until-hour 24] [--decompress "gzip -dc"]
 //! ```
@@ -10,7 +11,9 @@
 //! data set described in `sentinel_agents::order_log`. Prints counts as JSON,
 //! and never an owner. The looks at the book go to FILE as rows of eight
 //! little-endian doubles: seconds, best bid plus best ask, the imbalance and
-//! the quantity in full, at the anonymous weights and at the owners'.
+//! the quantity in full, at the anonymous weights and at the owners'. The
+//! other FILE gets rows of fourteen: seconds, best bid plus best ask, the
+//! lots bid at 0 to 5 ticks behind the best bid, and the lots offered so.
 
 use sentinel_agents::depth_trust::{AnonymousSetup, MEMORY_SECONDS, PRIOR_SECONDS};
 use sentinel_agents::order_log::{Day, DayReport, DaySetup, Look, Record, Tally, RECORD};
@@ -23,11 +26,12 @@ use std::process::{Command, ExitCode, Stdio};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-const OPTIONS: [&str; 10] = [
+const OPTIONS: [&str; 11] = [
     "day",
     "dir",
     "coin",
     "looks-out",
+    "distances-out",
     "lots-per-coin",
     "horizon",
     "warm-up-s",
@@ -178,19 +182,29 @@ fn run() -> Res<()> {
         keep_every: 10,
         within_us: 5_000_000,
     });
-    let mut out = match options.0.get("looks-out") {
-        Some(path) => Some(BufWriter::new(File::create(path)?)),
-        None => None,
+    let open = |name: &str| -> std::io::Result<Option<BufWriter<File>>> {
+        let path = options.0.get(name);
+        path.map(|p| File::create(p).map(BufWriter::new))
+            .transpose()
     };
+    let mut out = open("looks-out")?;
+    let mut distances = open("distances-out")?;
     let mut failed = None;
     let mut look = |l: Look| {
-        let Some(out) = &mut out else { return };
-        let head = [l.time_us as f64 / 1e6, l.mid2 as f64];
-        for x in head.into_iter().chain(l.imbalance).chain(l.lots) {
-            if let Err(e) = out.write_all(&x.to_le_bytes()) {
-                failed = Some(e);
+        let mut write = |to: &mut Option<BufWriter<File>>, row: &[f64]| {
+            let Some(to) = to else { return };
+            for x in row {
+                if let Err(e) = to.write_all(&x.to_le_bytes()) {
+                    failed = Some(e);
+                }
             }
-        }
+        };
+        let head = [l.time_us as f64 / 1e6, l.mid2 as f64];
+        write(&mut out, &[&head[..], &l.imbalance, &l.lots].concat());
+        write(
+            &mut distances,
+            &[&head[..], &l.by_distance.concat()].concat(),
+        );
     };
     for hour in 0..hours {
         let path = dir.join(format!("{compact}_{coin}_{hour:02}.data.gz"));
@@ -200,8 +214,8 @@ fn run() -> Res<()> {
     if let Some(e) = failed {
         return Err(e.into());
     }
-    if let Some(mut out) = out {
-        out.flush()?;
+    for mut to in [out, distances].into_iter().flatten() {
+        to.flush()?;
     }
     println!("{}", json(day, &report));
     Ok(())
