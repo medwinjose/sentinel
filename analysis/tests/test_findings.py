@@ -202,6 +202,13 @@ CLAIMS = {
         f"{value('volatility-daily', 'forecasts')} forecasts",
         *(shown(value("volatility-daily", f"mean_loss/qlike/{m}"), ".3f") for m in ("har", "last", "garch")),
     ],
+    "Does a quoter that learns": lambda: [
+        estimate("learning-quotes", "tests/rule less base", ".5f", "mean", "interval"),
+        shown(-value("learning-quotes", "test/rule/result_per_traded_bp"), ".1f"),
+        f"{-value('learning-quotes', 'test/base/result_per_traded_bp'):.2f} bp",
+        f"p {value('learning-quotes', 'tests/rule less fixed/p'):.3f}",
+        f"better on {6 - value('learning-quotes', 'tests/rule less fixed/days_better')} of 6",
+    ],
     "Weights learned from": lambda: [
         f"{value('learned-depth', 'tests/learned_less_full/days_above')} of 15",
         estimate("learned-depth", "statistics/learned_less_full", ".4f", "mean", "bootstrap"),

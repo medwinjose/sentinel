@@ -48,6 +48,7 @@ money, and none did.
 | Question | Result | Method |
 |---|---|---|
 | Which quoting rule loses least? | All lose, on every day. Per test day: joining the best price −0.00372 BTC, Avellaneda–Stoikov −0.00103, Guéant–Lehalle–Fernandez-Tapia −0.00175, the last with a weighted mid −0.00169; mainly by trading less | Deribit; queue-position replay, 10 ms, no fee ([page](quoting-strategies.md)) |
+| Does a quoter that learns its distances from its own fills lose less? | Yes, by trading a fiftieth as much: less by 0.00093 [0.00032, 0.00153] BTC a day. Each dollar it trades loses more (3.7 against 0.84 bp), and a fixed wider quote did better on 6 of 6 days, not shown (p 0.057) | the same replay ([page](quoting-strategies.md#distances-learned-from-trades)) |
 | How should a 30-minute order be spread? | Trading early (Almgren–Chriss, κT = 3) lowers the standard deviation of the cost from 15.7 to 11.9 bp on 6 of 6 days; the mean differs by −0.03 bp [−0.20, 0.07] | Deribit; 184 half hours ([page](execution-schedules.md)) |
 | What does latency cost a market maker? | 10 ms multiply the daily loss of the Guéant–Lehalle–Fernandez-Tapia rule by 2.4, on 12 of 12 days. Adverse selection per unit falls by 0.27 bp [0.12, 0.46]; more stale quotes are hit | Deribit replay, all twelve days ([page](exchange-latency.md)) |
 

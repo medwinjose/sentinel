@@ -5,7 +5,7 @@ Four ways of quoting Deribit BTC-PERPETUAL are compared on the level-2 backteste
 Parameters are chosen on the six training days; the six test days have judged earlier analyses
 of the same data, so the comparison on them is a second look. The results describe these rules
 under the stated fill model, latency and fees; they are not a claim that any strategy is
-profitable, and none was.
+profitable, and none of the four was.
 
 ```
 cargo build --release -p sentinel-backtest -p sentinel-agents
@@ -73,7 +73,38 @@ seeds, γ scaled to the same skew per lot) the ranking is reversed: its market m
 with the widest quotes (−2 789 to −6 069 ticks × lots per run). Its book is thin and the market
 maker sets the touch, so the two settings are not comparable as markets.
 
-Files: `docs/evidence/market-making.json` (every setting, per day, with the attribution and
+## Distances learned from trades
+
+Can a quoter set its distances by what its trades cost it, as the simulated market maker of
+[learning-from-trades.md](learning-from-trades.md) does? Here nobody attacks and nobody reacts to its
+orders, so this asks only whether the rule is a sensible quoter on recorded prices. The base is
+S1. The rule takes the half-spread that would have earned most on the orders of the last
+minutes, and widens each side by its own losses 5 s after a fill, fading with time, up to 100
+ticks. Its rival is S1 with a fixed number of ticks added. The step and fade of the one (nine
+settings) and the ticks of the other (0 to 64) were chosen on the training days; tests and
+settings were fixed before the run, which was made once.
+
+| Test days, proportional cancels, 10 ms, no fee | BTC per day | USD traded per day | Per unit traded |
+|---|---|---|---|
+| S1 | −0.00103 | 942,638 | −0.84 bp |
+| S1, 64 ticks wider | +0.00002 | 4,632 | +2.5 bp |
+| The rule | −0.00011 | 20,978 | −3.7 bp |
+| Its width from losses alone | −0.00009 | 18,355 | −3.7 bp |
+| Its half-spread from trades alone | −0.00093 | 826,964 | −0.85 bp |
+
+**The rule loses less than S1 on 6 of 6 days** (+0.00093 BTC a day [0.00032, 0.00153]), **but
+only by trading a fiftieth as much, and each dollar it trades loses more.** The fixed wider
+quote did better than the rule on 6 of 6 days; with six days that is not shown (−0.00012
+[−0.00025, 0.00001], p 0.057). Both chosen settings are at the edge of what was tried, the
+widest quote and the largest step: the days reward not trading. The wide quote's gain comes from
+some 56 fills a day and is worth nothing as a claim.
+
+```
+python -m sentinel_analysis.learning_quotes --raw ../data/raw/tardis/deribit \
+    --out ../docs/evidence/learning-quotes.json
+```
+
+Files: `docs/evidence/learning-quotes.json`, `docs/evidence/market-making.json` (every setting, per day, with the attribution and
 markout curves) and `docs/evidence/market-making-simulation.json`.
 
 ## Limits

@@ -7,7 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - The backtester's quoter can set its distances by its own fills and by the trades it sees
-  (`--width-step`, `--width-fade`, `--width-open`, `--width-limit`, `--table-memory`).
+  (`--width-step`, `--width-fade`, `--width-open`, `--width-limit`, `--table-memory`);
+  on recorded prices it loses less only by trading less (`docs/quoting-strategies.md`,
+  `docs/evidence/learning-quotes.json`, `sentinel_analysis.learning_quotes`).
 - Forecasts of the next day's variance on four months of trades: too few days are left for a finding
   (`docs/empirical-microstructure.md`, `docs/evidence/volatility-daily.json`,
   `sentinel_analysis.empirical.volatility_daily`).
