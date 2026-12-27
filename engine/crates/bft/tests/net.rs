@@ -80,8 +80,16 @@ impl Four {
         self.lives += 1;
         let dir = self.home(id);
         std::fs::create_dir_all(&dir).unwrap();
+        let mut replica = ReplicaConfig::new(id, self.verifier.clone());
+        if self
+            .liar
+            .is_some_and(|l| l.1 == Behaviour::EquivocatingPrimary)
+        {
+            // It lies only while it leads: a slow start must not end that.
+            (replica.view_timeout_ms, replica.max_timeout_ms) = (5_000, 10_000);
+        }
         let cfg = NodeConfig {
-            replica: ReplicaConfig::new(id, self.verifier.clone()),
+            replica,
             key: keys::secret(&self.folder.0.join("keys"), "replica", id).unwrap(),
             addrs: self.addrs.clone(),
             audit: Some(dir.join(format!("executed-{}.bin", self.lives))),
@@ -259,23 +267,27 @@ fn hello(nonce: &[u8], to: u32, role: u8, id: u32, key: &Keypair) -> Vec<u8> {
     e.0
 }
 
-/// Connects to replica 0 and answers as told; what then arrives until the
-/// connection ends, or the open connection after `patience`.
-fn knock(addr: SocketAddr, answer: impl Fn(&[u8]) -> Vec<u8>, then: &[u8]) -> bool {
+/// Connects to replica 0 and answers as told; whether the connection is still
+/// open after `patience`.
+fn knock(
+    addr: SocketAddr,
+    answer: impl Fn(&[u8]) -> Vec<u8>,
+    then: &[u8],
+    patience: Duration,
+) -> bool {
     let mut s = TcpStream::connect(addr).unwrap();
     let mut nonce = [0; 32];
     s.read_exact(&mut nonce).unwrap();
     s.write_all(&answer(&nonce)).unwrap();
     let _ = s.write_all(then);
-    s.set_read_timeout(Some(Duration::from_millis(400)))
-        .unwrap();
+    s.set_read_timeout(Some(patience)).unwrap();
     let start = Instant::now();
     let mut b = [0; 16];
     loop {
         match s.read(&mut b) {
             Ok(n) if n > 0 => {}
             Ok(_) => return false,
-            Err(_) => return start.elapsed() >= Duration::from_millis(300),
+            Err(_) => return start.elapsed() >= patience * 3 / 4,
         }
     }
 }
@@ -290,7 +302,10 @@ fn strangers_and_malformed_input_are_turned_away() {
     let itself = keys::secret(&dir, "replica", 0).unwrap();
     let stranger = Keypair::derived("client", 1, 0);
     let ok = |n: &[u8]| hello(n, 0, 1, 0, &client);
-    assert!(knock(addr, ok, b""), "a client may stay");
+    let stays = Duration::from_millis(400);
+    assert!(knock(addr, ok, b"", stays), "a client may stay");
+    // Returns as soon as the replica hangs up; a busy machine may take long.
+    let let_in = |answer: Answer, then: &[u8]| knock(addr, answer, then, Duration::from_secs(20));
     let wrong: [(&str, Answer); 7] = [
         ("another key", &|n| hello(n, 0, 1, 0, &stranger)),
         ("an unknown client", &|n| hello(n, 0, 1, 9, &client)),
@@ -305,23 +320,23 @@ fn strangers_and_malformed_input_are_turned_away() {
         }),
     ];
     for (what, answer) in wrong {
-        assert!(!knock(addr, answer, b""), "{what} was let in");
+        assert!(!let_in(answer, b""), "{what} was let in");
     }
     // Frames from someone who is known.
     let status = |n: &[u8]| hello(n, 0, 0, 1, &replica);
     assert!(
-        !knock(addr, ok, &2_000u32.to_le_bytes()),
+        !let_in(&ok, &2_000u32.to_le_bytes()),
         "too long for a client"
     );
     assert!(
-        !knock(addr, ok, &[1, 0, 0, 0, 8]),
+        !let_in(&ok, &[1, 0, 0, 0, 8]),
         "a client that asks for less than a whole message"
     );
     let mut fetch = vec![9, 0, 0, 0, 8];
     fetch.extend_from_slice(&1u64.to_le_bytes());
-    assert!(!knock(addr, ok, &fetch), "a client may not ask for a state");
+    assert!(!let_in(&ok, &fetch), "a client may not ask for a state");
     assert!(
-        !knock(addr, status, &u32::MAX.to_le_bytes()),
+        !let_in(&status, &u32::MAX.to_le_bytes()),
         "too long for a replica"
     );
     // They serve as before.

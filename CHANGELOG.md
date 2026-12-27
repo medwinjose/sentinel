@@ -472,6 +472,9 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- On a machine so busy that a greeting between two replicas took two seconds, the Byzantine-tolerant
+  ordering gave up its connections and began them again without end, and answered nobody. The limit
+  is ten seconds now.
 - `docs/evidence/market-making.json` listed the chosen settings of the quoting rules with each option
   paired with the wrong value (`selected_options`); no result was affected.
 - A replica of the Byzantine-tolerant ordering that was more than four checkpoint windows behind

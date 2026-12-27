@@ -50,7 +50,9 @@ pub const MAX_REQUEST: usize = 1_024;
 /// Connections a replica serves at once.
 const MAX_CONNECTIONS: usize = 256;
 /// To say who one is after connecting.
-const HELLO_LIMIT: Duration = Duration::from_secs(2);
+/// On a busy machine this takes a second or two; with a limit near that,
+/// connections were given up and begun again without end.
+const HELLO_LIMIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(50);
 const TICK: Duration = Duration::from_millis(10);
 /// A log longer than this is replaced though no checkpoint came.
@@ -746,5 +748,27 @@ fn read_replies(
         }
         *lock(&links[j]) = None;
         out.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A replica on a busy machine may take seconds to ask who one is.
+    #[test]
+    fn a_slow_greeting_is_waited_for() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let slow = thread::spawn(move || {
+            let mut s = l.accept().unwrap().0;
+            thread::sleep(Duration::from_secs(3));
+            s.write_all(&[1; 32]).unwrap();
+            let mut hello = [0; HELLO];
+            s.read_exact(&mut hello).unwrap();
+        });
+        let key = Keypair::from_secret([7; 32]);
+        assert!(connect(addr, 0, Dest::Client(1), &key).is_ok());
+        slow.join().unwrap();
     }
 }

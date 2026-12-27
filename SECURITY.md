@@ -47,7 +47,7 @@ handle credentials.
   connects must sign fresh random bytes with a key the replica knows; every message is signed with
   Ed25519 (`ed25519-dalek`, with strict verification) and checkpoints are hashed with SHA-256
   (`sha2`). Nothing is encrypted. A connection takes one of 256 places before it has proved who it
-  is and is closed after two seconds of silence, so a local process can keep others from
+  is and is closed after ten seconds of silence, so a local process can keep others from
   connecting. Keys come from the operating system's random source, are written unencrypted to files
   in the run's folder (readable by the owner only on Unix, under the folder's permissions on
   Windows) and are removed with it; there is no way to replace a key while running. The simulation
