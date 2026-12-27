@@ -70,6 +70,11 @@ impl Client {
         self.next_seq - 1
     }
 
+    /// What it has asked and has no result for.
+    pub fn unanswered(&self) -> impl Iterator<Item = &ClientRequest> {
+        self.outstanding.values().map(|(r, _, _)| r)
+    }
+
     /// Requests to send to every replica now: resends of those unanswered
     /// for `resend_ms`, and new ones while the window allows. `make` gives
     /// the request for a request number.

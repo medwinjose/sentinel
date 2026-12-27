@@ -93,6 +93,9 @@ pub struct SimConfig {
     /// Replicas write down what they may not forget.
     pub durable: bool,
     pub crashes: Option<Crashes>,
+    /// Signatures that held which each replica remembers, about; 0 for none.
+    /// It changes no answer, only how long a run takes.
+    pub remember: usize,
 }
 
 impl SimConfig {
@@ -124,6 +127,7 @@ impl SimConfig {
             status_ms: 50,
             durable: false,
             crashes: None,
+            remember: 0,
         }
     }
 
@@ -335,7 +339,11 @@ fn dest_code(d: Dest) -> u64 {
 }
 
 fn replica_config(cfg: &SimConfig, verifier: &Verifier, i: u32, faulty: bool) -> ReplicaConfig {
-    let mut rc = ReplicaConfig::new(i, verifier.clone());
+    let verifier = match cfg.remember {
+        0 => verifier.clone(),
+        most => verifier.remembering(most),
+    };
+    let mut rc = ReplicaConfig::new(i, verifier);
     rc.batch_max = cfg.batch_max;
     rc.pipeline = cfg.pipeline;
     rc.checkpoint_every = cfg.checkpoint_every;

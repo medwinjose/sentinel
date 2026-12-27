@@ -53,7 +53,7 @@ pub fn replica(o: &Options) -> Result<bool, String> {
         .transpose()?;
     let node = Node::start(
         NodeConfig {
-            replica: ReplicaConfig::new(id, verifier),
+            replica: ReplicaConfig::for_processes(id, verifier),
             key: keys::secret(&keys, "replica", id).map_err(text)?,
             addrs: o.ports("ports")?.into_iter().map(local).collect(),
             audit: Some(dir.join(format!("executed-{}.bin", std::process::id()))),
@@ -65,7 +65,12 @@ pub fn replica(o: &Options) -> Result<bool, String> {
     .map_err(text)?;
     let alive = wanted();
     let mut last = String::new();
+    let mut linked = false;
     while alive.load(Ordering::SeqCst) {
+        if !linked && node.linked() + 1 == REPLICAS as usize {
+            linked = true;
+            println!("linked {}", node.linked());
+        }
         let s = node.status();
         if let Some(e) = s.failure {
             return Err(e);
@@ -226,6 +231,12 @@ fn play(stage: &mut Stage, cast: &Cast) -> Result<Return, String> {
     if let Some(l) = cast.liar {
         stage.note(&format!("replica {l} lies: {}", cast.behaviour.name()));
     }
+    // Requests that come before the first primary reaches the others cost it
+    // its turn, and one that lies would not get to do so.
+    wait(stage, "the replicas to be connected", |s| {
+        let linked = |id| s.last(&format!("bft-replica{id}"), "linked").is_some();
+        (0..REPLICAS).all(linked).then_some(())
+    })?;
     for c in 0..CLIENTS {
         let args = [
             ("id", c.to_string()),

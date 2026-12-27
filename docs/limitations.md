@@ -167,8 +167,9 @@ criteria. The [README](../README.md#limitations) has the short version.
   replicas; seven were run in simulation. Its members and keys are fixed, a state above 15 MiB
   cannot be sent to a replica that fell behind, and with one replica excluded and another stopped
   nothing is ordered until the stopped one returns. Faults that leave no evidence (silence, delay, a
-  consistent reordering) are tolerated but not excluded. Over loopback it answered about 2,100
-  requests per second against 15,100 of the crash-tolerant cluster. In the
+  consistent reordering) are tolerated but not excluded. Over loopback it answered about 3,700
+  requests per second against 14,800 of the crash-tolerant cluster; the wait for the disk sets its
+  pace, and on Linux it gained less than it was meant to ([details](bft.md#measurements)). In the
   simulation it sent about 6 to 10 times as many messages between replicas per request as the
   crash-tolerant sequencer and needed about 190 to 360 times its processor time, mostly
   signature checks ([details](bft.md#measurements)).

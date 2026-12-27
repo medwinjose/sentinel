@@ -128,7 +128,7 @@ Seeded simulation unless marked otherwise; timings are from one laptop.
 | Do clients see a consistent exchange? | In 600 further runs with skewed clocks and resent requests, every client history was linearizable against a model written apart from the engine |
 | How long does failover take? | Median 203 ms with 3 nodes and 200 ms with 5, over loopback TCP, 50 runs each |
 | How long does an order take through the replicated exchange? | Median 2.2 ms with 3 nodes and 2.9 ms with 5 at 200 requests per second, every record on disk at a majority before the answer; 99th percentile about 3 to 4 ms in runs without a disk stall and 87 to 174 ms in runs with one. Pooled, within the objectives set beforehand. One gateway without a log: 0.04 and 0.15 ms at 5,000 per second ([observability](docs/observability.md)) |
-| What if replicas lie? | In 270 runs with up to f of 3f + 1 replicas faulty, no two correct replicas disagreed, every faulty replica that left evidence was excluded, and no correct one was. In 19,395 further runs replicas were stopped at every single write to disk and started again, and none contradicted itself. As processes over TCP, four replicas order about 2,100 requests per second, against 15,100 for three crash-tolerant nodes ([bft](docs/bft.md)) |
+| What if replicas lie? | In 270 runs with up to f of 3f + 1 replicas faulty, no two correct replicas disagreed, every faulty replica that left evidence was excluded, and no correct one was. In 19,395 further runs replicas were stopped at every single write to disk and started again, and none contradicted itself. As processes over TCP, four replicas order about 3,700 requests per second, against 14,800 for three crash-tolerant nodes ([bft](docs/bft.md)) |
 | What survives a crash? | A log cut at each of 17,084 byte offsets recovered exactly the records before the cut, and each of 8,508 single-bit flips was reported ([durability](docs/durability.md)) |
 | Does it hold together as real processes? | One command starts three nodes, three replicas, the feed and the agents, kills two nodes and corrupts a replica on the way: in 20 of 20 runs on Windows and 10 of 10 on Linux the agents' results equalled a run without a network, the nodes' logs were equal, and the wrong replica was found and rebuilt ([cluster](docs/cluster.md)) |
 | Can an experiment outlive the processes that run it? | In 600 runs of the experiment scheduler with crashes, partitions and stalled workers, every job ended with its right result. In half of them one of five workers returned wrong results; it was found out each time, with one job in five given to two workers. As real processes: a network training whose worker was killed twice ended with the same predictions as an uninterrupted one ([scheduler](docs/scheduler.md)) |
@@ -187,7 +187,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 584 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests: unit, property-based, differential (the book
+- **Tests:** 593 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests: unit, property-based, differential (the book
   against a separate reference implementation), crash and network fault injection, and
   fixed-seed fingerprints.
 - **Fuzzing:** eight coverage-guided targets for everything that reads bytes from a client, a peer

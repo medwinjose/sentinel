@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 584 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 593 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -156,7 +156,8 @@ put into the code or a specification on purpose, one at a time, to see whether a
   correct replica is away, and connections that prove another key, replay an answer or claim a role
   they do not have; a scenario runs four replicas as processes of which one lies. Of 39 bugs planted
   in the network version tests caught 37, 9 of them after tests were added; two change nothing that
-  can be seen ([details](bft.md)).
+  can be seen. Of 27 in the version that remembers checked signatures tests caught 22, 5 of them after
+  tests were added; the others change no message of a correct replica ([details](bft.md)).
 - **Backtester.** Its replay of the 12 days of Deribit data gives the same best bid and ask,
   segments and aggressive-order events as the Python pipeline, row by row, and so does every one
   of 24 generated days. Each fill rule has a test with fills computed by hand; on 1,000 random
@@ -224,7 +225,7 @@ put into the code or a specification on purpose, one at a time, to see whether a
   the Byzantine-fault-tolerant replica with its files and the metrics endpoint, and check properties besides not crashing. On the code as it was
   they found four overflows and a decoder that accepted states no gateway writes, each fixed and
   given an ordinary test; afterwards each ran for an hour without a failure. Tests over loopback TCP check that a client that floods
-  or never reads its reports holds up nobody else. Each of 20 bugs planted for the targets was
+  or never reads its reports holds up nobody else. Each of 22 bugs planted for the targets was
   found, 6 of them only after the target was improved, and each of 43 in the parsers' limits, the
   queues and the network runners made a test fail ([details](fuzzing.md)).
 - **Agents as network clients.** With every latency 0, the whole result of a run equals the

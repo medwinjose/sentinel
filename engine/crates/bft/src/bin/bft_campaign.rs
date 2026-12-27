@@ -2,10 +2,14 @@
 //! prints one CSV line per run and a summary per behaviour:
 //!
 //! bft_campaign [--n N] [--seeds S] [--from SEED] [--behaviour NAME|all]
-//!              [--requests R] [--twice]
+//!              [--requests R] [--confirm-every K] [--remember N]
+//!              [--pipeline P] [--twice]
 //!
 //! `--twice` runs every seed a second time and fails the run if the two
-//! history hashes differ. Exit status 1 if any run failed.
+//! history hashes differ. `--remember` lets each replica remember about N
+//! signatures that held, which must change no history. `--pipeline` sets how
+//! many batches are on their way at once, 4 unless given; replicas that run
+//! as processes have 1. Exit status 1 if any run failed.
 
 use std::process::ExitCode;
 
@@ -18,6 +22,8 @@ struct Args {
     behaviours: Vec<Behaviour>,
     requests: u64,
     confirm_every: u64,
+    remember: usize,
+    pipeline: u64,
     twice: bool,
 }
 
@@ -29,6 +35,8 @@ fn parse() -> Result<Args, String> {
         behaviours: Behaviour::ALL.to_vec(),
         requests: 150,
         confirm_every: 0,
+        remember: 0,
+        pipeline: 4,
         twice: false,
     };
     let mut it = std::env::args().skip(1);
@@ -45,6 +53,12 @@ fn parse() -> Result<Args, String> {
                 a.confirm_every = value()?
                     .parse()
                     .map_err(|e| format!("--confirm-every: {e}"))?;
+            }
+            "--remember" => {
+                a.remember = value()?.parse().map_err(|e| format!("--remember: {e}"))?;
+            }
+            "--pipeline" => {
+                a.pipeline = value()?.parse().map_err(|e| format!("--pipeline: {e}"))?;
             }
             "--behaviour" => {
                 let v = value()?;
@@ -86,6 +100,8 @@ fn main() -> ExitCode {
             let mut cfg = SimConfig::new(seed, args.n, b);
             cfg.requests_per_client = args.requests;
             cfg.confirm_every = args.confirm_every;
+            cfg.remember = args.remember;
+            cfg.pipeline = args.pipeline;
             let mut r = run(cfg.clone());
             if args.twice {
                 let again = run(cfg);

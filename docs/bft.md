@@ -59,7 +59,8 @@ injected by the thousand and every run repeats exactly. The gateway binary does 
 cargo run --release -p sentinel-cluster -- byzantine --behaviour equivocating-primary
 ```
 
-starts four replicas and four clients as processes on 127.0.0.1. One replica lies in the way named
+starts four replicas and, once these are connected, four clients as processes on 127.0.0.1. One
+replica lies in the way named
 (any of the eight behaviours [below](#how-it-is-checked), or `none`), and one correct replica is
 killed after a third of the answers and started again 0.7 s later. The command then checks that
 
@@ -80,6 +81,24 @@ that is signed: whatever it accepts encodes to the same bytes, and it takes no m
 items than the bytes that arrived can hold. Each connection has 64 places for input that waits, so
 a replica that floods another waits itself, and what waits to be written has the limits of the
 gateway ([fuzzing.md](fuzzing.md#clients-that-send-too-much-or-read-too-little)).
+
+**What makes it faster over a network.** Three things, none of which changes what a message says, what
+a proof needs or what is on disk before it is said:
+
+- *A signature that held is not checked again.* The primary's signature on one header arrives once by
+  itself and again inside every prepare and commit. A replica keeps the SHA-256 of key, signature and
+  message of the last 33,000 to 65,000 signatures that passed the strict check. Only passes are kept, so
+  what it accepts is exactly what the strict check accepts. The threads that read the connections
+  check what they receive first, on other processors; the replica then finds the result.
+- *Replies are signed while the disk writes* what they rest on, and leave only when it has.
+- *One batch at a time, of up to 256 requests.* What arrives while a batch is on its way makes the next
+  one larger. Each batch costs two waits for the disk at every replica, so fewer and larger batches
+  order more. The simulation keeps four batches of at most 64.
+
+Checking many signatures in one step was not used: the library's version of it does not accept exactly
+what the strict check accepts, so two replicas could disagree about a proof. Nor is space for the log
+reserved in advance, which would shorten the waits on Linux: a record torn by a power cut could then
+not be told from a damaged one, and a replica must not start with a damaged memory of what it signed.
 
 **Keys** are made for each run from the operating system's random source, one file per member,
 readable by the owner only on Unix, and removed with the run's folder.
@@ -125,7 +144,7 @@ replica receives both.
 
 ## How it is checked
 
-`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 15
+`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 21
 tests: signatures that break when any signed field changes; each kind of proof accepted when it
 is valid and refused when it is not (two headers for two different slots, a quorum of only f + 1
 checkpoints, a quorum that repeats one replica or contains the accused, a vote whose embedded
@@ -214,6 +233,11 @@ every request was answered, no two correct replicas executed different batches, 
 contradicted what it had said in an earlier life and no correct one was excluded. The replicas that
 ended behind are the case described under Limits: nothing they hold is wrong.
 
+Both programs run four batches at once. With one, as the processes have (`--pipeline 1`), none of the
+270 campaign runs and none of 10,375 restart runs failed; 123 of the latter ended a few batches behind.
+With or without the memory of signatures (`--remember`) the campaign gives the same histories, event
+for event, as the code before it.
+
 `tests/net.rs` runs four replicas in one process over TCP: all stopped and started again; a liar
 excluded while a correct replica is away; connections that answer with another key, an old answer,
 an answer meant for another replica or a role they do not have; and frames that are too long or that
@@ -233,6 +257,11 @@ be seen, because a second check guards the same case: a limit on the number of i
 the frame's own length limits them, and the rule that an older certificate does not replace a newer
 one.
 
+In the faster version 27 more were planted: 17 made a test fail at once and 5 after tests were added.
+The other five change only how fast it is, when a thread ends, or what a replica that lies anyway
+says. The [fuzz target](fuzzing.md) runs a second replica that remembers signatures beside one that
+does not; both must say the same. It found two bugs planted in the memory within five seconds.
+
 ## Measurements
 
 **Over a network.** Replicas and clients on one laptop over loopback TCP, every record on the one
@@ -245,11 +274,29 @@ cargo run --release -p sentinel-gateway --bin consensus_bench -- throughput --no
 
 | Tolerates one node that | Nodes | Requests per second, 4 clients with 16 out each | Time to an answer (99th percentile) | One request at a time |
 |---|---|---|---|---|
-| lies | 4 | 2,087 (6 runs, 1,999 to 2,104) | 23 ms (51 to 300 ms) | 116 per second, 6 ms |
-| stops | 3 | 15,133 (3 runs, 15,073 to 15,137) | 4.2 ms (5.6 to 6.0 ms) | 438 per second, 2.1 ms |
+| lies | 4 | 3,682 (12 runs, 3,158 to 3,939 and one of 587) | 14 ms (40 to 92 ms, in that one 545 ms) | 146 per second, 6 ms |
+| stops | 3 | 14,813 (4 runs, 14,232 to 14,879) | 4.2 ms (5.9 to 6.3 ms) | 412 per second, 2.2 ms |
 
-Tolerating a lie costs about seven times the throughput here. What takes the time was not measured
-over the network; the simulation below shows the messages and signatures it needs.
+Tolerating a lie costs about four times the throughput here. In the slow run the disk paused so long
+that the replicas changed the view six times. The thread that owns a replica spends about two thirds
+of its time waiting for the disk and a tenth handling messages.
+
+**What the faster version gained,** old and new in turns on one machine, medians, 4 clients with 16
+requests out each:
+
+| | Requests per second | 99th percentile |
+|---|---|---|
+| Windows, before | 1,680 (12 runs) | 109 ms |
+| Windows, before, but one batch at a time | 2,930 (12 runs) | 47 ms |
+| Windows, now, but four batches at once | 2,311 (12 runs) | 51 ms |
+| **Windows, now** | **3,529** (12 runs): 2.1 times | 45 ms |
+| Linux (WSL2, ext4), before | 1,234 (24 runs) | 105 ms |
+| **Linux, now** | **2,068** (24 runs): 1.7 times | 88 ms |
+
+The aim set beforehand was twice the throughput on both; on Linux it was missed. Most of the gain is
+the one batch at a time, the rest the signatures. On Linux single runs differ by up to five times, old
+and new alike, because the disk pauses. With 16 clients the new version answered 5,210 to 6,051
+requests per second on Windows and the old one about 3,000; with one request at a time 140 against 121.
 
 **In simulation.** `bft_bench` (from `engine/`) runs the BFT simulation and, for comparison, the simulation of the
 crash-tolerant sequencer of [consensus.md](consensus.md), each with the same load (four clients,

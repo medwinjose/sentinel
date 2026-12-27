@@ -11,7 +11,7 @@
 //! bft_bench view-change [--n N] [--runs R] [--delay MS]
 //!     with a silent primary: the time from the first view change a correct
 //!     replica starts to the time every correct replica is in a new view;
-//! bft_bench network [--n N] [--runs R] [--clients C] [--window W] [--requests Q]
+//! bft_bench network [--n N] [--runs R] [--clients C] [--window W] [--requests Q] [--pipeline P]
 //!     replicas and clients over loopback TCP, every record on the disk
 //!     before it is said: requests answered per second and the time from
 //!     sending a request to its accepted result. The orders are those of
@@ -40,6 +40,7 @@ struct Args {
     delay: u64,
     clients: u32,
     window: u64,
+    pipeline: Option<u64>,
     requests: u64,
 }
 
@@ -55,6 +56,7 @@ fn parse() -> Result<Args, String> {
         delay: 5,
         clients: 4,
         window: 16,
+        pipeline: None,
         requests: 5_000,
     };
     while let Some(flag) = it.next() {
@@ -64,6 +66,9 @@ fn parse() -> Result<Args, String> {
             "--runs" => a.runs = v.parse().map_err(|e| format!("--runs: {e}"))?,
             "--delay" => a.delay = v.parse().map_err(|e| format!("--delay: {e}"))?,
             "--clients" => a.clients = v.parse().map_err(|e| format!("--clients: {e}"))?,
+            "--pipeline" => {
+                a.pipeline = Some(v.parse().map_err(|e| format!("--pipeline: {e}"))?);
+            }
             "--window" => a.window = v.parse().map_err(|e| format!("--window: {e}"))?,
             "--requests" => a.requests = v.parse().map_err(|e| format!("--requests: {e}"))?,
             other => return Err(format!("unknown argument {other}")),
@@ -91,7 +96,8 @@ fn network(a: &Args, run: u64) -> std::io::Result<String> {
     }
     let mut nodes = Vec::new();
     for (id, l) in (0..).zip(listeners) {
-        let mut replica = ReplicaConfig::new(id, verifier.clone());
+        let mut replica = ReplicaConfig::for_processes(id, verifier.clone());
+        replica.pipeline = a.pipeline.unwrap_or(replica.pipeline);
         replica.replies_kept = replica.replies_kept.max(a.window as usize);
         let cfg = NodeConfig {
             replica,
@@ -133,6 +139,12 @@ fn network(a: &Args, run: u64) -> std::io::Result<String> {
         end = end.max(last);
     }
     let status = nodes.first().map(Node::status).unwrap_or_default();
+    let backup = nodes.get(1).map(Node::status).unwrap_or_default();
+    let spent: Vec<String> = [status.spent, backup.spent]
+        .iter()
+        .flat_map(|s| [s.idle, s.handling, s.disk, s.sending])
+        .map(|d| d.as_millis().to_string())
+        .collect();
     for n in nodes {
         n.stop()?;
     }
@@ -141,7 +153,7 @@ fn network(a: &Args, run: u64) -> std::io::Result<String> {
     let p99 = times.get(times.len() * 99 / 100).copied().unwrap_or(0);
     let n = times.len();
     Ok(format!(
-        "{},{run},{},{},{n},{:.2},{:.0},{mid},{p99},{},{},{}",
+        "{},{run},{},{},{n},{:.2},{:.0},{mid},{p99},{},{},{},{}",
         a.n,
         a.clients,
         a.window,
@@ -150,6 +162,7 @@ fn network(a: &Args, run: u64) -> std::io::Result<String> {
         status.executed,
         status.syncs + status.renewals,
         status.view,
+        spent.join(","),
     ))
 }
 
@@ -256,7 +269,9 @@ fn main() -> ExitCode {
         "network" => {
             println!(
                 "n,run,clients,window,answered,seconds,per_second,median_ms,p99_ms,\
-                 batches,disk_waits,view"
+                 batches,disk_waits,view,\
+                 primary_idle_ms,primary_handling_ms,primary_disk_ms,primary_sending_ms,\
+                 backup_idle_ms,backup_handling_ms,backup_disk_ms,backup_sending_ms"
             );
             for r in 1..=a.runs {
                 match network(&a, r) {

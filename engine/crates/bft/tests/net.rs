@@ -80,7 +80,7 @@ impl Four {
         self.lives += 1;
         let dir = self.home(id);
         std::fs::create_dir_all(&dir).unwrap();
-        let mut replica = ReplicaConfig::new(id, self.verifier.clone());
+        let mut replica = ReplicaConfig::for_processes(id, self.verifier.clone());
         if self
             .liar
             .is_some_and(|l| l.1 == Behaviour::EquivocatingPrimary)
@@ -100,6 +100,16 @@ impl Four {
     }
 
     fn client(&self, id: u32, requests: u64) -> thread::JoinHandle<Client> {
+        self.client_that_waits(id, requests, 300)
+    }
+
+    /// One that asks again only after `resend_ms`.
+    fn client_that_waits(
+        &self,
+        id: u32,
+        requests: u64,
+        resend_ms: u64,
+    ) -> thread::JoinHandle<Client> {
         let cfg = ClientConfig {
             id,
             key: keys::secret(&self.folder.0.join("keys"), "client", id).unwrap(),
@@ -107,7 +117,7 @@ impl Four {
             addrs: self.addrs.clone(),
             window: 4,
             requests,
-            resend_ms: 300,
+            resend_ms,
             limit: Duration::from_secs(60),
         };
         let mut rng = Rng::new(u64::from(id) + 7);
@@ -218,6 +228,22 @@ fn four_replicas_answer_and_all_can_start_again() {
     });
     assert!(nodes.iter().all(|n| n.status().excluded.is_empty()));
     four.check(end((0..).zip(nodes).collect()), &clients);
+}
+
+/// What a client asked while nobody listened reaches each replica as soon as
+/// their connection opens, all of it, long before it would ask again.
+#[test]
+fn a_client_that_came_first_is_answered() {
+    let (mut four, nodes) = Four::new("early", None);
+    for n in nodes {
+        n.stop().unwrap();
+    }
+    let client = four.client_that_waits(0, 20, 600_000);
+    thread::sleep(Duration::from_millis(300));
+    let nodes: Vec<Node> = (0..4).map(|id| four.start(id, None)).collect();
+    let client = client.join().unwrap();
+    assert_eq!(client.accepted().len(), 20);
+    four.check(end((0..).zip(nodes).collect()), &[client]);
 }
 
 #[test]
@@ -351,7 +377,7 @@ fn only_loopback_is_served() {
     let verifier = keys::create(&folder.0.join("keys"), 4, 1).unwrap();
     let at = |addrs: [&str; 4]| {
         let cfg = NodeConfig {
-            replica: ReplicaConfig::new(0, verifier.clone()),
+            replica: ReplicaConfig::for_processes(0, verifier.clone()),
             key: keys::secret(&folder.0.join("keys"), "replica", 0).unwrap(),
             addrs: addrs.map(|a| a.parse().unwrap()).to_vec(),
             dir: folder.0.join("replica0"),

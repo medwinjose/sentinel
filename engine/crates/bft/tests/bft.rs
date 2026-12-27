@@ -3,12 +3,13 @@
 //! every faulty behaviour.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use sentinel_bft::crypto::{sha256, Keypair};
+use sentinel_bft::crypto::{sha256, Keypair, Known};
 use sentinel_bft::exec::Executor;
 use sentinel_bft::msg::{
     batch_digest, CheckpointMsg, ClientRequest, Header, Msg, NewView, Phase, PreparedCert,
-    Proposal, ViewChange, Vote,
+    Proposal, Reply, Status, ViewChange, Vote,
 };
 use sentinel_bft::proof::{verify_proof, Proof, Verifier};
 use sentinel_bft::replica::{Dest, Replica, ReplicaConfig, Send};
@@ -102,6 +103,103 @@ fn signatures_hold_and_any_change_breaks_them() {
         [0xba, 0x78, 0x16, 0xbf],
         "SHA-256 test vector"
     );
+}
+
+/// What was remembered holds for one key, one message and one signature.
+#[test]
+fn a_remembered_signature_vouches_for_nothing_else() {
+    let w = world(4);
+    let known = Arc::new(Known::new(1_000));
+    let (a, b) = (w.keys[0].public(), w.keys[1].public());
+    let (a, b) = (a.remembering(&known), b.remembering(&known));
+    let sig = w.keys[0].sign(b"one");
+    let other = w.keys[0].sign(b"two");
+    // What does not hold is not remembered, nor does asking twice help.
+    for _ in 0..2 {
+        assert!(!a.verify(b"two", &sig));
+        assert!(!b.verify(b"one", &sig));
+        assert!(!a.verify(b"one", &other));
+    }
+    assert!(known.is_empty());
+    for _ in 0..3 {
+        assert!(a.verify(b"one", &sig));
+        assert_eq!(known.len(), 1);
+        assert!(!a.verify(b"two", &sig), "another message");
+        assert!(!b.verify(b"one", &sig), "another key");
+        assert!(!a.verify(b"one", &other), "another signature");
+    }
+    assert_eq!(a, w.keys[0].public());
+}
+
+/// It keeps the last ones and forgets the older ones.
+#[test]
+fn the_memory_of_signatures_is_bounded() {
+    let w = world(4);
+    let most = 320;
+    let known = Arc::new(Known::new(most));
+    let key = w.keys[0].public().remembering(&known);
+    let signed: Vec<_> = (0..4 * most as u64)
+        .map(|i| (i.to_le_bytes(), w.keys[0].sign(&i.to_le_bytes())))
+        .collect();
+    for (m, sig) in &signed {
+        assert!(key.verify(m, sig));
+        assert!(known.len() <= most);
+    }
+    assert!(known.len() > most / 4, "{}", known.len());
+    // The last ones are there, the older half of the memory included: asking
+    // for them adds nothing.
+    let before = known.len();
+    for (m, sig) in &signed[signed.len() - most / 8..] {
+        assert!(key.verify(m, sig));
+        assert_eq!(known.len(), before);
+    }
+    // A forgotten one is checked again.
+    assert!(key.verify(&signed[0].0, &signed[0].1));
+}
+
+/// Trying a message out fills the memory with every signature its replica
+/// would check, and only with those that hold.
+#[test]
+fn what_was_tried_out_is_not_checked_again() {
+    let w = world(4);
+    let count = |m: &Msg| {
+        let known = w.verifier.remembering(1_000);
+        known.try_out(m);
+        known.remembered()
+    };
+    let p = proposal(&w, 0, 1, vec![order(&w, 0, 1), order(&w, 1, 1)]);
+    let vote = Vote::new(&w.keys[2], Phase::Prepare, &p.header, 2);
+    assert_eq!(count(&Msg::Request(order(&w, 0, 1))), 1);
+    assert_eq!(count(&Msg::PrePrepare(p.clone())), 3);
+    assert_eq!(count(&Msg::Vote(vote)), 2);
+    let c = |i: u32| CheckpointMsg::new(&w.keys[i as usize], 16, [1; 32], i);
+    assert_eq!(count(&Msg::Checkpoint(c(1))), 1);
+    assert_eq!(count(&Msg::Stable(vec![c(0), c(1), c(2)])), 3);
+    let mut status = Status {
+        replica: 3,
+        view: 0,
+        changing: false,
+        last_exec: 0,
+        stable_seq: 0,
+        excluded: 0,
+        sig: [0; 64],
+    };
+    assert_eq!(count(&Msg::Status(status)), 0);
+    status.sign(&w.keys[3]);
+    assert_eq!(count(&Msg::Status(status)), 1);
+    let mut reply = Reply {
+        client: 0,
+        client_seq: 1,
+        result: Vec::new(),
+        replica: 2,
+        sig: [0; 64],
+    };
+    reply.sign(&w.keys[2]);
+    assert_eq!(count(&Msg::Reply(reply)), 1);
+    let mut forged = vote;
+    forged.sig[0] ^= 1;
+    assert_eq!(count(&Msg::Vote(forged)), 0);
+    assert_eq!(count(&Msg::FetchState { seq: 1 }), 0);
 }
 
 // ------------------------------------------------------------------ proofs
@@ -261,6 +359,43 @@ fn a_new_view_must_carry_exactly_the_proposals_its_view_changes_determine() {
 /// Replica 3 of four, given a proposal of the primary and a prepare from
 /// replica 2: it prepares, then executes only with commits from three
 /// distinct replicas.
+/// As a process, a primary proposes one batch and gathers what comes until
+/// that has been executed; its next batch holds all of it.
+#[test]
+fn a_process_orders_one_batch_at_a_time() {
+    let w = world(4);
+    let cfg = ReplicaConfig::for_processes(0, w.verifier.clone());
+    let mut r = Replica::new(cfg, w.keys[0].clone());
+    let proposed = |out: &[Send]| -> Vec<Proposal> {
+        let p = out.iter().filter_map(|s| match (&s.to, &s.msg) {
+            (Dest::Replica(1), Msg::PrePrepare(p)) => Some(p.clone()),
+            _ => None,
+        });
+        p.collect()
+    };
+    let mut out = r.on_message(Dest::Client(0), Msg::Request(order(&w, 0, 1)), 1);
+    for (client, seq) in (2..=80).map(|s| (0, s)).chain((1..=80).map(|s| (1, s))) {
+        let m = Msg::Request(order(&w, client, seq));
+        out.extend(r.on_message(Dest::Client(client), m, 2));
+    }
+    out.extend(r.on_tick(3));
+    let first = proposed(&out);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].batch.len(), 1);
+    let mut out = Vec::new();
+    for phase in [Phase::Prepare, Phase::Commit] {
+        for i in 1..4 {
+            let v = Vote::new(&w.keys[i as usize], phase, &first[0].header, i);
+            out.extend(r.on_message(Dest::Replica(i), Msg::Vote(v), 4));
+        }
+    }
+    out.extend(r.on_tick(5));
+    assert_eq!(r.last_executed(), 1);
+    let second = proposed(&out);
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].batch.len(), 159);
+}
+
 #[test]
 fn a_batch_executes_only_with_commits_of_distinct_replicas() {
     let w = world(4);
@@ -469,6 +604,23 @@ fn seven_replicas_tolerate_two_faulty_ones() {
         assert!(r.passed(), "{}: {:?}", b.name(), r.violations);
         assert_eq!(r.provable_faults.len(), 2, "{}", b.name());
         assert_eq!(r.exclusions.len(), 10, "{}: five correct x two", b.name());
+    }
+}
+
+/// Remembering which signatures held changes nothing a replica says or does:
+/// the same events in the same order, whatever the faulty one does, with
+/// plenty of memory and with too little.
+#[test]
+fn remembered_signatures_change_no_run() {
+    for b in Behaviour::ALL {
+        let mut cfg = short(21, 4, b);
+        let plain = run(cfg.clone());
+        for remember in [64, 1 << 16] {
+            cfg.remember = remember;
+            let r = run(cfg.clone());
+            assert_eq!(r.history_hash, plain.history_hash, "{}", b.name());
+            assert_eq!(r.exclusions, plain.exclusions, "{}", b.name());
+        }
     }
 }
 

@@ -599,6 +599,13 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The Byzantine-tolerant ordering is faster over a network, 2.1 times on Windows and 1.7 times on
+  Linux: replicas that run as processes have one batch of up to 256 requests on its way at a time
+  (`ReplicaConfig::for_processes`), check no signature twice that held (`Verifier::remembering`), check
+  what arrives on the threads that read it, and sign replies while the disk writes. A client asks again
+  as soon as a connection opens. No message, proof or file changes.
+- `sentinel-cluster byzantine` starts its clients once the replicas are connected, so that a first
+  primary that lies gets to do so.
 - What the exchange keeps is bounded. A client with 100,000 unconfirmed reports can only confirm
   them (`GatewayConfig::max_unconfirmed`, logout reason 9); a logon that asks for forgotten reports
   is told the oldest one kept (reason 10); the used order ids are kept for the largest 1,024 of each

@@ -10,10 +10,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::crypto::{Digest, PublicKey};
+use std::sync::Arc;
+
+use crate::crypto::{Digest, Known, PublicKey};
 use crate::msg::{
-    batch_digest, CheckpointMsg, ClientRequest, Enc, Header, NewView, Phase, Proposal, ReplicaId,
-    ViewChange, Vote,
+    batch_digest, CheckpointMsg, ClientRequest, Enc, Header, Msg, NewView, Phase, Proposal,
+    ReplicaId, ViewChange, Vote,
 };
 
 /// The public keys and sizes every check needs.
@@ -33,6 +35,58 @@ impl Verifier {
             f: n.saturating_sub(1) / 3,
             replicas,
             clients,
+        }
+    }
+
+    /// The same keys, which share a memory of about `most` signatures that
+    /// held, so that none of these is checked again.
+    pub fn remembering(&self, most: usize) -> Self {
+        let known = Arc::new(Known::new(most));
+        let mut v = self.clone();
+        for k in v.replicas.iter_mut().chain(v.clients.values_mut()) {
+            *k = k.remembering(&known);
+        }
+        v
+    }
+
+    /// Signatures remembered now.
+    pub fn remembered(&self) -> usize {
+        let of = |k: &PublicKey| k.known().map_or(0, |k| k.len());
+        self.replicas.first().map_or(0, of)
+    }
+
+    /// Checks the signatures of a message for nothing but their being
+    /// remembered: on a thread of its own this saves the replica the time,
+    /// and says nothing about the message.
+    pub fn try_out(&self, m: &Msg) {
+        let signed = |r: ReplicaId, holds: &dyn Fn(&PublicKey) -> bool| {
+            let _ = self.key(r).is_some_and(holds);
+        };
+        match m {
+            Msg::Request(r) => {
+                let _ = self.request_ok(r);
+            }
+            Msg::PrePrepare(p) => {
+                let _ = self.header_ok(&p.header) && p.batch.iter().all(|r| self.request_ok(r));
+            }
+            Msg::Vote(v) => {
+                let _ = self.vote_ok(v);
+            }
+            Msg::Checkpoint(c) => {
+                let _ = self.checkpoint_ok(c);
+            }
+            Msg::Stable(cert) => {
+                let _ = cert.iter().all(|c| self.checkpoint_ok(c));
+            }
+            Msg::Status(s) => signed(s.replica, &|k| s.verify(k)),
+            Msg::Reply(r) => signed(r.replica, &|k| r.verify(k)),
+            // Rare; and a fault in one of these is the sender's, so whoever
+            // sends it should not cost two threads their time.
+            Msg::ViewChange(_)
+            | Msg::NewView(_)
+            | Msg::Proof(_)
+            | Msg::FetchState { .. }
+            | Msg::State { .. } => {}
         }
     }
 

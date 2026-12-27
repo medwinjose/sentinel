@@ -8,7 +8,7 @@ use sentinel_bft::crypto::Keypair;
 use sentinel_bft::exec::Executor;
 use sentinel_bft::msg::{Msg, Vote};
 use sentinel_bft::proof::{verify_proof, Verifier};
-use sentinel_bft::replica::{Dest, Replica, ReplicaConfig};
+use sentinel_bft::replica::{Dest, Replica, ReplicaConfig, Send};
 use sentinel_bft::store::{Kept, Memory, Store};
 use sentinel_bft::wire::{decode, decode_proof};
 use sentinel_gateway::protocol::Request;
@@ -88,9 +88,18 @@ pub fn wire(data: &[u8]) {
             // A replica takes it in, signed or not, and one that signs
             // whatever it is given takes in a signed one.
             let mut r = Replica::new(ReplicaConfig::new(0, verifier.clone()), keys[0].clone());
-            let _ = r.on_message(Dest::Replica(1), signed(m.clone(), keys), 1);
-            let _ = r.on_message(Dest::Replica(1), m, 2);
-            let _ = r.on_tick(500);
+            // One that remembers which signatures held, of messages checked
+            // before it sees them, says the same.
+            let remembering = verifier.remembering(32);
+            let cfg = ReplicaConfig::new(0, remembering.clone());
+            let mut twin = Replica::new(cfg, keys[0].clone());
+            let good = signed(m.clone(), keys);
+            for (now, m) in (1..).zip([good.clone(), m, good]) {
+                remembering.try_out(&m);
+                let said = r.on_message(Dest::Replica(1), m.clone(), now);
+                same(&said, &twin.on_message(Dest::Replica(1), m, now));
+            }
+            same(&r.on_tick(500), &twin.on_tick(500));
         }
         4 => {
             // The same to one that has executed and kept something, and
@@ -158,6 +167,15 @@ pub fn wire(data: &[u8]) {
             }
         }
     }
+}
+
+/// Two replicas say the same.
+fn same(a: &[Send], b: &[Send]) {
+    let of = |s: &Send| (s.to, s.msg.encode());
+    assert!(
+        a.iter().map(of).eq(b.iter().map(of)),
+        "the memory of signatures changes what a replica says"
+    );
 }
 
 /// The message with the signature of the replica it names, if it exists.

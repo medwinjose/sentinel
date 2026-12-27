@@ -2,7 +2,7 @@
 //! them again from their files; prints a summary per behaviour:
 //!
 //! bft_restarts [--n N] [--seeds S] [--from SEED] [--behaviour NAME|all]
-//!              [--requests R] [--workers W]
+//!              [--requests R] [--pipeline P] [--workers W]
 //!
 //! For each seed and behaviour one run without a stop counts the writes.
 //! Then, for each of them, the replica that writes is stopped with the
@@ -23,6 +23,8 @@ struct Args {
     from: u64,
     behaviours: Vec<Behaviour>,
     requests: u64,
+    /// Batches on their way at once; replicas that run as processes have 1.
+    pipeline: u64,
     workers: usize,
 }
 
@@ -33,6 +35,7 @@ fn parse() -> Result<Args, String> {
         from: 1,
         behaviours: Behaviour::ALL.to_vec(),
         requests: 20,
+        pipeline: 4,
         workers: thread::available_parallelism().map_or(4, |n| n.get()),
     };
     let mut it = std::env::args().skip(1);
@@ -44,6 +47,7 @@ fn parse() -> Result<Args, String> {
             "--seeds" => a.seeds = v.parse().map_err(bad)?,
             "--from" => a.from = v.parse().map_err(bad)?,
             "--requests" => a.requests = v.parse().map_err(bad)?,
+            "--pipeline" => a.pipeline = v.parse().map_err(bad)?,
             "--workers" => a.workers = v.parse().map_err(bad)?,
             "--behaviour" if v == "all" => {}
             "--behaviour" => {
@@ -86,6 +90,7 @@ fn main() -> ExitCode {
         for seed in a.from..a.from + a.seeds {
             let mut cfg = SimConfig::short(seed, a.n, b);
             cfg.requests_per_client = a.requests;
+            cfg.pipeline = a.pipeline;
             cfg.durable = true;
             plain.push(cfg);
         }

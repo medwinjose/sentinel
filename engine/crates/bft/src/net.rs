@@ -14,6 +14,11 @@
 //! the replica may not forget and waits for the disk, and only then hands
 //! the messages to the connections' writer threads. If the disk fails, the
 //! replica stops without another word.
+//!
+//! The threads that read the connections check the signatures first and say
+//! nothing about them; those that held are remembered
+//! ([`Known`](crate::crypto::Known)), so the replica's own checks, which
+//! stay as they are, cost it a hash each.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
@@ -34,9 +39,9 @@ use crate::client::Client;
 use crate::crypto::Keypair;
 use crate::faults::{alter, Behaviour};
 use crate::keys::random;
-use crate::msg::{encode_batch, tag, ClientRequest, Enc, Msg, ReplicaId};
+use crate::msg::{encode_batch, tag, ClientRequest, Enc, Msg, ReplicaId, Reply};
 use crate::proof::Verifier;
-use crate::replica::{Dest, Replica, ReplicaConfig, ReplicaStats};
+use crate::replica::{self, Dest, Replica, ReplicaConfig, ReplicaStats};
 use crate::store::Store;
 use crate::wire::{decode, Dec};
 
@@ -57,6 +62,9 @@ const RETRY: Duration = Duration::from_millis(50);
 const TICK: Duration = Duration::from_millis(10);
 /// A log longer than this is replaced though no checkpoint came.
 const LOG_LIMIT: u64 = 32 * 1024 * 1024;
+/// Signatures that held and are remembered, about; the messages of some
+/// hundred batches.
+const REMEMBERED: usize = 1 << 16;
 /// Messages handled before the disk is waited for, at most.
 const BATCH: usize = 512;
 
@@ -199,7 +207,21 @@ pub struct NodeStatus {
     /// Waits for the disk, and generations written.
     pub syncs: u64,
     pub renewals: u64,
+    pub spent: Spent,
     pub failure: Option<String>,
+}
+
+/// Where the thread that owns the replica spent its time.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spent {
+    /// Nothing had come.
+    pub idle: Duration,
+    /// In the protocol: checking, deciding, executing, signing.
+    pub handling: Duration,
+    /// Writing and waiting for the disk.
+    pub disk: Duration,
+    /// Encoding messages and handing them to the connections.
+    pub sending: Duration,
 }
 
 /// A replica that is running.
@@ -236,6 +258,9 @@ impl Node {
         let audit = cfg.audit.as_ref().map(std::fs::File::create).transpose()?;
         rc.keep_history = audit.is_some();
         rc.fault = cfg.liar.and_then(Behaviour::fault);
+        // All that a liar says goes one way, where it may be altered.
+        rc.unsigned_replies = cfg.liar.is_none();
+        rc.verifier = rc.verifier.remembering(REMEMBERED);
         let verifier = rc.verifier.clone();
         let replica = Replica::restore(rc, cfg.key.clone(), memory, 0).map_err(io::Error::other)?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -263,8 +288,14 @@ impl Node {
         others.push(spawn("accept".into(), move || {
             accept(&listener, &stop_too, me, &for_accept, &tx);
         })?);
+        let (answers, to_sign) = mpsc::channel();
+        let key = cfg.key.clone();
+        others.push(spawn(format!("answers-{me}"), move || {
+            answer(&to_sign, &key);
+        })?);
         let mut core = Core {
             liar: cfg.liar.map(|b| (b, cfg.key)),
+            answers: Some(answers),
             verifier,
             replica,
             links,
@@ -283,6 +314,7 @@ impl Node {
                     lock(&core.status).failure = Some(e.to_string());
                 }
                 stop_core.store(true, Ordering::SeqCst);
+                core.answers = None;
                 cut(&core.links);
                 for c in core.clients.values() {
                     c.close();
@@ -300,6 +332,11 @@ impl Node {
 
     pub fn status(&self) -> NodeStatus {
         lock(&self.status).clone()
+    }
+
+    /// Replicas it has a connection to at the moment.
+    pub fn linked(&self) -> usize {
+        self.links.iter().filter(|l| lock(l).is_some()).count()
     }
 
     /// Stops it; what it was at the end.
@@ -436,7 +473,7 @@ fn serve(
         tx.send(Event::Client(c, out.clone())).map_err(gone)?;
         outbox = Some(out);
     }
-    let end = read_messages(&mut s, from, outbox.as_ref(), tx);
+    let end = read_messages(&mut s, from, verifier, outbox.as_ref(), tx);
     if let Some(o) = &outbox {
         // It holds the connection too: without this neither side would see
         // the other go.
@@ -449,6 +486,7 @@ fn serve(
 fn read_messages(
     s: &mut TcpStream,
     from: Dest,
+    verifier: &Verifier,
     outbox: Option<&Outbox>,
     tx: &Sender<Event>,
 ) -> io::Result<()> {
@@ -468,14 +506,47 @@ fn read_messages(
         if matches!(from, Dest::Client(_)) && !matches!(msg, Msg::Request(_)) {
             return Err(io::Error::other("a client may only send requests"));
         }
+        verifier.try_out(&msg);
         let msg = Box::new(msg);
         tx.send(Event::Msg { from, msg, _slots })
             .map_err(|_| io::Error::other("the replica has stopped"))?;
     }
 }
 
+/// What the thread that answers the clients is told.
+enum Answers {
+    /// Sign these; they may not be sent yet.
+    Sign(Vec<(Outbox, Reply)>),
+    /// All it was given before is on disk: send it.
+    Send,
+}
+
+/// Signs replies while the disk writes what they rest on, and sends them
+/// once it has. Ends with the core; what was not to be sent yet is dropped.
+fn answer(told: &Receiver<Answers>, key: &Keypair) {
+    let mut ready: Vec<(Outbox, Vec<u8>)> = Vec::new();
+    while let Ok(a) = told.recv() {
+        match a {
+            Answers::Sign(replies) => ready.extend(replies.into_iter().map(|(out, mut r)| {
+                r.sign(key);
+                (out, frame(&Msg::Reply(r)))
+            })),
+            Answers::Send => {
+                for (out, bytes) in ready.drain(..) {
+                    if bytes.len() <= MAX_FRAME {
+                        // Refused when the client has gone.
+                        let _ = out.push(bytes);
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct Core {
     replica: Replica,
+    /// None once it has stopped.
+    answers: Option<Sender<Answers>>,
     verifier: Verifier,
     liar: Option<(Behaviour, Keypair)>,
     links: Links,
@@ -498,6 +569,14 @@ impl Core {
         let mut next_tick = Instant::now();
         let mut saved = self.replica.stable_seq();
         let (mut syncs, mut renewals) = (0, 0);
+        let mut spent = Spent::default();
+        let mut at = Instant::now();
+        // The time since it was last asked.
+        let mut lap = move || {
+            let since = at.elapsed();
+            at += since;
+            since
+        };
         while !stop.load(Ordering::SeqCst) {
             let wait = next_tick.saturating_duration_since(Instant::now());
             let first = match rx.recv_timeout(wait) {
@@ -505,6 +584,7 @@ impl Core {
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
+            spent.idle += lap();
             let now = started.elapsed().as_millis() as u64;
             let mut sends = Vec::new();
             for e in first.into_iter().chain(rx.try_iter().take(BATCH)) {
@@ -523,6 +603,8 @@ impl Core {
                 next_tick = Instant::now() + TICK;
                 sends.extend(self.replica.on_tick(now));
             }
+            let answered = self.hand_over_replies(&mut sends);
+            spent.handling += lap();
             // On disk before it is said.
             let kept = self.replica.take_kept();
             let renew = self.replica.stable_seq() > saved;
@@ -540,9 +622,14 @@ impl Core {
             }
             self.write_proofs()?;
             self.write_audit()?;
+            spent.disk += lap();
+            if answered {
+                self.tell(Answers::Send);
+            }
             for s in sends {
                 self.send(s.to, s.msg);
             }
+            spent.sending += lap();
             if store.log_bytes() > LOG_LIMIT {
                 if let Some(memory) = self.replica.memory() {
                     store.renew(&memory)?;
@@ -555,9 +642,40 @@ impl Core {
             st.stable = saved;
             st.stats = self.replica.stats();
             st.excluded.clone_from(&self.proofs);
-            (st.syncs, st.renewals) = (syncs, renewals);
+            (st.syncs, st.renewals, st.spent) = (syncs, renewals, spent);
         }
         Ok(())
+    }
+
+    fn tell(&self, a: Answers) {
+        if let Some(t) = &self.answers {
+            // It ends only after this thread.
+            let _ = t.send(a);
+        }
+    }
+
+    /// Takes the replies out of `sends` and has them signed; whether there
+    /// were any.
+    fn hand_over_replies(&mut self, sends: &mut Vec<replica::Send>) -> bool {
+        if self.liar.is_some() {
+            return false;
+        }
+        let mut replies = Vec::new();
+        for s in std::mem::take(sends) {
+            match (s.to, s.msg) {
+                (Dest::Client(c), Msg::Reply(r)) => {
+                    if let Some(out) = self.clients.get(&c) {
+                        replies.push((out.clone(), r));
+                    }
+                }
+                (to, msg) => sends.push(replica::Send { to, msg }),
+            }
+        }
+        let any = !replies.is_empty();
+        if any {
+            self.tell(Answers::Sign(replies));
+        }
+        any
     }
 
     fn send(&mut self, to: Dest, msg: Msg) {
@@ -702,10 +820,22 @@ pub fn run_client(
             }
         }
         if let Ok(first) = rx.recv_timeout(Duration::from_millis(5)) {
-            for reply in std::iter::once(first).chain(rx.try_iter()) {
-                let now = started.elapsed().as_millis() as u64;
-                if let Some(n) = client.on_reply(&reply, now) {
-                    progress(n);
+            for heard in std::iter::once(first).chain(rx.try_iter()) {
+                match heard {
+                    Heard::Reply(reply) => {
+                        let now = started.elapsed().as_millis() as u64;
+                        if let Some(n) = client.on_reply(&reply, now) {
+                            progress(n);
+                        }
+                    }
+                    // It may have missed what was sent before.
+                    Heard::Open(j) => {
+                        if let Some(out) = lock(&links[j]).clone() {
+                            for r in client.unanswered() {
+                                let _ = out.push(frame(&Msg::Request(r.clone())));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -718,6 +848,13 @@ pub fn run_client(
     outcome.map(|()| client)
 }
 
+/// What a client's threads tell it.
+enum Heard {
+    /// A connection to this replica has opened.
+    Open(usize),
+    Reply(Reply),
+}
+
 /// Keeps a client's connection to replica `j` open and passes the replies on.
 fn read_replies(
     links: &Links,
@@ -726,7 +863,7 @@ fn read_replies(
     id: u32,
     j: usize,
     key: &Keypair,
-    tx: &Sender<crate::msg::Reply>,
+    tx: &Sender<Heard>,
 ) {
     while !stop.load(Ordering::SeqCst) {
         let open = connect(addr, j as ReplicaId, Dest::Client(id), key).and_then(|s| {
@@ -738,11 +875,12 @@ fn read_replies(
             continue;
         };
         opened(&links[j], &out, stop);
+        let _ = tx.send(Heard::Open(j));
         while let Ok(body) = read_length(&mut s, MAX_FRAME).and_then(|n| read_body(&mut s, n)) {
             let Ok(Msg::Reply(r)) = decode(&body) else {
                 break;
             };
-            if tx.send(r).is_err() {
+            if tx.send(Heard::Reply(r)).is_err() {
                 break;
             }
         }
@@ -754,6 +892,20 @@ fn read_replies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reads frames until nothing comes for 200 ms.
+    fn heard(s: &mut TcpStream) -> Vec<Reply> {
+        s.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let mut all = Vec::new();
+        while let Ok(body) = read_length(s, MAX_FRAME).and_then(|n| read_body(s, n)) {
+            match decode(&body) {
+                Ok(Msg::Reply(r)) => all.push(r),
+                other => panic!("{other:?}"),
+            }
+        }
+        all
+    }
 
     /// A replica on a busy machine may take seconds to ask who one is.
     #[test]
@@ -770,5 +922,41 @@ mod tests {
         let key = Keypair::from_secret([7; 32]);
         assert!(connect(addr, 0, Dest::Client(1), &key).is_ok());
         slow.join().unwrap();
+    }
+
+    /// Replies wait for the word that all they rest on is on disk, come in
+    /// their order and signed, and are dropped if that word never comes.
+    #[test]
+    fn replies_wait_for_the_disk() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let out = Outbox::start(l.accept().unwrap().0, "test".into()).unwrap();
+        let key = Keypair::from_secret([7; 32]);
+        let public = key.public();
+        let (tell, told) = mpsc::channel();
+        let t = thread::spawn(move || answer(&told, &key));
+        let reply = |client_seq| Reply {
+            client: 1,
+            client_seq,
+            result: Vec::new(),
+            replica: 0,
+            sig: [0; 64],
+        };
+        let sign = |seqs: &[u64]| {
+            let replies = seqs.iter().map(|s| (out.clone(), reply(*s))).collect();
+            tell.send(Answers::Sign(replies)).unwrap();
+        };
+        sign(&[1, 2]);
+        assert!(heard(&mut client).is_empty());
+        sign(&[3]);
+        tell.send(Answers::Send).unwrap();
+        let got = heard(&mut client);
+        assert!(got.iter().all(|r| r.verify(&public)));
+        let seqs: Vec<u64> = got.iter().map(|r| r.client_seq).collect();
+        assert_eq!(seqs, [1, 2, 3]);
+        sign(&[4]);
+        drop(tell);
+        t.join().unwrap();
+        assert!(heard(&mut client).is_empty());
     }
 }

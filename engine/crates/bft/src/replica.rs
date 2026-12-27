@@ -85,9 +85,23 @@ pub struct ReplicaConfig {
     pub fault: Option<Fault>,
     /// Leave records of what may not be forgotten.
     pub durable: bool,
+    /// Leave the signature of every reply to the caller.
+    pub unsigned_replies: bool,
 }
 
 impl ReplicaConfig {
+    /// For replicas that run as processes: one batch at a time, and a large
+    /// one if need be. What arrives while a batch is on its way makes the
+    /// next one larger, and where the waits for the disk set the pace, as with
+    /// several replicas on one disk, fewer and larger batches order more.
+    pub fn for_processes(id: ReplicaId, verifier: Verifier) -> Self {
+        Self {
+            pipeline: 1,
+            batch_max: 256,
+            ..Self::new(id, verifier)
+        }
+    }
+
     /// Replies kept per client, unless set otherwise.
     pub const KEPT: usize = 16;
 
@@ -106,6 +120,7 @@ impl ReplicaConfig {
             keep_history: false,
             fault: None,
             durable: false,
+            unsigned_replies: false,
         }
     }
 }
@@ -494,7 +509,9 @@ impl Replica {
             replica: self.cfg.id,
             sig: [0; 64],
         };
-        r.sign(&self.key);
+        if !self.cfg.unsigned_replies {
+            r.sign(&self.key);
+        }
         self.send(Dest::Client(client), Msg::Reply(r));
     }
 
