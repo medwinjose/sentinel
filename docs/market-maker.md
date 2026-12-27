@@ -34,6 +34,10 @@ The imbalance I can be read from the book in full, the default, or with each res
 quantity counted at a trust weight computed from an anonymous order feed
 ([depth-trust.md](depth-trust.md)).
 
+Off in every experiment but one: the market maker can set its distance and its use of depth by what
+its trades cost it, and a second market maker can compete with it
+([learning-from-trades.md](learning-from-trades.md)).
+
 ## Execution metrics
 
 For each fill i of the market maker, ε_i is +1 for a purchase and −1 for a sale, p_i the price,

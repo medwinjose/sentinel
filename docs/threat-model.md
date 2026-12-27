@@ -60,10 +60,15 @@ centre from V, summed over the market maker's refreshes since its last arrival. 
 no real attacker sees, so it is a worst case. And against a defence that weights depth, the first
 part of its state is the mean weight that the defence gives its own resting orders instead of its
 trust score: the anonymous weights follow from a public feed, so an attacker can compute them.
+Against the market maker that widens by its own losses ([learning-from-trades.md](learning-from-trades.md)) it
+is how wide that one stands, so that the attacker can wait. A third reward is what the market
+maker's fills lose against V.
 
 **Attacker who knows the defence.** [robustness.md](robustness.md) looks for the attack that is
 worst for each way of reading depth: the scripted spoofer with every combination of five settings,
-and the adaptive spoofer trained against each defence.
+and the adaptive spoofer trained against each defence. [learning-from-trades.md](learning-from-trades.md) adds
+pauses, in which a defence can calm down, and *bred* attackers: tables of one action for each of the
+36 states, combined and altered over 12 rounds by the harm they do.
 
 **Informed trader.** At each arrival it cancels what is left of its previous order and observes
 V plus an error drawn uniformly from the integers −2 to 2. If another agent's best ask is at least
@@ -73,9 +78,15 @@ otherwise it does nothing. Its orders are the only channel from V to the price i
 other agent there sees V and the mid-price has no drift term. It has no inventory limit and does not model its own
 price impact.
 
-**Defender.** Two defences exist, both off by default. The first weights each resting order by
+**Second market maker.** Absent from the standard market. It ignores depth, quotes 50 lots a side at a
+fixed distance from the last trade between two others and holds up to 500 lots. It takes the business
+of a market maker that quotes wider.
+
+**Defender.** Three defences exist, all off by default. The first weights each resting order by
 how likely orders like it are to stay, from an anonymous feed without owners
-([depth-trust.md](depth-trust.md)). The second widens the spread by a market-wide score:
+([depth-trust.md](depth-trust.md)). The second lets trades teach the market maker how far to stand
+and what depth is worth ([learning-from-trades.md](learning-from-trades.md)). The third widens the spread by a
+market-wide score:
 
 The trust scorer keeps rolling windows of 100 events per agent and is told the true
 owner of each order it records: the view of an exchange or a regulator, not of a market maker

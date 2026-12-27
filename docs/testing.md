@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 552 Rust tests (one of them for Windows only, and two longer checks run by name) and 518 Python tests pass. The Rust tests are order book unit,
+- **Tests.** 584 Rust tests (one of them for Windows only, and two longer checks run by name) and 557 Python tests pass. The Rust tests are order book unit,
   property-based and differential tests, agent unit tests with hand-computed quotes and fills,
   simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
   that the defence helps. Each regression test was checked by putting the old behaviour back and
@@ -207,6 +207,14 @@ put into the code or a specification on purpose, one at a time, to see whether a
   hours of each of two days give the same bytes on Windows and Linux. Each of 52 bugs was planted in
   the replay (49 caught, 8 of them only after tests were added; 3 change nothing visible) and each of
   44 in the statistics (all caught, 33 after tests were added) ([details](order-level.md)).
+- **A market maker that learns from trades.** On random and extreme sequences of prices and fills its
+  judged losses never exceed what its width allows, and a planted fault in the width breaks that;
+  with every part off the simulator's fixed-seed fingerprints are unchanged. Of 58 bugs planted in
+  the engine 46 were caught at once and 12 after further tests; of 52 in the analysis 40 and 12; of 14
+  in the backtester's quoter 13 and one ([details](learning-from-trades.md)).
+- **Daily variance.** The models are checked on simulated series with a known model before the data
+  are read; of 25 bugs planted 21 were caught at once and two after further tests, and two change
+  nothing ([details](empirical-microstructure.md#forecasting-the-next-days-variance)).
 - **The page of findings.** Every row of [quant.md](quant.md) that holds a result is compared with
   the result files.
 - **Hostile input.** Eight coverage-guided fuzz targets drive the message decoders, the gateway's
