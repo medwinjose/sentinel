@@ -157,6 +157,9 @@ fn main() -> ExitCode {
                         None => String::new(),
                     }
                 );
+                for (file, why) in &r.skipped_snapshots {
+                    println!("skipped the snapshot {file}: {why}");
+                }
             }
             println!("listening on {}", server.local_addr());
             if let Some(f) = server.feed_addr() {

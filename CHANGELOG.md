@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `sentinel-gateway` names the snapshots it skipped at start, with the reason.
 - The backtester's quoter can set its distances by its own fills and by the trades it sees
   (`--width-step`, `--width-fade`, `--width-open`, `--width-limit`, `--table-memory`);
   on recorded prices it loses less only by trading less (`docs/quoting-strategies.md`,
