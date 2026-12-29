@@ -182,7 +182,7 @@ move on ([details](docs/fi2010-benchmark.md)).
 | Queue-reactive models of the best quotes | The first fails all 5 criteria on the test days, the second 3 of 5. On six further days kept aside, the second fails 4 of 5, and 2 of 5 when re-estimated on the three days before ([details](docs/empirical-microstructure.md#a-queue-reactive-model-of-the-touch)) |
 | Exponential fill intensity, the market maker's own assumption | Rejected by the data ([details](docs/empirical-microstructure.md#fill-intensity-against-distance)) |
 | Quoting strategies on the backtester (join the touch, Avellaneda–Stoikov, Guéant–Lehalle–Fernandez-Tapia, the latter with a weighted-mid fair value) | All four lose on every one of the twelve days, at 10 ms latency and no fee: adverse selection exceeds spread capture. The inventory-aware rules lose a third to a half as much as joining the touch, mainly by trading less ([details](docs/quoting-strategies.md)) |
-| Model checking of the replicated sequencer | Safety holds on the full small model when every batch is synced; the check with batched syncs and the planned liveness check did not finish ([details](docs/formal-verification.md)) |
+| Model checking of the replicated sequencer | With batched syncs, safety is checked completely only for at most one change of leader; four larger models and the liveness check did not finish, without an error found. With every record synced both are complete on small models ([details](docs/formal-verification.md)) |
 | A planted consensus bug in the 3-node history check | Not caught: with 3 nodes it changes nothing a client can see. Caught in 14 of 20 runs with 5 nodes ([details](docs/consensus.md#how-it-is-checked)) |
 
 ## Engineering

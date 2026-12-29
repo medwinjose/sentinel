@@ -599,6 +599,10 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The specification of the replicated sequencer (`spec/Sequencer.tla`) elects a leader in one step and
+  can limit appends to all records or none (`Cut`). Two checks that had not finished now do, on small
+  models: safety with batched syncs for at most one change of leader, and liveness with a crash and a
+  lost message. The larger ones that still do not finish are listed in `docs/formal-verification.md`.
 - The Byzantine-tolerant ordering is faster over a network, 2.1 times on Windows and 1.7 times on
   Linux: replicas that run as processes have one batch of up to 256 requests on its way at a time
   (`ReplicaConfig::for_processes`), check no signature twice that held (`Verifier::remembering`), check

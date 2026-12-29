@@ -21,8 +21,7 @@
 (*                                                                         *)
 (* Not modelled: snapshots, compaction and snapshot install; the gateway's *)
 (* state (the log prefix stands for it); client sessions beyond a          *)
-(* request's identity; the append window (a leader sends its records from  *)
-(* nextIdx through any index it chooses); the conflict hint that skips a   *)
+(* request's identity; the append window; the conflict hint that skips a   *)
 (* whole term (a rejected append resumes at its previous index, a slower   *)
 (* search to the same place). The network is a set of messages: any       *)
 (* order; loss and a second delivery are bounded fault actions; a checked  *)
@@ -35,7 +34,7 @@ EXTENDS Integers, Sequences, FiniteSets, TLC
 
 CONSTANTS Servers, Requests, Noop, Nil,
           MaxTerm, MaxLog, MaxCrashes, MaxDrops, MaxDups, MaxMsgs,
-          Policy, Bug
+          Cut, Policy, Bug
 
 VARIABLES
     currentTerm, votedFor, log, durable,          \* kept across a crash
@@ -125,26 +124,6 @@ Timeout(s) ==
                           : t \in Servers \ {s}}
     /\ UNCHANGED <<log, durable, commitIndex, matchIdx, nextIdx, held, faults, history>>
 
-\* A candidate with a majority leads and appends a no-op of its term.
-BecomeLeader(s) ==
-    LET lg == Append(log[s], [term |-> currentTerm[s], req |-> Noop])
-        dur == IF Policy = "always" THEN Len(lg) ELSE durable[s]
-        cmt == LeaderCommit(s, lg, dur, NoMatch, commitIndex[s], "leader", currentTerm[s])
-    IN
-    /\ role[s] = "candidate"
-    /\ Cardinality(votes[s]) >= Quorum
-    /\ Len(log[s]) < MaxLog
-    /\ role' = [role EXCEPT ![s] = "leader"]
-    /\ leader' = [leader EXCEPT ![s] = s]
-    /\ votes' = [votes EXCEPT ![s] = {}]
-    /\ log' = [log EXCEPT ![s] = lg]
-    /\ durable' = [durable EXCEPT ![s] = dur]
-    /\ matchIdx' = [matchIdx EXCEPT ![s] = NoMatch]
-    /\ nextIdx' = [nextIdx EXCEPT ![s] = [t \in Servers |-> Len(lg)]]
-    /\ elected' = elected \cup {<<currentTerm[s], s>>}
-    /\ CommitTo(s, lg, held[s], cmt, currentTerm[s])
-    /\ UNCHANGED <<currentTerm, votedFor, verified, msgs, faults>>
-
 ----------------------------------------------------------------------------
 (* Client requests and replication *)
 
@@ -165,12 +144,19 @@ ClientRequest(s, r) ==
     /\ UNCHANGED <<currentTerm, votedFor, role, leader, votes, verified, matchIdx, nextIdx,
                    msgs, faults, elected>>
 
+\* How far a message may reach from record prev + 1 of a log of length n: to
+\* any record, or, with Cut FALSE, only to none (a heartbeat) or to the last.
+\* What a message cut elsewhere does, one sent when the log ended there and a
+\* heartbeat do in two steps, unless the records are older than the leader's
+\* term: a follower that holds only part of these is then left out.
+Reach(prev, n) == IF Cut THEN prev..n ELSE {prev, n}
+
 \* The leader sends t its records from nextIdx through k (none: a heartbeat).
 AppendEntries(s, t, k) ==
     LET prev == nextIdx[s][t] - 1 IN
     /\ role[s] = "leader"
     /\ t # s
-    /\ prev <= k /\ k <= Len(log[s])
+    /\ k \in Reach(prev, Len(log[s]))
     /\ msgs' = msgs \cup {[type |-> "append", term |-> currentTerm[s], from |-> s, to |-> t,
                            prevIndex |-> prev, prevTerm |-> TermAt(log[s], prev),
                            entries |-> SubSeq(log[s], prev + 1, k),
@@ -235,24 +221,42 @@ HandleVote(m, rest) ==
                            to |-> m.from, granted |-> grant]}
     /\ UNCHANGED <<log, durable, commitIndex, history>>
 
+\* The vote that gives a candidate its majority makes it lead in the same
+\* step: it appends a no-op of its term (in the bounded model only if there
+\* is room for it).
 HandleVoteReply(m, rest) ==
     LET s == m.to
         trm == Trm(s, m)
         r == RoleAfter(s, m)
-        vs == IF Adopt(s, m) THEN {} ELSE votes[s]
+        counts == r = "candidate" /\ m.term = trm /\ m.granted
+        vs == (IF Adopt(s, m) THEN {} ELSE votes[s]) \cup (IF counts THEN {m.from} ELSE {})
+        wins == counts /\ Cardinality(vs) >= Quorum /\ Len(log[s]) < MaxLog
+        lg == Append(log[s], [term |-> trm, req |-> Noop])
+        dur == IF Policy = "always" THEN Len(lg) ELSE durable[s]
+        cmt == LeaderCommit(s, lg, dur, NoMatch, commitIndex[s], "leader", trm)
     IN
     /\ m.type = "voteReply"
     /\ currentTerm' = [currentTerm EXCEPT ![s] = trm]
     /\ votedFor' = [votedFor EXCEPT ![s] = VoteAfter(s, m)]
-    /\ role' = [role EXCEPT ![s] = r]
-    /\ leader' = IF Adopt(s, m) THEN [leader EXCEPT ![s] = Nil] ELSE leader
-    /\ votes' = [votes EXCEPT ![s] = IF r = "candidate" /\ m.term = trm /\ m.granted
-                                     THEN vs \cup {m.from} ELSE vs]
-    /\ verified' = IF Adopt(s, m) THEN [verified EXCEPT ![s] = 0] ELSE verified
-    /\ held' = [held EXCEPT ![s] = HeldAfter(s, m)]
-    /\ StepState(s, r)
     /\ msgs' = rest
-    /\ UNCHANGED <<log, durable, commitIndex, history>>
+    /\ IF wins
+       THEN /\ role' = [role EXCEPT ![s] = "leader"]
+            /\ leader' = [leader EXCEPT ![s] = s]
+            /\ votes' = [votes EXCEPT ![s] = {}]
+            /\ log' = [log EXCEPT ![s] = lg]
+            /\ durable' = [durable EXCEPT ![s] = dur]
+            /\ matchIdx' = [matchIdx EXCEPT ![s] = NoMatch]
+            /\ nextIdx' = [nextIdx EXCEPT ![s] = [t \in Servers |-> Len(lg)]]
+            /\ elected' = elected \cup {<<trm, s>>}
+            /\ CommitTo(s, lg, held[s], cmt, trm)
+            /\ UNCHANGED verified
+       ELSE /\ role' = [role EXCEPT ![s] = r]
+            /\ leader' = IF Adopt(s, m) THEN [leader EXCEPT ![s] = Nil] ELSE leader
+            /\ votes' = [votes EXCEPT ![s] = vs]
+            /\ verified' = IF Adopt(s, m) THEN [verified EXCEPT ![s] = 0] ELSE verified
+            /\ held' = [held EXCEPT ![s] = HeldAfter(s, m)]
+            /\ StepState(s, r)
+            /\ UNCHANGED <<log, durable, commitIndex, history>>
 
 \* First position in ents (1-based) that log l does not already hold after
 \* index p; Len(ents) + 1 when it holds them all.
@@ -385,7 +389,7 @@ Crash(s) ==
 ----------------------------------------------------------------------------
 
 Next ==
-    \/ \E s \in Servers : Timeout(s) \/ BecomeLeader(s) \/ Sync(s) \/ Crash(s)
+    \/ \E s \in Servers : Timeout(s) \/ Sync(s) \/ Crash(s)
     \/ \E s \in Servers, r \in Requests : ClientRequest(s, r)
     \/ \E s, t \in Servers, k \in 0..MaxLog : AppendEntries(s, t, k)
     \/ \E m \in msgs : Receive(m) \/ Duplicate(m) \/ Drop(m)
@@ -395,9 +399,10 @@ Spec == Init /\ [][Next]_vars
 \* Liveness: the leader's full sends, every delivery between two nodes and
 \* syncs are weakly fair; elections, client requests and faults are not.
 Deliver(s, t) == \E m \in msgs : m.from = s /\ m.to = t /\ Receive(m)
+Pairs == {p \in Servers \X Servers : p[1] # p[2]}
 Fairness ==
-    /\ \A s, t \in Servers : WF_vars(AppendEntries(s, t, Len(log[s])))
-    /\ \A s, t \in Servers : WF_vars(Deliver(s, t))
+    /\ \A p \in Pairs : WF_vars(AppendEntries(p[1], p[2], Len(log[p[1]])))
+    /\ \A p \in Pairs : WF_vars(Deliver(p[1], p[2]))
     /\ \A s \in Servers : WF_vars(Sync(s))
 LiveSpec == Spec /\ Fairness
 
@@ -450,19 +455,24 @@ CommittedPrefixMatches ==
     \A s \in Servers : \A i \in 1..commitIndex[s] :
         \E c \in committed : c.idx = i /\ c.rec = log[s][i]
 
+\* The two liveness properties are stated for one node. No step, fairness
+\* condition or bound names a node, so exchanging two names turns behaviours
+\* into behaviours, and what holds for one node in all of them holds for each.
+\* TLC then follows a third of the obligations.
+OneNode == CHOOSE s \in Servers : TRUE
+Leads(t) == role[OneNode] = "leader" /\ currentTerm[OneNode] = t
+
 \* A record of a leader's term is committed, or the leader leaves the term.
 LeaderProgress ==
-    \A s \in Servers, i \in 1..MaxLog, t \in 1..MaxTerm :
-        (role[s] = "leader" /\ currentTerm[s] = t /\ Len(log[s]) >= i /\ log[s][i].term = t)
-            ~> (commitIndex[s] >= i \/ currentTerm[s] # t \/ role[s] # "leader")
+    \A i \in 1..MaxLog, t \in 1..MaxTerm :
+        (Leads(t) /\ Len(log[OneNode]) >= i /\ log[OneNode][i].term = t)
+            ~> (commitIndex[OneNode] >= i \/ ~Leads(t))
 
 \* A held output is released, or its node leaves its leadership.
 OutputsReleased ==
-    \A s \in Servers, t \in 1..MaxTerm :
-        \A i \in 1..MaxLog, r \in Requests :
-            LET o == [idx |-> i, rec |-> [term |-> t, req |-> r]] IN
-            (o \in held[s] /\ role[s] = "leader" /\ currentTerm[s] = t)
-                ~> (o \in released \/ currentTerm[s] # t \/ role[s] # "leader")
+    \A t \in 1..MaxTerm, i \in 1..MaxLog, r \in Requests :
+        LET o == [idx |-> i, rec |-> [term |-> t, req |-> r]] IN
+        (o \in held[OneNode] /\ Leads(t)) ~> (o \in released \/ ~Leads(t))
 
 \* The bounded model: at most MaxMsgs messages in the network at once.
 NetworkBound == Cardinality(msgs) <= MaxMsgs

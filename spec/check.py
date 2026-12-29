@@ -68,6 +68,7 @@ SEQ_STANDARD = {
     "MaxDrops": "1",
     "MaxDups": "1",
     "MaxMsgs": "2",
+    "Cut": "TRUE",
     "Policy": '"always"',
     "Bug": '"none"',
 }
@@ -76,8 +77,10 @@ SEQ_INVARIANTS = [
     "CommittedOnDurableMajority", "OutputsCommitted", "NoDuplicateRequest", "CommitWithinLog",
     "CommittedPrefixMatches",
 ]
-SEQ_LIVE = {"MaxTerm": "2", "MaxLog": "2"}
-BATCHED = {"Policy": '"batched"'}
+# The larger models: a message holds none of the records left to send, or all of them.
+BATCHED = {"Policy": '"batched"', "Cut": "FALSE"}
+# Liveness: a crash and a lost message, no duplicate.
+SEQ_LIVE = {"MaxTerm": "2", "MaxLog": "2", "MaxDups": "0", "Cut": "FALSE"}
 
 DIV_STANDARD = {
     "Replicas": "{a, b, c}",
@@ -118,19 +121,23 @@ SEQ_CHECKS = {
     "seq-ack-not-durable": ({"Bug": '"ackNotDurable"', **BATCHED}, "CommittedOnDurableMajority"),
     "seq-vote-lost": ({"Bug": '"voteLost"'}, "ElectionSafety"),
     "seq-commit-beyond": ({"Bug": '"commitBeyond"'}, "CommittedAgree"),
+    "seq-commit-beyond-whole": ({"Bug": '"commitBeyond"', "Cut": "FALSE"}, "CommittedAgree"),
     "seq-no-dedup": ({"Bug": '"noDedup"'}, "NoDuplicateRequest"),
+    # The batched policy with two of the three kinds of fault at a time.
+    "seq-batched-crash-loss": ({**BATCHED, "MaxDups": "0"}, "pass"),
+    "seq-batched-crash-duplicate": ({**BATCHED, "MaxDrops": "0"}, "pass"),
+    "seq-batched-loss-duplicate": ({**BATCHED, "MaxCrashes": "0"}, "pass"),
+    # All three kinds of fault with at most one change of leader.
+    "seq-batched-two-terms": ({**BATCHED, "MaxTerm": "2"}, "pass"),
     "seq-live": (SEQ_LIVE, "pass"),
+    "seq-live-batched": ({**SEQ_LIVE, **BATCHED}, "pass"),
     "seq-live-no-retry": ({**SEQ_LIVE, "Bug": '"noRetry"'}, "temporal"),
-    # Liveness on a smaller model: no crashes or duplicates, one lost message.
-    "seq-live-one-loss": ({**SEQ_LIVE, "MaxCrashes": "0", "MaxDups": "0"}, "pass"),
-    "seq-live-one-loss-no-retry": ({**SEQ_LIVE, "MaxCrashes": "0", "MaxDups": "0",
-                                    "Bug": '"noRetry"'}, "temporal"),
     "seq-sim": ({"Servers": "{s1, s2, s3, s4, s5}", "Requests": "{r1, r2}", "MaxTerm": "5",
                  "MaxLog": "5", "MaxCrashes": "2", "MaxDrops": "2", "MaxDups": "2",
                  "MaxMsgs": "8"}, "pass"),
     "seq-sim-batched": ({"Servers": "{s1, s2, s3, s4, s5}", "Requests": "{r1, r2}",
                          "MaxTerm": "5", "MaxLog": "5", "MaxCrashes": "2", "MaxDrops": "2",
-                         "MaxDups": "2", "MaxMsgs": "8", **BATCHED}, "pass"),
+                         "MaxDups": "2", "MaxMsgs": "8", **BATCHED, "Cut": "TRUE"}, "pass"),
 }
 DIV_CHECKS = {
     "div-standard": ({}, "pass"),
@@ -177,9 +184,14 @@ def write_config(path, constants, module="OrderBook", live=False):
     path.write_text("\n".join(lines), encoding="ascii")
 
 
-def tlc(jar, work, args, module="OrderBook", timeout=None):
+# Java's heap for the liveness checks, which keep the graph of all behaviours; the default, a
+# quarter of the machine's memory, is enough for the others.
+LIVE_HEAP = "-Xmx8g"
+
+
+def tlc(jar, work, args, module="OrderBook", timeout=None, java=()):
     return subprocess.run(
-        ["java", "-XX:+UseParallelGC", "-cp", str(jar), "tlc2.TLC", *args,
+        ["java", "-XX:+UseParallelGC", *java, "-cp", str(jar), "tlc2.TLC", *args,
          "-config", "check.cfg", f"{module}.tla"],
         cwd=work, capture_output=True, text=True, timeout=timeout,
     )
@@ -200,7 +212,7 @@ def outcome(output):
     return "error"
 
 
-def run(jar, name, out_dir):
+def run(jar, name, out_dir, limit=None):
     module, overrides, expected = CHECKS[name]
     live = name.startswith("seq-live")
     simulate = name.endswith("-sim") or "-sim-" in name
@@ -214,7 +226,8 @@ def run(jar, name, out_dir):
             args = ["-simulate", "-depth", str(SIM_DEPTH), "-seed", "1", "-workers", "auto"]
         start = time.time()
         try:
-            result = tlc(jar, work, args, module, timeout=SIM_SECONDS if simulate else None)
+            result = tlc(jar, work, args, module, timeout=SIM_SECONDS if simulate else limit,
+                         java=(LIVE_HEAP,) if live else ())
             text = result.stdout + result.stderr
             stopped = False
         except subprocess.TimeoutExpired as e:
@@ -331,9 +344,10 @@ def export_traces(jar, path):
                 shutil.rmtree(work, ignore_errors=True)
 
 
-# Checks that did not finish on the development laptop (out of memory or past a two-hour
-# limit); they run only when named.
-UNFINISHED = {"seq-batched", "seq-live"}
+# Checks that did not finish on the development laptop within their time limits (90 minutes to
+# 4 hours); they run only when named.
+UNFINISHED = {"seq-batched", "seq-batched-crash-loss", "seq-batched-crash-duplicate",
+              "seq-batched-loss-duplicate", "seq-live-batched"}
 
 
 def main():

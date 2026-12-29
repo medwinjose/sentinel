@@ -72,8 +72,8 @@ The depth of the complete state graph search is 5.
 
 TLC estimated the probability that two distinct states shared a fingerprint, so that a state went
 unchecked, at 1.3 × 10⁻⁵ (optimistic), and at 2.0 × 10⁻⁶ and 9.9 × 10⁻⁶ in the two runs from the
-fingerprints it saw. The same model with up to 5 calls did not finish within 30 minutes and is
-not claimed.
+fingerprints it saw. The same model with up to 5 calls did not finish within 30 minutes and is not
+claimed.
 
 ### Planted bugs
 
@@ -142,7 +142,8 @@ in `consensus.rs` handles them: the term and the vote survive a crash and a cras
 durable part of the log; a message of a higher term makes the receiver adopt it and follow; a
 vote needs a log at least as up to date; an append carries the previous index and term, records
 and the leader's commit index; a follower acknowledges only records it holds durably and has
-matched with the leader; a new leader writes a no-op of its term; the leader commits the highest
+matched with the leader; the vote that completes a majority makes the candidate lead and write a
+no-op of its term in the same step; the leader commits the highest
 record of its own term that a majority holds durably; outputs wait for their record's commit and
 are dropped when the node leaves leadership. With policy `always` an appended record is durable at
 once; with `batched` only after a sync step. The network is a set of messages, delivered in any
@@ -150,9 +151,14 @@ order; a loss and a second delivery are fault actions with bounded counts, as ar
 
 Not modelled: snapshots, compaction and snapshot install; the gateway's state (a log prefix
 stands for it); client sessions beyond a request's identity (a leader appends a request only if
-its log does not hold it, which the gateway's sequence numbers ensure); the append window (a
-leader may send any number of its records); the rejection hint that skips a whole term (the
+its log does not hold it, which the gateway's sequence numbers ensure); the append window; the
+rejection hint that skips a whole term (the
 specification resumes one record back, which reaches the same place more slowly).
+
+The constant `Cut` sets how much one append may carry. With `Cut` true, as in the standard model, a
+leader sends any number of the records it has left to send. With `Cut` false it sends none of them
+or all of them, which makes the larger models smaller. What that leaves out: a follower that holds
+only a part of the records of earlier terms because a message was cut among them.
 
 **The divergence check.** Replicas apply the committed log and report a hash every K records; a
 checkpoint is decided when every voting replica has reported; a hash held by a strict majority of
@@ -189,53 +195,65 @@ transfer in several messages.
 
 **The sequencer, standard model.** Three nodes, one client request, terms up to 3, logs of up to
 3 records, at most one crash, one lost and one duplicated message, at most 2 messages in flight
-(the bound `NetworkBound`), policy `always`. TLC 2.19 explored every reachable state with 12
-workers on one laptop in 52 min 56 s and found no violation of any invariant:
+(the bound `NetworkBound`), policy `always`, `Cut` true. TLC 2.19 explored every reachable state
+with 12 workers on one laptop in 1 h 8 min and found no violation of any invariant:
 
 ```
 Model checking completed. No error has been found.
-771882615 states generated, 96772750 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 55.
+661678201 states generated, 82114490 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 52.
 ```
 
-TLC estimated the probability that a fingerprint collision left a state unchecked at 0.0035
-(optimistic) and 0.0032 (from the fingerprints it saw). Larger models were tried first and did
-not finish within 60 minutes, and are not claimed: with up to 3 messages in flight (131 million
-distinct states explored, no violation), and with two requests and logs of up to 4 records (96
-million, no violation).
+TLC estimated the probability that a fingerprint collision left a state unchecked at 0.0026
+(optimistic) and 0.0009 (from the fingerprints it saw). Larger models were tried on an earlier form
+of the specification, did not finish within 60 minutes, and are not claimed: with up to 3 messages
+in flight (131 million distinct states explored, no violation), and with two requests and logs of up
+to 4 records (96 million, no violation).
 
-With policy `batched` (a record is durable only after a sync step) the search is larger and did
-not finish: on the standard model it stopped at its 120-minute limit after 237 million distinct
-states, and with terms up to 2 at its 60-minute limit after 117 million, both with no violation.
-Policy `batched` is therefore not checked exhaustively; the bug that acknowledges records before
-they are synced is still found (below).
+**The sequencer with batched syncs.** With policy `batched` a record is durable only after a sync
+step, which makes the search larger. One model was checked completely: the standard one with terms
+up to 2 instead of 3, so at most one change of leader, and `Cut` false. It has a crash, a lost and a
+duplicated message, and no violation: 1,301,364,725 states generated, 153,438,593 distinct, 0 left
+on the queue, depth 56, in 1 h 43 min. It was chosen after the largest model below had not finished,
+and a first run of it was stopped at 90 minutes.
 
-**Liveness.** Two properties, under weak fairness of the leader's sends, message delivery and
-syncs (elections, crashes, losses, duplicates and client requests are not assumed to happen):
+With terms up to 3 no batched model finished, so two changes of leader with batched syncs are **not
+checked exhaustively**. None of these runs found a violation before its time limit:
+
+| Faults allowed | Limit | Distinct states | Left on the queue |
+|---|---|---|---|
+| A crash, a lost and a duplicated message | 4 h | 388,579,771 | 76,133,943 |
+| A crash and a lost message | 90 min | 176,134,111 | 34,308,392 |
+| A crash and a duplicated message | 90 min | 108,179,144 | 18,794,185 |
+| A lost and a duplicated message | 90 min | 100,912,709 | 14,856,701 |
+
+The bug that acknowledges records before they are synced is found on the largest of them (below).
+
+**Liveness.** Two properties, under weak fairness of the leader's sends, message delivery and syncs
+(elections, crashes, losses, duplicates and client requests are not assumed to happen):
 `LeaderProgress`, a record of a leader's term is committed or the leader leaves its term, and
-`OutputsReleased`, a held output is released or its node leaves leadership. They could not be
-checked on the model planned for them (terms up to 2, logs up to 3, the standard faults): TLC ran
-out of memory after 49 minutes. The smaller model fixed in advance as the fallback (logs up to 2)
-did not finish within 60 minutes either (2.3 million distinct states, no violation found). On a
-still smaller model chosen after that, without crashes or duplicated messages but with one lost
-message, both properties hold: TLC checked all of it in 29 min 55 s (1,348,636 distinct states, no
-violation). A leader that does not send again after a rejected append is caught on the fallback
-model: TLC reports a violated liveness property with a cycle in which a lagging follower rejects
-every append and the leader's record of its term is never committed while it stays leader, which
-`LeaderProgress` forbids (TLC does not name the property); on the smaller model the same bug is
-reported in 17 minutes. TLC warns that a state constraint such as `NetworkBound` can hide or
-invent liveness violations, because a behaviour cut off by the bound looks as if it stopped; the
+`OutputsReleased`, a held output is released or its node leaves leadership. TLC checked all of a
+small model with a crash and a lost message (three nodes, one request, terms and logs up to 2, no
+duplicated message, at most 2 messages in flight, `Cut` false, policy `always`): 4,946,642 distinct
+states, none left, in 44 min 18 s, and both properties hold. With policy `batched` the same check
+did not finish within 2 hours (8.4 million distinct states, 2.2 million left, no violation). The
+properties are stated for one node: no step, bound or fairness condition names a node, so what holds
+for one in every behaviour holds for each. A leader that does not send again after a rejected append
+is reported on the same model in under 4 minutes: a lagging follower rejects every append and the
+leader's record of its term is never committed while it stays leader, which `LeaderProgress` forbids
+(TLC does not name the property). TLC warns that a state constraint such as `NetworkBound` can hide
+or invent liveness violations, because a behaviour cut off by the bound looks as if it stopped; the
 liveness results hold for the bounded model in that sense only.
 
 **Random simulation.** TLC's simulation mode ran random behaviours of up to 60 steps on a
 larger model (5 nodes, 2 requests, terms and logs up to 5, two crashes, two lost and two
 duplicated messages, up to 8 messages in flight) for 30 minutes per policy and found no
-violation in 684 million states (`always`) and 690 million (`batched`). This samples the larger
+violation in 702 million states (`always`) and 612 million (`batched`). This samples the larger
 model; it does not cover it.
 
 **The divergence check.** Three replicas, a log of 6 records, a checkpoint every 2, at most one
 faulty replica: complete, 5,296 distinct states, no violation. Five replicas with at most two
-faulty ones and two kinds of fault: complete, 8,486,616 distinct states, no violation (129 s).
+faulty ones and two kinds of fault: complete, 8,486,616 distinct states, no violation (149 s).
 With three replicas and two faulty ones that fail the same way, TLC reports a violation of
 `NoFalseFlag`, as expected: the two outvote the honest replica, the limit stated in
 [replication.md](replication.md).
@@ -258,6 +276,7 @@ Each bug was also planted in the Rust code, and the test named in the last colum
 | `seq-ack-not-durable` | A follower acknowledges records it has not synced (policy `batched`). | `CommittedOnDurableMajority` | `the_timer_syncs_unsynced_records_at_most_once_per_interval` |
 | `seq-vote-lost` | A crash loses the vote of the current term. | `ElectionSafety` | `a_node_grants_one_vote_per_term_and_keeps_it_across_a_restart` |
 | `seq-commit-beyond` | A follower commits records after the end of the append it matched. | `CommittedAgree` | `a_follower_commits_only_records_it_has_matched_with_the_leader` |
+| `seq-commit-beyond-whole` | The same bug, with appends that are never cut short. | `CommittedAgree` | the same test |
 | `seq-no-dedup` | A leader logs a request its log already holds. | `NoDuplicateRequest` | `sequence_numbers_duplicates_and_gaps` (sessions) |
 | `seq-live-no-retry` | A leader does not send again after a rejected append. | a liveness property (the cycle `LeaderProgress` forbids) | `clusters_with_faults_keep_every_property` |
 | `div-plurality` | A hash held by more replicas than any other, but not by a majority, is agreed. | `NoFalseFlag` | `without_a_majority_nothing_is_flagged_or_rebuilt` |
@@ -276,23 +295,24 @@ three tests named for them were added for that reason, and each fails on its bug
 python spec/check.py --tla2tools /path/to/tla2tools.jar seq-standard     # one check
 ```
 
-The replication checks are named `seq-…` and `div-…`. Running every check leaves out
-`seq-batched` and `seq-live`, which did not finish on the laptop; they run when named.
+The replication checks are named `seq-…` and `div-…`. Running every check leaves out the five that
+did not finish on the laptop (`seq-batched`, the three with two kinds of fault, and
+`seq-live-batched`); they run when named. The liveness checks need 8 GB of memory for Java.
 
 ### Limits
 
 - The models are small: three nodes (five for the divergence check), one client request, three
   terms, logs of three records, one fault of each kind and at most two messages in flight. A
-  protocol error that needs more than this is not seen by the exhaustive checks; the random
-  simulation explores larger bounds without covering them.
+  protocol error that needs more than this is not seen by the exhaustive checks. With
+  batched syncs they cover two terms, not three. The random simulation explores larger bounds
+  without covering them.
 - Snapshots, compaction and snapshot install, the append window, the gateway's state and client
   sessions are not in the specification. The Rust tests and the seeded fault campaign of
   [consensus.md](consensus.md) cover them.
-- Liveness is established only on the smallest model (`seq-live-one-loss`: no crashes or
-  duplicated messages, one lost message, logs of two records, two terms), and only under weak
-  fairness of the steps named above; whether an election
-  ends with a leader depends on timing, which the specification does not have, and is measured
-  by the fault campaign instead.
+- Liveness is established only on a small model (two terms, logs of two records, one crash, one lost
+  message, no duplicated message, every record synced at once), and only under weak fairness of the
+  steps named above; whether an election ends with a leader depends on timing, which the
+  specification does not have, and is measured by the fault campaign instead.
 - The divergence check's replica state is a count and a fault label, not the gateway's state, so
   the check covers the voting and rebuilding rules, not the hashing. Before the first checkpoint
   has been decided, the monitor rebuilds a rejoining replica from any live replica (no replica
