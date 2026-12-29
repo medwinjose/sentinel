@@ -4,16 +4,19 @@ Fails if a tracked text file contains a performance or result claim that no reco
 run supports, or the label of an acceptance criterion (such as M1 or V2) in a comment,
 test name or key. Before scanning, it checks its own
 rules against sample lines and fails if a rule misses a planted label or flags a
-legitimate token. Run from the repository root:
+legitimate token. It also fails if a link between the Markdown files names a file or a
+heading that does not exist. Run from the repository root:
 
     bash scripts/check-docs.sh
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 TEXT_SUFFIXES = {".md", ".rs", ".py", ".toml", ".yml", ".yaml", ".json", ".txt", ".cfg"}
@@ -91,6 +94,60 @@ def self_test(compiled: list[tuple[re.Pattern[str], str]]) -> list[str]:
     return errors
 
 
+def anchors(text: str) -> set[str]:
+    """The anchors GitHub gives the headings of a Markdown text."""
+    found: dict[str, int] = {}
+    out = set()
+    for line in re.sub(r"^```.*?^```", "", text, flags=re.M | re.S).splitlines():
+        m = re.match(r"#{1,6}\s+(.*?)\s*#*$", line)
+        if not m:
+            continue
+        title = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(1)).lower()
+        name = re.sub(r"[^\w\- ]", "", title).replace(" ", "-")
+        n = found.get(name, 0)
+        found[name] = n + 1
+        out.add(name if n == 0 else f"{name}-{n}")
+    return out
+
+
+def links(text: str) -> list[tuple[int, str]]:
+    """Line and target of every link to a file of the repository."""
+    text = re.sub(r"^```.*?^```", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.M | re.S)
+    text = re.sub(r"`[^`\n]*`", "", text)
+    out = []
+    for m in re.finditer(r"\]\(\s*([^)\s]+)\s*\)", text):
+        if not re.match(r"[a-z]+:", m.group(1)):
+            out.append((text.count("\n", 0, m.start()) + 1, m.group(1)))
+    return out
+
+
+def broken_links(texts: dict[str, str], exists: Callable[[str], bool]) -> list[str]:
+    """Links in the Markdown files `texts` (path to text) that lead nowhere."""
+    errors = []
+    for name, text in texts.items():
+        for lineno, target in links(text):
+            path, _, anchor = target.partition("#")
+            to = posixpath.normpath(posixpath.join(posixpath.dirname(name), path)) if path else name
+            if not exists(to):
+                errors.append(f"{name}:{lineno}: no such file: {target}")
+            elif anchor and to in texts and anchor not in anchors(texts[to]):
+                errors.append(f"{name}:{lineno}: no such heading: {target}")
+    return errors
+
+
+def link_self_test() -> list[str]:
+    texts = {
+        "a.md": "# One\n[x](docs/b.md#two--three) [y](#one) [z](https://e.org/q)\n",
+        "docs/b.md": "## Two & three\n```\n# not a heading\n```\n[up](../a.md)\n",
+        "bad.md": "[1](gone.md)\n[2](docs/b.md#not-a-heading) [3](#one)\n",
+    }
+    found = broken_links(texts, lambda f: f in texts)
+    want = ["bad.md:1: no such file", "bad.md:2: no such heading", "bad.md:2: no such heading"]
+    if len(found) == len(want) and all(f.startswith(w) for f, w in zip(found, want)):
+        return []
+    return [f"self-test: the link check found {found}"]
+
+
 def tracked_files() -> list[str]:
     out = subprocess.run(
         ["git", "ls-files"], check=True, capture_output=True, text=True
@@ -100,7 +157,8 @@ def tracked_files() -> list[str]:
 
 def main() -> int:
     compiled = compile_rules()
-    failures: list[str] = self_test(compiled)
+    failures: list[str] = self_test(compiled) + link_self_test()
+    markdown: dict[str, str] = {}
     for name in tracked_files():
         if name in SKIP_FILES or Path(name).suffix.lower() not in TEXT_SUFFIXES:
             continue
@@ -109,9 +167,12 @@ def main() -> int:
         except (OSError, UnicodeDecodeError) as err:
             failures.append(f"{name}: unreadable as UTF-8 ({err})")
             continue
+        if name.endswith(".md"):
+            markdown[name] = text
         for lineno, line in enumerate(text.splitlines(), start=1):
             for why in violations(line, compiled):
                 failures.append(f"{name}:{lineno}: {why}: {line.strip()[:100]}")
+    failures += broken_links(markdown, lambda f: Path(f).exists())
     if failures:
         print("Documentation guard failed:")
         for item in failures:

@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - How to start, stop, restart and watch the programs, with their ports and files, and what to do when
   one does not start (`docs/operations.md`).
+- The documentation check fails on a link to a file or heading that does not exist.
 - `sentinel-gateway` names the snapshots it skipped at start, with the reason.
 - The backtester's quoter can set its distances by its own fills and by the trades it sees
   (`--width-step`, `--width-fade`, `--width-open`, `--width-limit`, `--table-memory`);
