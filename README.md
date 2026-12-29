@@ -78,7 +78,7 @@ cluster.
 
 | Topic | Page |
 |---|---|
-| Every component, and the simulation in detail | [architecture](docs/architecture.md) |
+| Every component and how they fit together; starting, stopping and watching the programs | [architecture](docs/architecture.md) · [operations](docs/operations.md) |
 | Network protocol, risk checks, log, replicas | [protocol](docs/protocol.md) · [risk](docs/risk.md) · [durability](docs/durability.md) · [replication](docs/replication.md) |
 | Metrics, traces and latency | [observability](docs/observability.md) |
 | Experiments that survive lost workers and wrong results | [scheduler](docs/scheduler.md) |
@@ -187,9 +187,9 @@ move on ([details](docs/fi2010-benchmark.md)).
 
 ## Engineering
 
-- **Tests:** 593 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests: unit, property-based, differential (the book
-  against a separate reference implementation), crash and network fault injection, and
-  fixed-seed fingerprints.
+- **Tests:** 593 Rust tests (one of them for Windows only, and two longer checks run by name) and
+  558 Python tests: unit, property-based, differential (the book against a separate reference
+  implementation), crash and network fault injection, and fixed-seed fingerprints.
 - **Fuzzing:** eight coverage-guided targets for everything that reads bytes from a client, a peer
   or a file; what they found is fixed and has a test each ([details](docs/fuzzing.md)).
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
@@ -292,6 +292,8 @@ The full list, with figures: [docs/limitations.md](docs/limitations.md).
 | `engine/crates/agents` | Trading agents, trust score, market maker, `sentinel-sim` |
 | `engine/crates/gateway` | Gateway, feed, log, replication, consensus |
 | `engine/crates/bft` | Byzantine-fault-tolerant ordering |
+| `engine/crates/cluster` | The whole exchange as processes, with one command |
+| `engine/crates/jobs` | Experiment scheduler on the replicated log |
 | `engine/crates/backtest` | Level-2 replay and fill model |
 | `engine/crates/metrics` | Markouts and exact P&L attribution |
 | `engine/crates/netsim` | The agents as clients of the gateway and feed |

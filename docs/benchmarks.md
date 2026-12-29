@@ -190,7 +190,8 @@ invocations described above.
   this laptop.
 - Allocation on paths other than the six operations counted above, and the time spent in the
   allocator.
-- Latency through a network, gateway or queue. The book has none today.
+- Latency through the gateway, its queue and a network: [observability.md](observability.md#latency-objectives)
+  has it, on the same laptop.
 - The order book's correctness is checked separately, by a differential test against a reference
   implementation (`engine/crates/core/tests/differential.rs`), not by these benchmarks.
 - A sampling profile of the matching path. No profiler was available on this machine.

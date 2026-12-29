@@ -7,7 +7,8 @@ keeps one order of requests while up to f of them behave arbitrarily, and that e
 when it leaves evidence of its fault that any party can check. The protocol follows PBFT with
 signatures (Castro and Liskov, "Practical Byzantine Fault Tolerance", OSDI 1999). The code is the
 crate `engine/crates/bft` (`sentinel-bft`); it depends on `ed25519-dalek` for signatures, `sha2`
-for hashes and `getrandom` for keys, the only cryptographic code in the project.
+for hashes and `getrandom` for keys. The rest of the project uses no cryptography, but for the SHA-256
+names of the experiment scheduler's files ([scheduler.md](scheduler.md)).
 
 The same replica code runs in two places: as processes over loopback TCP with its memory on disk
 ([below](#over-a-network)), and inside a seeded simulation (`sentinel_bft::sim`), where faults are

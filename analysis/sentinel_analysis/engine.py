@@ -453,8 +453,8 @@ def run_simulation(
 ) -> SimulationResult:
     """Runs `sim::run` on a preset configuration.
 
-    preset: "standard", "adaptive", "adaptive_vs_mm" or "estimated" (the Rust
-    `SimConfig` constructors). spoofer: "preset", "absent" or "no_layering".
+    preset: "standard", "adaptive", "adaptive_vs_mm", "estimated" or
+    "following" (the Rust `SimConfig` constructors). spoofer: "preset", "absent" or "no_layering".
     imbalance_weight: replaces the market maker's ψ when given.
     params: agent parameters that replace the preset's, keys from
     ``AGENT_PARAMETERS`` (σ² goes to the fundamental and the market maker).

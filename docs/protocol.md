@@ -25,7 +25,8 @@ The binary prints the address it listens on and runs until stopped. A Rust clien
 | `client` | A blocking client that logs on, numbers its requests, keeps those not yet confirmed, and resends them after a reconnect. |
 
 Because the gateway does no input or output itself, its tests drive it with byte strings and
-chosen times, and a simulated network can later replace the server without changing it.
+chosen times, and the same code runs behind simulated networks ([consensus.md](consensus.md#how-it-is-checked),
+[network-clients.md](network-clients.md)).
 
 ## Framing
 

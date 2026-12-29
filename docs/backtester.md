@@ -99,7 +99,7 @@ moves the queue up to 1 s late.
   synthetic days (mid-stream snapshots, a repeated identical snapshot, deletes of absent levels,
   negative and off-grid amounts, unknown sides, off-grid trades) and requires the two
   implementations to agree, on plain and gzip files.
-- **Fill rules by hand.** 16 integration tests in `tests/fills.rs`, each with fills computed by
+- **Fill rules by hand.** 18 integration tests in `tests/fills.rs`, each with fills computed by
   hand: queue consumption, several own orders at one price, trades through the price, crossing
   depth taken once, each cancel model, decreases matched in either order, changes before
   arrival, feed gaps, taking liquidity, post-only rejection, latency, fees for linear and

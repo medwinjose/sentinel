@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- How to start, stop, restart and watch the programs, with their ports and files, and what to do when
+  one does not start (`docs/operations.md`).
 - `sentinel-gateway` names the snapshots it skipped at start, with the reason.
 - The backtester's quoter can set its distances by its own fills and by the trades it sees
   (`--width-step`, `--width-fade`, `--width-open`, `--width-limit`, `--table-memory`);
@@ -600,6 +602,10 @@ All notable changes to this project are documented here. The format follows
   manifest; they now use a temporary directory.
 
 ### Changed
+- The architecture page shows how the crates depend on each other and an order's way through the
+  replicated exchange, and takes the gateway apart by module. Statements that were out of date are
+  corrected in the pages on the protocol, replication, benchmarks, the Python interface, the backtester
+  and the Byzantine-fault-tolerant ordering.
 - The specification of the replicated sequencer (`spec/Sequencer.tla`) elects a leader in one step and
   can limit appends to all records or none (`Cut`). Two checks that had not finished now do, on small
   models: safety with batched syncs for at most one change of leader, and liveness with a crash and a

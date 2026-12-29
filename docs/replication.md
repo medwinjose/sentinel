@@ -143,6 +143,7 @@ and votes again; three runs):
   because it applies requests in batches; the tests compare it with the replicas at the end of
   each run.
 - The replication port has no authentication. The resent log is read from the start of the log
-  on each request, and the log is never compacted.
-- Replication is not yet started by the gateway's binary; it is used by the tests and the
-  measurement tool.
+  on each request. Where the sequencer writes snapshots, the log behind the older of the last two is
+  removed ([durability.md](durability.md)); a replica that needs a removed record gets a state instead.
+- The gateway's binary does not start replicas. The one-command cluster does, on the committed log of
+  the replicated sequencer ([cluster.md](cluster.md)).

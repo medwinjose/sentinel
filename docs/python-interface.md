@@ -38,15 +38,17 @@ with Book() as b:
     b.best_ask(), b.depth_within(Side.ASK, 0), b.levels(Side.ASK)
 ```
 
-`run_simulation` takes a preset (`"standard"`, `"adaptive"`, `"adaptive_vs_mm"` or
-`"estimated"`, the `SimConfig` constructors of the same names), the seed, the number of events, the trust modifier
+`run_simulation` takes a preset (`"standard"`, `"adaptive"`, `"adaptive_vs_mm"`, `"estimated"` or
+`"following"`, the `SimConfig` constructors of the same names), the seed, the number of events, the trust modifier
 strength, the spoofer mode (`"preset"`, `"absent"`, or `"no_layering"`, the control without
 layer orders), optionally the market maker's imbalance weight ψ, and optionally `params`, a
-dictionary that overrides six agent parameters of the chosen preset: `touch_join` (the share of
+dictionary that overrides agent parameters of the chosen preset: `touch_join` (the share of
 the noise trader's passive orders placed at its side's best price, 0 by default), `mean_lifetime`
 (seconds), `noise_mu` and `informed_mu` (the arrival baselines, per second), `p_cross` (the
-noise trader's crossing probability) and `sigma_sq` (the fundamental's variance, ticks² per
-second, also the market maker's σ²). A value out of range, or a parameter of an agent the preset
+noise trader's crossing probability), `sigma_sq` (the fundamental's variance, ticks² per
+second, also the market maker's σ²), `placement_exponent` (how fast its passive orders thin out behind
+the best price), and, for a noise trader whose orders follow the price, `follow_rate`, `follow_fraction`
+and `crossing_run_exponent` ([stylised-facts.md](stylised-facts.md#the-agent-model-fitted-by-simulated-moments)). A value out of range, or a parameter of an agent the preset
 does not have, is rejected. Other parameters are set in Rust.
 
 ## The C interface
@@ -74,5 +76,5 @@ does not have, is rejected. Other parameters are set in Rust.
   cancels, including rejected ones. Without the library these tests are skipped; CI sets
   `SENTINEL_REQUIRE_ENGINE=1`, so there a missing library fails the run.
 
-Today the interface uses `ctypes`. A PyO3 extension module would give typed Python objects
-without the hand-written struct mirrors; it is planned only if the interface grows.
+The interface uses `ctypes`. A PyO3 extension module would give typed Python objects without the
+hand-written struct mirrors, at the cost of a further dependency and a build step; it is not planned.

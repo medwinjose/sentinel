@@ -1,8 +1,9 @@
 # Empirical microstructure: order flow, price impact, the micro-price, volatility and the clustering and impact of orders
 
 Estimates on twelve days of Deribit BTC-PERPETUAL level-2 data (the first day of each month,
-2025-12-01 to 2026-11-01), rebuilt by the [market-data pipeline](data-pipeline.md). Real market
-data, not simulation. Every estimate, model and split below was written down before the
+2025-12-01 to 2026-11-01), rebuilt by the [market-data pipeline](data-pipeline.md). Two parts use
+other days, and say so: the forecast of the next day's variance and the last check of the touch
+model. Real market data, not simulation. Every estimate, model and split below was written down before the
 estimation, except where a paragraph is marked exploratory, and each is reported whatever it
 showed. Only derived statistics are published; the
 raw data stay local under the provider's licence.
@@ -474,7 +475,9 @@ computed for N and ρ; the figures below are point estimates.
   log-likelihood per event over the Poisson model with the same baseline.
 
 What this model is not: a model of price moves (it describes when orders arrive, not where the
-price goes), and not a fit of the simulator, whose arrival parameters are still set by hand.
+price goes), and not a fit of the simulator, whose standard arrival parameters are set by hand; a
+configuration estimated from these data has a simpler kernel
+([stylised-facts.md](stylised-facts.md#a-configuration-with-parameters-estimated-from-data)).
 
 ## Trade impact and its decay
 
@@ -858,7 +861,8 @@ from 29 to 192 ticks² per second, median touch size from 58,000 to 412,000 USD)
 
 ## What these estimates are not
 
-One instrument on one exchange, twelve non-consecutive days. The OFI, imbalance and micro-price
+Apart from the forecast of the next day's variance, one instrument on one exchange, on twelve
+non-consecutive days and, for the touch model, six more. The OFI, imbalance and micro-price
 results describe the best quotes only (the pipeline stores no deeper levels). The fill-intensity
 estimate ignores queue position: a quote at a level that an order reaches may still be behind
 other orders.

@@ -43,8 +43,8 @@ with its reason code. A rejected order's client order id is used up.
 - **Rate.** The window counts requests applied by the exchange, not seconds. The write-ahead log
   carries no time, so a limit in orders per second would give different refusals on replay. The
   rate therefore bounds a client's share of the request stream, not its speed. Only entries that
-  pass every check count, and cancels are never limited. A per-second limit needs timestamped log
-  records; planned.
+  pass every check count, and cancels are never limited. A per-second limit would need timestamped log
+  records, which do not exist.
 - **Replace.** The order being replaced stops counting in the position and notional checks; a
   rejected replace leaves it resting.
 - **Position.** Fills of both the incoming and the resting order change the net position. The check
