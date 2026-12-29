@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Five tests of the Byzantine-fault-tolerant ordering for rules that no test covered: a view change
+  holds only valid certificates, a new view starts above the newest checkpoint shown and takes the
+  batch prepared in the latest view, a primary signs one new view for a view, and it keeps the whole
+  of it, also below its own checkpoint. The code was correct.
 - How to start, stop, restart and watch the programs, with their ports and files, and what to do when
   one does not start (`docs/operations.md`).
 - The documentation check fails on a link to a file or heading that does not exist.

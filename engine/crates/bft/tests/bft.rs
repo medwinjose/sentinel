@@ -11,9 +11,10 @@ use sentinel_bft::msg::{
     batch_digest, CheckpointMsg, ClientRequest, Header, Msg, NewView, Phase, PreparedCert,
     Proposal, Reply, Status, ViewChange, Vote,
 };
-use sentinel_bft::proof::{verify_proof, Proof, Verifier};
+use sentinel_bft::proof::{proposals_for, verify_proof, Proof, Verifier};
 use sentinel_bft::replica::{Dest, Replica, ReplicaConfig, Send};
 use sentinel_bft::sim::{run, Behaviour, SimConfig};
+use sentinel_bft::store::Memory;
 use sentinel_gateway::protocol::{Request, SIDE_BID};
 
 struct World {
@@ -354,11 +355,204 @@ fn a_new_view_must_carry_exactly_the_proposals_its_view_changes_determine() {
     assert!(verify_proof(&Proof::BadNewView(Box::new(honest)), &w.verifier).is_err());
 }
 
+/// A replica that asks for a view can only name batches that 2f backups
+/// prepared. Otherwise a liar could make the next view order a batch of its
+/// own where another one was executed.
+#[test]
+fn a_view_change_holds_only_certificates_that_prove_what_they_say() {
+    let w = world(4);
+    let p = proposal(&w, 0, 1, vec![order(&w, 0, 1)]);
+    let other = proposal(&w, 0, 1, vec![order(&w, 1, 1)]);
+    let prepare =
+        |r: u32, p: &Proposal| Vote::new(&w.keys[r as usize], Phase::Prepare, &p.header, r);
+    let good = view_change(&w, 3, &p);
+    assert_eq!(w.verifier.view_change_ok(&good), Ok(()));
+    let honest: Vec<ViewChange> = [0, 2].iter().map(|&r| view_change(&w, r, &p)).collect();
+    let refused = |what: &str, change: &dyn Fn(&mut ViewChange)| {
+        let mut vc = good.clone();
+        change(&mut vc);
+        vc.sign(&w.keys[3]);
+        assert!(w.verifier.view_change_ok(&vc).is_err(), "{what}");
+        // A new view that rests on it convicts the primary that signed it.
+        let mut vcs = honest.clone();
+        vcs.push(vc);
+        let nv = new_view(&w, vcs, vec![proposal(&w, 1, 1, p.batch.clone())]);
+        let proof = Proof::BadNewView(Box::new(nv));
+        assert_eq!(verify_proof(&proof, &w.verifier), Ok(1), "{what}");
+    };
+    refused("one prepare", &|vc| vc.prepared[0].prepares.truncate(1));
+    refused("one backup twice", &|vc| {
+        vc.prepared[0].prepares = vec![prepare(2, &p), prepare(2, &p)];
+    });
+    refused("the primary as a backup", &|vc| {
+        vc.prepared[0].prepares = vec![prepare(0, &p), prepare(2, &p)];
+    });
+    refused("a prepare for another batch", &|vc| {
+        vc.prepared[0].prepares = vec![prepare(1, &other), prepare(2, &p)];
+    });
+    refused("commits for prepares", &|vc| {
+        for v in &mut vc.prepared[0].prepares {
+            *v = Vote::new(
+                &w.keys[v.replica as usize],
+                Phase::Commit,
+                &p.header,
+                v.replica,
+            );
+        }
+    });
+    refused("a prepare signed by another", &|vc| {
+        vc.prepared[0].prepares[0] = Vote::new(&w.keys[3], Phase::Prepare, &p.header, 1);
+    });
+    refused("another batch", &|vc| {
+        vc.prepared[0].batch = other.batch.clone()
+    });
+    refused("a header its primary did not sign", &|vc| {
+        let batch = other.batch.clone();
+        let header = Header::new(&w.keys[3], 0, 1, batch_digest(&batch));
+        let forged = Proposal { header, batch };
+        vc.prepared[0] = view_change(&w, 3, &forged).prepared[0].clone();
+    });
+    refused("two certificates for one number", &|vc| {
+        let c = vc.prepared[0].clone();
+        vc.prepared.push(c);
+    });
+    refused("a certificate of the view asked for", &|vc| {
+        vc.prepared = view_change(&w, 3, &proposal(&w, 1, 1, vec![])).prepared;
+    });
+}
+
+/// The newest checkpoint named counts: below it everything is decided, and a
+/// new view that filled those numbers again could decide them otherwise.
+#[test]
+fn a_new_view_starts_above_the_newest_checkpoint_its_view_changes_show() {
+    let w = world(4);
+    let state = sha256(&[b"the state after sixteen"]);
+    let mut ahead = view_change(&w, 0, &proposal(&w, 0, 17, vec![order(&w, 0, 1)]));
+    ahead.stable_seq = 16;
+    ahead.stable_state = state;
+    ahead.stable_cert = (0..3)
+        .map(|r| CheckpointMsg::new(&w.keys[r as usize], 16, state, r))
+        .collect();
+    ahead.sign(&w.keys[0]);
+    let p = proposal(&w, 0, 1, vec![order(&w, 1, 1)]);
+    let mut vcs = vec![view_change(&w, 2, &p), ahead, view_change(&w, 3, &p)];
+    for _ in 0..3 {
+        vcs.rotate_left(1);
+        let (from, proposals) = proposals_for(&vcs);
+        assert_eq!(from, 16);
+        let numbers: Vec<u64> = proposals.iter().map(|p| p.0).collect();
+        assert_eq!(numbers, [17]);
+        let batch = proposals[0].2.clone();
+        let nv = new_view(&w, vcs.clone(), vec![proposal(&w, 1, 17, batch)]);
+        assert_eq!(w.verifier.new_view_ok(&nv), Ok(()));
+    }
+}
+
+/// A later view can order another batch at a number only if the earlier one
+/// was not executed, so the certificate of the later view counts.
+#[test]
+fn a_new_view_takes_the_batch_prepared_in_the_latest_view() {
+    let w = world(4);
+    let early = proposal(&w, 0, 1, vec![order(&w, 0, 1)]);
+    let late = proposal(&w, 1, 1, vec![order(&w, 1, 1)]);
+    let mut vcs = vec![
+        view_change(&w, 0, &early),
+        view_change(&w, 2, &late),
+        view_change(&w, 3, &early),
+    ];
+    for _ in 0..3 {
+        vcs.rotate_left(1);
+        let (_, proposals) = proposals_for(&vcs);
+        assert_eq!(proposals.len(), 1);
+        assert_eq!(proposals[0].1, late.header.digest);
+    }
+}
+
 // ------------------------------------------------------------------ one replica
 
-/// Replica 3 of four, given a proposal of the primary and a prepare from
-/// replica 2: it prepares, then executes only with commits from three
-/// distinct replicas.
+/// Two new views of one primary for one view could order different batches at
+/// one number. A view change that comes late is answered with the first.
+#[test]
+fn a_primary_signs_one_new_view_for_a_view_also_after_a_restart() {
+    let w = world(4);
+    let p = proposal(&w, 0, 1, vec![order(&w, 0, 1)]);
+    let mut cfg = ReplicaConfig::new(1, w.verifier.clone());
+    cfg.durable = true;
+    let mut r = Replica::new(cfg.clone(), w.keys[1].clone());
+    let mut kept = Vec::new();
+    let mut signed: Vec<NewView> = Vec::new();
+    let mut ask = |r: &mut Replica, from: u32, now: u64| {
+        let vc = Msg::ViewChange(Box::new(view_change(&w, from, &p)));
+        for s in r.on_message(Dest::Replica(from), vc, now) {
+            if let Msg::NewView(nv) = s.msg {
+                signed.push(*nv);
+            }
+        }
+        signed.len()
+    };
+    assert_eq!(ask(&mut r, 0, 1), 0, "one asks");
+    assert!(ask(&mut r, 2, 2) > 0, "two ask, and the primary joins them");
+    kept.extend(r.take_kept());
+    for (t, from) in [3, 0, 2, 3].into_iter().enumerate() {
+        ask(&mut r, from, 3 + t as u64);
+    }
+    let memory = Memory { stable: None, kept };
+    let mut again = Replica::restore(cfg, w.keys[1].clone(), memory, 10).unwrap();
+    for (t, from) in [3, 0, 2, 3].into_iter().enumerate() {
+        ask(&mut again, from, 11 + t as u64);
+    }
+    assert!(signed.iter().all(|nv| *nv == signed[0]), "two new views");
+}
+
+/// A primary can start a view below its own checkpoint, and restart from files
+/// older than that checkpoint. It has signed every number of the new view all
+/// the same, and gives none of them out again.
+#[test]
+fn a_new_view_is_kept_whole_even_below_the_primarys_checkpoint() {
+    let w = world(4);
+    let p = proposal(&w, 0, 1, vec![order(&w, 0, 1)]);
+    let mut cfg = ReplicaConfig::new(1, w.verifier.clone());
+    cfg.durable = true;
+    let mut r = Replica::new(cfg.clone(), w.keys[1].clone());
+    r.on_message(Dest::Client(0), Msg::Request(order(&w, 0, 1)), 1);
+    let late = 2 + cfg.view_timeout_ms;
+    r.on_tick(late);
+    assert!(r.changing_view(), "nothing was ordered in time");
+    let state = sha256(&[b"a state it does not have"]);
+    let cert: Vec<CheckpointMsg> = [0, 2, 3]
+        .map(|i| CheckpointMsg::new(&w.keys[i as usize], 16, state, i))
+        .to_vec();
+    r.on_message(Dest::Replica(0), Msg::Stable(cert), late);
+    assert_eq!(r.stable_seq(), 16);
+    assert!(r.memory().is_none(), "its files still start before it");
+    for from in [0, 2] {
+        let vc = Msg::ViewChange(Box::new(view_change(&w, from, &p)));
+        r.on_message(Dest::Replica(from), vc, late);
+    }
+    assert!(!r.changing_view() && r.is_primary(), "it leads view 1");
+    let memory = Memory {
+        stable: None,
+        kept: r.take_kept(),
+    };
+    let mut again = Replica::restore(cfg, w.keys[1].clone(), memory, late).unwrap();
+    assert_eq!(again.stable_seq(), 0);
+    let request = Msg::Request(order(&w, 1, 1));
+    let mut out = again.on_message(Dest::Client(1), request, late + 1);
+    out.extend(again.on_tick(late + 2));
+    let mut given: BTreeMap<u64, Vec<Header>> = BTreeMap::new();
+    for m in &out {
+        if let Msg::PrePrepare(p) = &m.msg {
+            given.entry(p.header.seq).or_default().push(p.header);
+        }
+    }
+    // It sends the batch of the new view again, and the new request after it.
+    let carried = Header::new(&w.keys[1], 1, 1, p.header.digest);
+    assert!(given[&1].iter().all(|h| *h == carried), "{given:?}");
+    let next = given[&2][0];
+    assert!(given[&2].iter().all(|h| *h == next && *h != carried));
+    assert_eq!(given.len(), 2, "{given:?}");
+}
+
 /// As a process, a primary proposes one batch and gathers what comes until
 /// that has been executed; its next batch holds all of it.
 #[test]
@@ -396,6 +590,9 @@ fn a_process_orders_one_batch_at_a_time() {
     assert_eq!(second[0].batch.len(), 159);
 }
 
+/// Replica 3 of four, given a proposal of the primary and a prepare from
+/// replica 2: it prepares, then executes only with commits from three
+/// distinct replicas.
 #[test]
 fn a_batch_executes_only_with_commits_of_distinct_replicas() {
     let w = world(4);
