@@ -45,7 +45,11 @@ put into the code or a specification on purpose, one at a time, to see whether a
   agreement on committed records, committed records durable on a majority and outputs only after
   commit, and each of 16 planted protocol bugs is reported by TLC and fails a Rust test. The
   checks are complete on small models when every record is synced; with batched syncs safety is
-  complete for at most one change of leader, and liveness did not finish ([details](formal-verification.md)).
+  complete for at most one change of leader, and liveness did not finish. The ordering that tolerates
+  lying replicas is specified as well (`spec/Byzantine.tla`), with one liar that may send whatever it can
+  sign: agreement holds in every state of eleven small models, and a twelfth did not finish. Each of 17
+  bugs planted in it is reported by TLC and fails a Rust test; five of them passed every Rust test
+  before, and got one each ([details](formal-verification.md)).
 - **Bounded proofs.** The Kani model checker proves, for all inputs within stated bounds, that a
   price level's queue stays a well-formed list in arrival order, that freed slots are reused, and
   that matching within a level fills in time priority, conserves quantity and attributes every

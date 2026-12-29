@@ -6,7 +6,8 @@ Rust order book in its tests, so the specification and the implementation are ch
 each other. Separately, the Rust code of the book's queues and of matching within a price level
 is checked by bounded proofs with the Kani model checker
 ([below](#bounded-proofs-on-the-rust-code-kani)). The replicated sequencer and the replicas'
-divergence check have specifications of their own ([below](#the-replication-protocol)).
+divergence check have specifications of their own ([below](#the-replication-protocol)), and so has
+the ordering that tolerates lying replicas ([below](#the-ordering-that-tolerates-lying-replicas)).
 
 ## Files
 
@@ -16,6 +17,7 @@ divergence check have specifications of their own ([below](#the-replication-prot
 | [`spec/MC.cfg`](../spec/MC.cfg) | The standard bounded model, for running TLC by hand. |
 | [`spec/Sequencer.tla`](../spec/Sequencer.tla) | The replicated sequencer: elections, log replication, commit, durability and held outputs ([below](#the-replication-protocol)). |
 | [`spec/Divergence.tla`](../spec/Divergence.tla) | The replicas' divergence check: checkpoint votes, flags and rebuilds ([below](#the-replication-protocol)). |
+| [`spec/Byzantine.tla`](../spec/Byzantine.tla) | The Byzantine-fault-tolerant ordering: votes, view changes, checkpoints, restarts and one replica that lies ([below](#the-ordering-that-tolerates-lying-replicas)). |
 | [`spec/check.py`](../spec/check.py) | Runs every check below against its expected outcome, and exports behaviours for the replay test. |
 | [`spec/traces.jsonl`](../spec/traces.jsonl) | 400 behaviours exported from TLC's simulation mode, committed. |
 | [`engine/crates/core/tests/spec_conformance.rs`](../engine/crates/core/tests/spec_conformance.rs) | Replays them through `OrderBook`. Runs with the other Rust tests and in CI. |
@@ -295,9 +297,9 @@ three tests named for them were added for that reason, and each fails on its bug
 python spec/check.py --tla2tools /path/to/tla2tools.jar seq-standard     # one check
 ```
 
-The replication checks are named `seq-…` and `div-…`. Running every check leaves out the five that
-did not finish on the laptop (`seq-batched`, the three with two kinds of fault, and
-`seq-live-batched`); they run when named. The liveness checks need 8 GB of memory for Java.
+The replication checks are named `seq-…` and `div-…`. Running every check leaves out those that
+did not finish on the laptop (`seq-batched`, the three with two kinds of fault, `seq-live-batched`, and
+`bft-first-long` of the ordering below); they run when named. The liveness checks need 8 GB of memory for Java.
 
 ### Limits
 
@@ -319,6 +321,101 @@ did not finish on the laptop (`seq-batched`, the three with two kinds of fault, 
   has agreed yet); the specification has no rebuild before a decided checkpoint.
 - TLC does not run in CI. The whole set of checks takes several hours on one laptop and is run by
   hand when the specifications change.
+
+## The ordering that tolerates lying replicas
+
+`spec/Byzantine.tla` specifies the ordering of [bft.md](bft.md) with four replicas of which one lies.
+
+### What is modelled
+
+Headers, prepares, commits, checkpoints, view changes and new views, as in `replica.rs` and `proof.rs`;
+what a replica has on disk; and a restart from it, which may fall back to an older checkpoint.
+
+- **The network** is the set of everything the correct replicas have signed. A replica may act on any
+  of it at any time or never, so loss, delay, repetition and every order of delivery are covered
+  without steps of their own.
+- **The liar** has no state. Whatever it could sign, it may have signed: every rule that counts
+  signatures counts its own wherever a correct replica would accept it. So it can tell each replica
+  something else, contradict itself, and stay silent. It cannot sign for others.
+- **Time** is left out: a correct replica may leave its view at any moment.
+
+Not modelled: clients and the requests inside a batch (a batch is a value, and one more value stands for
+a batch with a request no client signed); exclusion, which only makes a replica hear less; fetching a
+state, which is taken in one step; the memory of checked signatures; and progress.
+
+### Properties and the Rust tests that check them
+
+| Property | Statement | Rust tests |
+|---|---|---|
+| `Agreement` | No two correct replicas ever execute different batches at one number, and none does so before and after a restart. | `every_behaviour_keeps_agreement_and_convicts_provable_faults`, `a_liar_is_excluded_while_a_correct_replica_stops_and_starts` |
+| `OnlySigned` | No batch with a request that no client signed is executed. | `a_forged_client_request_convicts_the_primary_and_is_not_prepared` |
+| `OneVote` | A correct replica never signs two votes of one kind for one view and number. | `a_replica_started_again_never_contradicts_itself` |
+| `CommitsTold` | A replica that asks for a view names every commit it signed in an earlier one, by a certificate or a checkpoint. | the same test, `a_view_left_stays_left_after_a_restart` |
+| `NoProofAgainstCorrect` | No proof the code accepts can be made against a correct replica. | `every_behaviour_keeps_agreement_and_convicts_provable_faults`, `the_numbers_in_a_new_view_are_not_given_out_again` |
+| `StableIsExecuted` | A stable checkpoint is a beginning of what its replica executed. | `state_transfer_checks_the_whole_state` |
+
+### Results
+
+TLC 2.19 on one laptop with 12 workers. Every model has four replicas, two different batches and no bound on
+messages. A run that is complete has explored every reachable state.
+
+| Model | The liar leads | Distinct states | Outcome |
+|---|---|---|---|
+| One number, two views, one restart (`bft-first`, `bft-second`, `bft-backup`) | view 0 / view 1 / neither | 49,580 / 27,088 / 19,122 | complete, no violation |
+| The same with three restarts (`…-restarts`) | view 0 / view 1 / neither | 101,572 / 55,386 / 39,186 | complete, no violation |
+| One number, three views, one restart (`…-views`) | view 0 / view 1 / neither | 10,073,441 / 6,927,984 / 1,883,721 | complete, no violation |
+| Two numbers, a checkpoint after each, two views, no restart (`bft-second-long`) | view 1 | 224,790,429 | complete, no violation, 3 h 7 min |
+| The same (`bft-backup-long`) | neither | 75,369,578 | complete, no violation, 24 min |
+| **The same (`bft-first-long`)** | view 0 | 143,270,772, with 60,675,454 left on the queue | **not finished**, stopped after an hour, no violation |
+
+`bft-second-long` had missed a limit of two hours before (146 million distinct states, 32 million left) and
+was run again with five.
+
+Four further checks show that the models reach the situations they are about: each states that one never
+happens, and TLC refutes it. A batch decided in one view is decided again in the next
+(`bft-reach-carried-over`); the liar has two correct replicas accept different batches
+(`bft-reach-divided`); a batch is decided after a restart and a change of view (`bft-reach-after-restart`); a
+checkpoint is stable that a correct replica has not reached (`bft-reach-behind`).
+
+### Planted bugs
+
+Each check sets `Bug` and checks only the property named, which TLC must report as violated. Each bug was
+also planted in the Rust code, where the tests named fail on it. **Five of the seventeen passed every Rust
+test before the specification was written** (marked *); a test was added for each, and the code was
+correct.
+
+| Check | Bug planted | Reported | Rust test that fails on the same bug |
+|---|---|---|---|
+| `bft-few-prepares` | One prepare too few makes a batch prepared. | `Agreement` | `a_batch_executes_only_with_commits_of_distinct_replicas` |
+| `bft-few-commits` | One commit too few executes a batch. | `Agreement` | the same test |
+| `bft-few-checkpoints` | One signature makes a checkpoint stable. | `Agreement` | `a_certificate_is_checked_as_a_whole` and seven more |
+| `bft-accept-forged` | A batch with a forged request is accepted. | `OnlySigned` | `a_forged_client_request_convicts_the_primary_and_is_not_prepared` |
+| `bft-small-new-view` | A new view rests on 2f view changes. | `Agreement` | `a_new_view_must_carry_exactly_the_proposals_its_view_changes_determine` |
+| `bft-unchecked-new-view` | A new view is followed without checking it. | `Agreement` | `every_behaviour_keeps_agreement_and_convicts_provable_faults` |
+| `bft-unchecked-certificates` * | The certificates in a view change are not checked. | `Agreement` | `a_view_change_holds_only_certificates_that_prove_what_they_say` |
+| `bft-drop-prepared` | A new view replaces what was prepared by empty batches. | `Agreement` | `a_new_view_must_carry_exactly_the_proposals_its_view_changes_determine` |
+| `bft-oldest-view` * | Of two certificates for one number, the older counts. | `Agreement` | `a_new_view_takes_the_batch_prepared_in_the_latest_view` |
+| `bft-oldest-checkpoint` * | A new view starts from the oldest checkpoint named. | `Agreement` | `a_new_view_starts_above_the_newest_checkpoint_its_view_changes_show` |
+| `bft-vote-after-leaving` | A replica still commits in a view it has left. | `CommitsTold` | `a_replica_started_again_never_contradicts_itself` |
+| `bft-forget-accepted` | A restart loses the headers accepted. | `OneVote` | the same test |
+| `bft-forget-prepared` | A restart loses the certificates. | `CommitsTold` | the same test |
+| `bft-forget-leaving` | A restart loses that the replica had left its view. | `CommitsTold` | `a_view_left_stays_left_after_a_restart` |
+| `bft-forget-new-view` | A primary forgets the batches of its new view. | `NoProofAgainstCorrect` | `the_numbers_in_a_new_view_are_not_given_out_again` |
+| `bft-keep-part` * | A primary keeps only the part of its new view above its own checkpoint. | `NoProofAgainstCorrect` | `a_new_view_is_kept_whole_even_below_the_primarys_checkpoint` |
+| `bft-second-new-view` * | A primary signs a second new view for one view. | `NoProofAgainstCorrect` | `a_primary_signs_one_new_view_for_a_view_also_after_a_restart` |
+
+The bug `bft-keep-part` was first a mistake in the specification: TLC reported it, and the code turned out to
+keep the whole new view.
+
+### Limits
+
+- The models are small: four replicas, one or two numbers, two or three views, one to three restarts,
+  two different batches. An error that needs more is not seen. The seeded campaign of
+  [bft.md](bft.md) goes further without covering everything.
+- With two numbers and checkpoints, neither a restart nor a second change of view was checked, and
+  where the liar leads the first view the check did not finish. The planted bugs that need two numbers
+  and a restart are reported all the same.
+- Safety only: that something is ordered in the end is measured by the campaign, not shown here.
 
 ## Bounded proofs on the Rust code (Kani)
 

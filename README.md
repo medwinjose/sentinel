@@ -192,9 +192,10 @@ move on ([details](docs/fi2010-benchmark.md)).
   implementation), crash and network fault injection, and fixed-seed fingerprints.
 - **Fuzzing:** eight coverage-guided targets for everything that reads bytes from a client, a peer
   or a file; what they found is fixed and has a test each ([details](docs/fuzzing.md)).
-- **Formal methods:** TLA+ specifications of the order book, the replicated sequencer and the
-  divergence check, with behaviours of the book's specification replayed through the Rust code;
-  Kani proofs of the book's queues and of matching within a price level.
+- **Formal methods:** TLA+ specifications of the order book, the replicated sequencer, the ordering
+  that tolerates lying replicas and the divergence check, with behaviours of the book's specification
+  replayed through the Rust code; Kani proofs of the book's queues and of matching within a price
+  level.
 - **Determinism:** a 500-seed sweep is byte-identical on Windows and Linux and with 1, 7 or 12
   threads.
 - **CI:** formatting, Clippy with warnings denied (no `unwrap`, `expect` or `panic!` outside

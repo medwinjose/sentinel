@@ -357,8 +357,8 @@ expire.
   keys.
 - Exclusion does not shrink the quorums: 2f + 1 of n replicas are still needed, so a cluster with
   f excluded replicas and one more failure stops making progress.
-- The protocol has no TLA+ specification; it is checked by the tests and the seeded campaign
-  above.
+- The TLA+ specification covers agreement and what a restarted replica may say, on small models, and
+  not progress ([formal-verification.md](formal-verification.md#the-ordering-that-tolerates-lying-replicas)).
 - The measurements are of one laptop with other applications running. Signing on this machine
   was about twice as slow in these measurements as in a measurement of the same library earlier
   the same day (17 µs to sign, 30 µs to verify); the cause was not traced.

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- A TLA+ specification of the ordering that tolerates lying replicas (`spec/Byzantine.tla`): agreement,
+  votes that are never contradicted, also after a restart, and no proof against a correct replica,
+  checked on small models with one liar; 17 planted bugs are reported. One of the larger models did not
+  finish (`docs/formal-verification.md`).
 - Five tests of the Byzantine-fault-tolerant ordering for rules that no test covered: a view change
   holds only valid certificates, a new view starts above the newest checkpoint shown and takes the
   batch prepared in the latest view, a primary signs one new view for a view, and it keeps the whole

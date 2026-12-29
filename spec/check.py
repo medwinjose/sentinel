@@ -9,7 +9,8 @@ Each check runs TLC on a configuration and compares the outcome with the expecte
 "pass", or the name of the invariant or property that TLC must report as violated (a
 planted bug, set by the constant Bug, or a stated limit of the design). Checks of
 OrderBook.tla have plain names ("standard", "lifo", ...), those of Sequencer.tla start with
-"seq-" and those of Divergence.tla with "div-"; with no NAME every check runs. Checks named
+"seq-", those of Divergence.tla with "div-" and those of Byzantine.tla with "bft-"; with no
+NAME every check runs. Checks named
 "...-sim" run TLC's random simulation instead of a full check: they explore part of a
 larger model and pass if no violation is found. Requires Java 11 or later and the TLA+
 tools (tla2tools.jar), whose path is given with --tla2tools or the TLA2TOOLS environment
@@ -95,6 +96,28 @@ DIV_FIVE = {"Replicas": "{a, b, c, d, e}", "MaxFaulty": "2", "FaultKinds": "{f1,
 DIV_INVARIANTS = ["NoFalseFlag", "Detection", "NoMajorityNoFlag", "RebuiltFromAgreed",
                   "AgreedCorrect"]
 
+# Four replicas; the liar leads view 0, view 1 or none of the views. One restart.
+BFT_STANDARD = {
+    "Replicas": "{r0, r1, r2, r3}",
+    "Liar": "r0",
+    "Lead0": "r0",
+    "Lead1": "r1",
+    "Lead2": "r2",
+    "F": "1",
+    "Batches": "{a, b}",
+    "Empty": "Empty",
+    "Forged": "Forged",
+    "None": "None",
+    "MaxView": "1",
+    "MaxSeq": "1",
+    "Every": "0",
+    "Pipeline": "1",
+    "MaxRestarts": "1",
+    "Bug": '"none"',
+}
+BFT_INVARIANTS = ["TypeOK", "Agreement", "OnlySigned", "OneVote", "CommitsTold",
+                  "NoProofAgainstCorrect", "StableIsExecuted"]
+
 # Every specification: module, standard constants, invariants, temporal properties, and
 # whether server symmetry and the network bound are used.
 SPECS = {
@@ -102,6 +125,8 @@ SPECS = {
     "Sequencer": {"standard": SEQ_STANDARD, "invariants": SEQ_INVARIANTS, "properties": [],
                   "symmetry": True, "constraint": "NetworkBound"},
     "Divergence": {"standard": DIV_STANDARD, "invariants": DIV_INVARIANTS, "properties": []},
+    "Byzantine": {"standard": BFT_STANDARD, "invariants": BFT_INVARIANTS, "properties": [],
+                  "symmetry": True},
 }
 
 # name: (module, constants that differ from the module's standard, expected outcome, mode)
@@ -150,12 +175,59 @@ DIV_CHECKS = {
     # replica is a rebuild from one that agreed; five replicas have rebuilt non-voters.
     "div-any-source": ({**DIV_FIVE, "Bug": '"anySource"'}, "RebuiltFromAgreed"),
 }
+# The liar leads view 0 (r0), view 1 (r1) or none of the views (r3).
+SECOND = {"Liar": "r1"}
+BACKUP = {"Liar": "r3"}
+# Two batches, a checkpoint after each.
+BFT_LONG = {"MaxSeq": "2", "Every": "1"}
+VIEWS = {"MaxView": "2"}
+RESTARTS = {"MaxRestarts": "3"}
+STEADY = {"MaxRestarts": "0"}
+BFT_CHECKS = {
+    "bft-first": ({}, "pass"),
+    "bft-second": (SECOND, "pass"),
+    "bft-backup": (BACKUP, "pass"),
+    "bft-first-restarts": (RESTARTS, "pass"),
+    "bft-second-restarts": ({**SECOND, **RESTARTS}, "pass"),
+    "bft-backup-restarts": ({**BACKUP, **RESTARTS}, "pass"),
+    "bft-first-views": (VIEWS, "pass"),
+    "bft-second-views": ({**SECOND, **VIEWS}, "pass"),
+    "bft-backup-views": ({**BACKUP, **VIEWS}, "pass"),
+    "bft-first-long": ({**BFT_LONG, **STEADY}, "pass"),
+    "bft-second-long": ({**SECOND, **BFT_LONG, **STEADY}, "pass"),
+    "bft-backup-long": ({**BACKUP, **BFT_LONG, **STEADY}, "pass"),
+    "bft-few-prepares": ({"Bug": '"fewPrepares"'}, "Agreement"),
+    "bft-few-commits": ({"Bug": '"fewCommits"'}, "Agreement"),
+    "bft-few-checkpoints": ({"Bug": '"fewCheckpoints"', **BFT_LONG}, "Agreement"),
+    "bft-accept-forged": ({"Bug": '"acceptForged"'}, "OnlySigned"),
+    "bft-small-new-view": ({"Bug": '"smallNewView"', **SECOND}, "Agreement"),
+    "bft-unchecked-new-view": ({"Bug": '"uncheckedNewView"', **SECOND}, "Agreement"),
+    "bft-unchecked-certificates": ({"Bug": '"uncheckedCertificates"'}, "Agreement"),
+    "bft-drop-prepared": ({"Bug": '"dropPrepared"', **BACKUP}, "Agreement"),
+    "bft-oldest-view": ({"Bug": '"oldestView"', "MaxView": "2"}, "Agreement"),
+    "bft-oldest-checkpoint": ({"Bug": '"oldestCheckpoint"', **BFT_LONG, **BACKUP}, "Agreement"),
+    "bft-vote-after-leaving": ({"Bug": '"voteAfterLeaving"', **BACKUP}, "CommitsTold"),
+    "bft-forget-accepted": ({"Bug": '"forgetAccepted"'}, "OneVote"),
+    "bft-forget-prepared": ({"Bug": '"forgetPrepared"', **BACKUP}, "CommitsTold"),
+    "bft-forget-leaving": ({"Bug": '"forgetLeaving"', **BACKUP}, "CommitsTold"),
+    "bft-forget-new-view": ({"Bug": '"forgetNewView"', **BACKUP}, "NoProofAgainstCorrect"),
+    "bft-keep-part": ({"Bug": '"keepPart"', **BFT_LONG, **BACKUP}, "NoProofAgainstCorrect"),
+    "bft-second-new-view": ({"Bug": '"secondNewView"', **BACKUP}, "NoProofAgainstCorrect"),
+    # Situations the models must reach: each is stated as never happening, and refuted.
+    "bft-reach-carried-over": (SECOND, "NeverCarriedOver"),
+    "bft-reach-divided": ({}, "NeverDivided"),
+    "bft-reach-after-restart": ({}, "NeverAfterRestart"),
+    "bft-reach-behind": (BFT_LONG, "NeverBehind"),
+}
 for _name, (_over, _expected) in list(CHECKS.items()):
     CHECKS[_name] = ("OrderBook", _over, _expected)
 for _name, (_over, _expected) in SEQ_CHECKS.items():
     CHECKS[_name] = ("Sequencer", _over, _expected)
 for _name, (_over, _expected) in DIV_CHECKS.items():
     CHECKS[_name] = ("Divergence", _over, _expected)
+
+for _name, (_over, _expected) in BFT_CHECKS.items():
+    CHECKS[_name] = ("Byzantine", _over, _expected)
 
 # Random simulation: behaviours of at most SIM_DEPTH steps, for SIM_SECONDS.
 SIM_DEPTH = 60
@@ -169,7 +241,7 @@ TRACE_CONSTANTS = {"Ids": "{1, 2, 3, 4}", "Quantities": "{0, 1, 2, 3}",
                    "MaxSteps": str(TRACE_STEPS), "CancelWeight": "60"}
 
 
-def write_config(path, constants, module="OrderBook", live=False):
+def write_config(path, constants, module="OrderBook", live=False, only=None):
     spec = SPECS[module]
     lines = ["SPECIFICATION " + ("LiveSpec" if live else "Spec"), "CONSTANTS"]
     lines += [f"  {k} = {v}" for k, v in constants.items()]
@@ -177,7 +249,7 @@ def write_config(path, constants, module="OrderBook", live=False):
         lines.append("SYMMETRY Symmetry")
     if spec.get("constraint"):
         lines.append(f"CONSTRAINT {spec['constraint']}")
-    lines += [f"INVARIANT {i}" for i in spec["invariants"]]
+    lines += [f"INVARIANT {i}" for i in ([only] if only else spec["invariants"])]
     properties = ["LeaderProgress", "OutputsReleased"] if live else spec["properties"]
     lines += [f"PROPERTY {p}" for p in properties]
     lines += ["CHECK_DEADLOCK FALSE", ""]
@@ -216,11 +288,13 @@ def run(jar, name, out_dir, limit=None):
     module, overrides, expected = CHECKS[name]
     live = name.startswith("seq-live")
     simulate = name.endswith("-sim") or "-sim-" in name
+    # Several properties of Byzantine.tla can report one bug; each check names the one meant to.
+    only = expected if module == "Byzantine" and expected not in ("pass", "any") else None
     work = Path(tempfile.mkdtemp(prefix=f"tlc-{name}-"))
     try:
         shutil.copy(HERE / f"{module}.tla", work)
         write_config(work / "check.cfg", {**SPECS[module]["standard"], **overrides},
-                     module, live)
+                     module, live, only)
         args = ["-workers", "auto"]
         if simulate:
             args = ["-simulate", "-depth", str(SIM_DEPTH), "-seed", "1", "-workers", "auto"]
@@ -344,10 +418,11 @@ def export_traces(jar, path):
                 shutil.rmtree(work, ignore_errors=True)
 
 
-# Checks that did not finish on the development laptop within their time limits (90 minutes to
-# 4 hours); they run only when named.
+# Checks that did not finish on the development laptop (the first five within limits of 90 minutes
+# to 4 hours, the last within an hour); they run only when named.
 UNFINISHED = {"seq-batched", "seq-batched-crash-loss", "seq-batched-crash-duplicate",
-              "seq-batched-loss-duplicate", "seq-live-batched"}
+              "seq-batched-loss-duplicate", "seq-live-batched",
+              "bft-first-long"}
 
 
 def main():
