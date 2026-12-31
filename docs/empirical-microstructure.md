@@ -110,8 +110,10 @@ excitation) from a baseline that varies over the day; both are present in the ho
 ## Micro-price and short-horizon prediction
 
 ```bash
-python -m sentinel_analysis.empirical.microprice     --processed data/processed/tardis/deribit --out docs/evidence/microprice.json
-python -m sentinel_analysis.empirical.plot_microprice     --json docs/evidence/microprice.json --out docs/figures/microprice.svg
+python -m sentinel_analysis.empirical.microprice \
+    --processed data/processed/tardis/deribit --out docs/evidence/microprice.json
+python -m sentinel_analysis.empirical.plot_microprice \
+    --json docs/evidence/microprice.json --out docs/figures/microprice.svg
 ```
 
 **Method.** The micro-price follows Stoikov's method as given in his public notebook
@@ -811,8 +813,8 @@ model. The held-out days had already judged the first model, so this is a second
 | Mid variance at 60 s, ratio | 0.5 to 2 | 0.29 | 0.87 | **2.18** |
 | Response to an aggressive order, ratio | 0.67 to 1.5 | 0.29 | 1.03 | **1.507** |
 
-**The second model fails on the test days** (two of five criteria; bold: outside the limit). It
-describes the training days it was estimated on, apart from the variance that order-flow
+**The second model fails on the test days:** it meets two of the five criteria (bold: outside the
+limit; the two variances count as one). It describes the training days it was estimated on, apart from the variance that order-flow
 imbalance explains, but the market changed: the test days have 2.3 to 2.6 times less variance
 and 5.6 times more time at a wide spread. The training data themselves, taken as the model, fail
 three of the five criteria. Neither model reproduces the persistence of order signs
