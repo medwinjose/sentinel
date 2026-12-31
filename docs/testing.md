@@ -3,11 +3,13 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 598 Rust tests (one of them for Windows only, and two longer checks run by name) and 558 Python tests pass. The Rust tests are order book unit,
-  property-based and differential tests, agent unit tests with hand-computed quotes and fills,
-  simulation tests of mechanics and counts, and three fixed-seed fingerprint tests. No test asserts
-  that the defence helps. Each regression test was checked by putting the old behaviour back and
-  seeing it fail. Runs started from Python give the same fixed-seed fingerprints as the Rust tests.
+- **Tests.** 598 Rust tests (one of them for Windows only, and two longer checks run by name) and
+  558 Python tests pass. The Rust tests are unit, property-based and differential tests of the
+  order book, unit tests of the agents with hand-computed quotes and fills, simulation tests of
+  mechanics and counts, the tests of the exchange described below, and three fixed-seed fingerprint
+  tests. No test asserts that the defence helps. Each regression test was checked by putting the old
+  behaviour back and seeing it fail. Runs started from Python give the same fixed-seed fingerprints
+  as the Rust tests.
 - **Depth trust.** With every weight set to 1 the market maker must behave exactly as when it
   reads the book itself, in five runs; the anonymous weights must stay the same bit for bit when
   the orders are given other owners. Of 23 bugs planted in the scores, the feed and the split
@@ -84,7 +86,7 @@ put into the code or a specification on purpose, one at a time, to see whether a
   45 made a test fail, three only after further tests; the other changes nothing, because a second
   check refuses the same states ([details](durability.md#a-long-run)).
 - **Pre-trade risk checks.** Each of the seven checks accepts at its limit and refuses one unit
-  beyond it. A reference written apart from the exchange decided every request of 20 seeds × 5 000
+  beyond it. A reference written apart from the exchange decided every request of 20 seeds × 5,000
   random requests (all seven refusals at least 50 times) from the reports alone, and positions,
   resting quantities and kill marks agreed after every request. With the limits on, 180 crash
   images (20 seeds × 3 sync policies × 3) recovered the state of the requests the log held. Over

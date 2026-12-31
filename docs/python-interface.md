@@ -70,7 +70,7 @@ does not have, is rejected. Other parameters are set in Rust.
   interface returns, floats bit for bit; book calls with hand-computed fills; every rejected
   input returns its status code; agent parameters set through the interface equal a direct run
   of the changed configuration, each changes the run alone, and bad values are rejected.
-- `analysis/tests/test_engine.py`: the two fixed runs of `engine/crates/agents/tests/golden.rs`
+- `analysis/tests/test_engine.py`: two of the fixed runs of `engine/crates/agents/tests/golden.rs`
   give the same fingerprints from Python; runs are deterministic; the book agrees after every
   action with a linear-scan reference written in Python on 2,000 seeded random orders and
   cancels, including rejected ones. Without the library these tests are skipped; CI sets

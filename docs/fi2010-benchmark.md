@@ -27,7 +27,7 @@ one sample ahead, so a naive forward target leaks.
 ## Protocol
 
 The z-score, no-auction files and the paper's anchored folds are used: fold d trains on days
-1 … d and tests on day d + 1 (9 folds; 394 337 samples in all). For each fold, horizon and
+1 … d and tests on day d + 1 (9 folds; 394,337 samples in all). For each fold, horizon and
 model, the settings are chosen on a validation day (day d, fitted on days 1 … d − 1; in fold 1
 the last fifth of each stock's first day, after a gap of 10 samples), the chosen model is
 refitted on the whole training file and scored once on the test day. The metric is the
@@ -136,7 +136,7 @@ rows in all 18 fold files. They show two things.
 
 - **The samples run forward in time.** Between consecutive days of a stock, the last mid of one
   day is nearer to the first mid of the next than the reverse reading would give in 31 of 40
-  cases (summed gaps 869 against 2 027 ticks).
+  cases (summed gaps 869 against 2,027 ticks).
 - **The time-derivative features contain the move into the next sample.** The derivative of the
   best ask is non-zero in 99.9 % of the cases in which the ask changes from sample i to i + 1,
   and has the sign of that change in 97.4 %. For the changes before and after that one it is

@@ -162,8 +162,8 @@ exchange per label:
   through the order's price before the fill.
 
 `sentinel-backtest probe --sizes ...` reports the mean cost of crossing given sizes at fixed
-times, without placing anything. Tests: hand-computed fills, 1 000 generated markets with two
-orders each (no overfill, the cost equal to the one computed from the fills alone), and 1 000
+times, without placing anything. Tests: hand-computed fills, 1,000 generated markets with two
+orders each (no overfill, the cost equal to the one computed from the fills alone), and 1,000
 simulated orders per schedule on a book of constant depth, whose cost equals the linear-impact
 model's and whose variance agrees with it. Schedules are compared in
 [execution-schedules.md](execution-schedules.md).

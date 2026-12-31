@@ -58,7 +58,7 @@ day's last mid (equal to the attribution total).
   0.00197 BTC a day [0.00065, 0.00328], S1 less than S0 by 0.00269 [0.00092, 0.00445], and S3 less
   than S2 by 0.000059 [0.000002, 0.000115]; each holds on all six days.
 - **They lose less mainly by trading less**: a third to a half of S0's quantity, with far smaller
-  inventory (time-weighted variance 4 499 to 14 190 contracts² against 406 679). Per unit traded
+  inventory (time-weighted variance 4,499 to 14,190 contracts² against 406,679). Per unit traded
   they are only slightly better than S0, and the weighted mid changes the loss per unit by
   0.002 bp.
 - In both families the best γ is the largest in the grid: the losses fall steadily as the
@@ -70,7 +70,7 @@ values, not the exchange's schedule) shifts the losses without making any day po
 
 In the simulator (uncalibrated, labelled simulation; spoofer removed, trust modifier off, 20
 seeds, γ scaled to the same skew per lot) the ranking is reversed: its market maker loses most
-with the widest quotes (−2 789 to −6 069 ticks × lots per run). Its book is thin and the market
+with the widest quotes (−2,789 to −6,069 ticks × lots per run). Its book is thin and the market
 maker sets the touch, so the two settings are not comparable as markets.
 
 ## Distances learned from trades

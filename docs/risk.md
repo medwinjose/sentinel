@@ -76,8 +76,8 @@ magic `SNTLSNP3`). A client with nothing to remember has no record.
 ## Cost
 
 `risk_bench` (`cargo run --release -p sentinel-gateway --bin risk_bench`) applies one seeded mixed
-workload of 100 000 requests (60 % new orders, 30 % cancels, 10 % replaces, 8 clients) with every
-check off and with every check on, in limits wide enough that no request is refused (186 972
+workload of 100,000 requests (60 % new orders, 30 % cancels, 10 % replaces, 8 clients) with every
+check off and with every check on, in limits wide enough that no request is refused (186,972
 reports in both). On the laptop of the other benchmarks, in five sessions (median of 5 or 9
 alternating runs each) the checks added 17, 70, 50, 54 and 57 ns to 274 to 480 ns per request
 (6 % to 15 %); the machine's speed differed between sessions, which moved the base by 1.7 times.
@@ -95,7 +95,7 @@ cancel-on-disconnect; no authentication of the operator; rate in requests, not s
 
 - `tests/risk.rs`: each check at its limit and one unit beyond, the replace rule, the rate window's
   edges, the kill switch and its permissions, and a reference written apart from the exchange that
-  decides every request of 20 seeds × 5 000 random requests from the reports alone (positions from
+  decides every request of 20 seeds × 5,000 random requests from the reports alone (positions from
   fills, resting orders from acknowledgements, fills and cancels) and compares positions, resting
   quantities and kill marks after every request.
 - `tests/risk_durability.rs`: with the limits on, 20 seeds × 3 sync policies × 3 crash images
