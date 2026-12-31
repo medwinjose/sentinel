@@ -166,7 +166,7 @@ All notable changes to this project are documented here. The format follows
 - `sentinel-sim run --gamma X --no-spoofer` sets the market maker's risk aversion and removes
   the spoofer; defaults unchanged.
 - A comparison of quoting strategies on the backtester (`sentinel_analysis.market_making`):
-  join the touch, Avellaneda-Stoikov, the Gueant-Lehalle-Fernandez-Tapia approximation and the
+  join the touch, Avellaneda-Stoikov, the Guéant-Lehalle-Fernandez-Tapia approximation and the
   latter with a weighted-mid fair value, chosen on the training days; results in
   `docs/evidence/market-making*.json` and `docs/quoting-strategies.md`.
 - Signal research with control of the whole search (`empirical/signals.py`): purged and
@@ -708,10 +708,10 @@ All notable changes to this project are documented here. The format follows
   orders. The trust scorer counts only cancels that succeed.
 - `plot_ablation.py` takes its input and output paths as arguments.
 - README restructured around the problem, approach, architecture, results, engineering, quick
-  start, roadmap and limitations, and checked against the code. It describes the adversary model
-  as implemented, including that no agent can see book depth.
+  start, roadmap and limitations, and checked against the code.
 - CONTRIBUTING states the build steps and the commit message standard.
-- SECURITY states the supported version and the only network activity, the market-data download.
+- SECURITY states which versions are supported and what each program opens, writes and leaves
+  unprotected.
 
 ### Removed
 - The market maker's exponentially weighted variance estimate and its clamps. Estimated from
