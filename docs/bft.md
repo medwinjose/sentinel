@@ -145,7 +145,7 @@ replica receives both.
 
 ## How it is checked
 
-`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 21
+`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 26
 tests: signatures that break when any signed field changes; each kind of proof accepted when it
 is valid and refused when it is not (two headers for two different slots, a quorum of only f + 1
 checkpoints, a quorum that repeats one replica or contains the accused, a vote whose embedded
@@ -156,7 +156,9 @@ to prepare a batch with a forged client request and convicts its primary, and co
 whose two headers it sees through a backup's prepare; a state transfer that installs only the
 state whose hash, reply table included, matches the stable checkpoint; and short simulations of
 every faulty behaviour with 4 replicas, two of them with 7, exact replay from a seed, and a view
-change that replaces a silent primary.
+change that replaces a silent primary. Five came from planting the bugs of the
+[specification](formal-verification.md) in the code: what a view change may hold, where a new view starts
+and which batch it takes, and that a primary signs one new view for a view and keeps the whole of it.
 
 **The fault campaign.** `bft_campaign` runs the simulation for a range of seeds. In each run four
 clients send 150 signed requests each (new orders at seven prices and cancels), so each run
