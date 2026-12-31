@@ -92,6 +92,9 @@ settings were fixed before the run, which was made once.
 | Its width from losses alone | −0.00009 | 18,355 | −3.7 bp |
 | Its half-spread from trades alone | −0.00093 | 826,964 | −0.85 bp |
 
+The last column is bitcoin lost per bitcoin traded. The first table counts both in dollars, at each
+day's mean price, which gives S1 −0.79 for the same trades.
+
 **The rule loses less than S1 on 6 of 6 days** (+0.00093 BTC a day [0.00032, 0.00153]), **but
 only by trading a fiftieth as much, and each dollar it trades loses more.** The fixed wider
 quote did better than the rule on 6 of 6 days; with six days that is not shown (−0.00012
