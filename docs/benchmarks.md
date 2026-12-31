@@ -1,9 +1,9 @@
 # Order book benchmarks
 
 Latency and throughput of the order book (`sentinel-core`), measured on one laptop. The figures
-describe this machine and these workloads only. They were recorded on 2026-12-06 at commit
-`41a0e91`, next to the previous design (commit `5e277ea`) where a comparison is shown; the
-commands to repeat them are at the end of this page.
+describe this machine and these workloads only. Unless another date is given, they were
+recorded on 2026-12-06 at commit `41a0e91`, next to the previous design (commit `5e277ea`) where a
+comparison is shown; the commands to repeat them are at the end of this page.
 
 All operations are in-process function calls on a single-threaded book. No network, queue or
 other thread is involved.
