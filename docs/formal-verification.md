@@ -299,7 +299,7 @@ python spec/check.py --tla2tools /path/to/tla2tools.jar seq-standard     # one c
 
 The replication checks are named `seq-…` and `div-…`. Running every check leaves out those that
 did not finish on the laptop (`seq-batched`, the three with two kinds of fault, `seq-live-batched`, and
-`bft-first-long` of the ordering below); they run when named. The liveness checks need 8 GB of memory for Java.
+`bft-first-long` and `bft-backup-long-restart` of the ordering below); they run when named. The liveness checks need 8 GB of memory for Java.
 
 ### Limits
 
@@ -366,7 +366,8 @@ messages. A run that is complete has explored every reachable state.
 | One number, three views, one restart (`…-views`) | view 0 / view 1 / neither | 10,073,441 / 6,927,984 / 1,883,721 | complete, no violation |
 | Two numbers, a checkpoint after each, two views, no restart (`bft-second-long`) | view 1 | 224,790,429 | complete, no violation, 3 h 7 min |
 | The same (`bft-backup-long`) | neither | 75,369,578 | complete, no violation, 24 min |
-| **The same (`bft-first-long`)** | view 0 | 143,270,772, with 60,675,454 left on the queue | **not finished**, stopped after an hour, no violation |
+| **The same (`bft-first-long`)** | view 0 | 345,751,819, with 130,456,448 left on the queue | **not finished** in 10 h 30 min, no violation |
+| **The same with one restart (`bft-backup-long-restart`)** | neither | 211,147,889, with 76,485,486 left on the queue | **not finished** in 3 h, no violation |
 
 `bft-second-long` had missed a limit of two hours before (146 million distinct states, 32 million left) and
 was run again with five.
@@ -412,8 +413,8 @@ keep the whole new view.
 - The models are small: four replicas, one or two numbers, two or three views, one to three restarts,
   two different batches. An error that needs more is not seen. The seeded campaign of
   [bft.md](bft.md) goes further without covering everything.
-- With two numbers and checkpoints, neither a restart nor a second change of view was checked, and
-  where the liar leads the first view the check did not finish. The planted bugs that need two numbers
+- With two numbers and checkpoints, a second change of view was not checked, and two checks did not
+  finish: the one where the liar leads the first view, and the one with a restart. The planted bugs that need two numbers
   and a restart are reported all the same.
 - Safety only: that something is ordered in the end is measured by the campaign, not shown here.
 

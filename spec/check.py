@@ -196,6 +196,7 @@ BFT_CHECKS = {
     "bft-first-long": ({**BFT_LONG, **STEADY}, "pass"),
     "bft-second-long": ({**SECOND, **BFT_LONG, **STEADY}, "pass"),
     "bft-backup-long": ({**BACKUP, **BFT_LONG, **STEADY}, "pass"),
+    "bft-backup-long-restart": ({**BACKUP, **BFT_LONG}, "pass"),
     "bft-few-prepares": ({"Bug": '"fewPrepares"'}, "Agreement"),
     "bft-few-commits": ({"Bug": '"fewCommits"'}, "Agreement"),
     "bft-few-checkpoints": ({"Bug": '"fewCheckpoints"', **BFT_LONG}, "Agreement"),
@@ -419,10 +420,10 @@ def export_traces(jar, path):
 
 
 # Checks that did not finish on the development laptop (the first five within limits of 90 minutes
-# to 4 hours, the last within an hour); they run only when named.
+# to 4 hours, the last two within ten and three hours); they run only when named.
 UNFINISHED = {"seq-batched", "seq-batched-crash-loss", "seq-batched-crash-duplicate",
               "seq-batched-loss-duplicate", "seq-live-batched",
-              "bft-first-long"}
+              "bft-first-long", "bft-backup-long-restart"}
 
 
 def main():
