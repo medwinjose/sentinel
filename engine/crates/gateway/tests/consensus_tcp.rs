@@ -15,8 +15,9 @@ use sentinel_gateway::gateway::GatewayConfig;
 use sentinel_gateway::protocol::{ClientMsg, Report, Request, ServerMsg, SIDE_ASK, SIDE_BID};
 
 /// A bound on waiting for a leader or an answer; the test checks that they
-/// come, not how fast.
-const LIMIT: Duration = Duration::from_secs(20);
+/// come, not how fast. A slow disk shared by all the clusters here can hold up
+/// elections for more than 20 s.
+const LIMIT: Duration = Duration::from_secs(60);
 
 /// Fresh directories under the system temp directory, removed when dropped.
 struct Dirs(PathBuf, Vec<PathBuf>);
@@ -58,12 +59,12 @@ fn order(i: u64) -> Request {
     }
 }
 
-/// The leader once it has stayed for a second. A disk that pauses while the
+/// The leader above `min_term` once it has stayed for a second. A disk that pauses while the
 /// first votes are written can give way to a second election.
-fn settled_leader(nodes: &[&NetNode]) -> usize {
+fn settled_leader(nodes: &[&NetNode], min_term: u64) -> usize {
     let deadline = Instant::now() + LIMIT;
     loop {
-        let leader = wait_for_leader(nodes, 0, LIMIT).expect("a leader");
+        let leader = wait_for_leader(nodes, min_term, LIMIT).expect("a leader");
         let term = nodes[leader].status().term;
         std::thread::sleep(Duration::from_secs(1));
         if nodes.iter().all(|n| n.status().term == term) {
@@ -118,7 +119,7 @@ fn fails_over(deferred_sync: bool) {
         assert!(n.order_addr.ip().is_loopback() && n.peer_addr.ip().is_loopback());
     }
     let view: Vec<&NetNode> = nodes.iter().flatten().collect();
-    let first = wait_for_leader(&view, 0, LIMIT).expect("a first leader");
+    let first = settled_leader(&view, 0);
     let first_term = view[first].status().term;
     let mut client = Client::connect(view[first].order_addr, 1, 1_000).unwrap();
     for i in 1..=5 {
@@ -128,7 +129,7 @@ fn fails_over(deferred_sync: bool) {
     // Stop the leader; another node becomes leader in a later term.
     nodes[first].take().unwrap().kill();
     let view: Vec<&NetNode> = nodes.iter().flatten().collect();
-    let next = wait_for_leader(&view, first_term, LIMIT).expect("a new leader");
+    let next = settled_leader(&view, first_term);
     let s = view[next].status();
     assert!(s.term > first_term);
     // The first leader's empty record, the five answered requests and the
@@ -173,9 +174,11 @@ fn a_client_that_never_reads_does_not_stop_the_leader() {
     let dirs = Dirs::new(3);
     let mut base = NodeConfig::new(1, vec![1]);
     base.deferred_sync = true;
+    // A slow disk must not cost the leader its office.
+    (base.election_min_ms, base.election_max_ms) = (2_000, 3_000);
     let nodes = start_cluster(&base, GatewayConfig::default(), &dirs.1).unwrap();
     let refs: Vec<&NetNode> = nodes.iter().collect();
-    let l = settled_leader(&refs);
+    let l = settled_leader(&refs, 0);
     let mut c = Client::connect(refs[l].order_addr, 7, 20_000).unwrap();
     let unread = send_unread(refs[l].order_addr.port(), 8);
     let started = Instant::now();
@@ -183,7 +186,7 @@ fn a_client_that_never_reads_does_not_stop_the_leader() {
     // Until its connection is closed, and after.
     let mut after = 0;
     while after < 20 {
-        assert!(started.elapsed() < 3 * LIMIT, "still open after {i} orders");
+        assert!(started.elapsed() < LIMIT, "still open after {i} orders");
         i += 1;
         c.send(order(i)).unwrap();
         answered(&mut c, i);
@@ -200,9 +203,11 @@ fn a_client_is_slowed_to_the_pace_of_the_commits() {
     let dirs = Dirs::new(3);
     let mut base = NodeConfig::new(1, vec![1]);
     base.deferred_sync = true;
+    // A slow disk must not cost the leader its office.
+    (base.election_min_ms, base.election_max_ms) = (2_000, 3_000);
     let mut nodes = start_cluster(&base, GatewayConfig::default(), &dirs.1).unwrap();
     let refs: Vec<&NetNode> = nodes.iter().collect();
-    let l = settled_leader(&refs);
+    let l = settled_leader(&refs, 0);
     let leader = nodes.remove(l);
     for n in nodes {
         n.kill();

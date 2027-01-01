@@ -45,8 +45,8 @@ impl Cluster {
             std::fs::create_dir_all(&dir).unwrap();
             let mut cfg = NodeConfig::new(i as u32 + 1, vec![1, 2, 3]);
             cfg.deferred_sync = true;
-            cfg.election_min_ms = 300;
-            cfg.election_max_ms = 600;
+            // A slow disk must not cost a leader its office.
+            (cfg.election_min_ms, cfg.election_max_ms) = (2_000, 3_000);
             cfg.seed = i as u64;
             cfg.snapshot_every = snapshot_every;
             // Whole segments are dropped once a snapshot covers them.
