@@ -10,6 +10,9 @@ put into the code or a specification on purpose, one at a time, to see whether a
   tests. No test asserts that the defence helps. Each regression test was checked by putting the old
   behaviour back and seeing it fail. Runs started from Python give the same fixed-seed fingerprints
   as the Rust tests.
+- **One set of bugs against every check.** 214 bugs, most of them drawn by a script, were run against ten
+  checks of the exchange with the same time each: 180 were caught, seven change nothing, and of 27
+  gaps 26 now have a test ([planted-bugs.md](planted-bugs.md)).
 - **Depth trust.** With every weight set to 1 the market maker must behave exactly as when it
   reads the book itself, in five runs; the anonymous weights must stay the same bit for bit when
   the orders are given other owners. Of 23 bugs planted in the scores, the feed and the split

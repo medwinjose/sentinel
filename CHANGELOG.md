@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- One set of 214 planted bugs run against ten checks of the exchange: which check finds which bug
+  (`docs/planted-bugs.md`, `docs/evidence/planted-bugs.json`, `scripts/planted_bugs/`).
 - 21 tests of the exchange, and five existing ones extended, for rules that no test covered. Among them: a
   node of the replicated exchange starts with its risk limits, a rebuild asks another replica when its source
   goes down, votes of an excluded replica are not counted, and damaged or foreign log files are refused.

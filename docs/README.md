@@ -25,6 +25,7 @@ One page per topic. New here: [architecture](architecture.md) for how the parts 
 | Page | What it covers |
 |---|---|
 | [testing](testing.md) | What each part is checked with, and the bugs planted to test the checks |
+| [planted-bugs](planted-bugs.md) | One set of 214 bugs run against every check of the exchange: which check finds which |
 | [formal-verification](formal-verification.md) | TLA+ specifications, their bounds, and the Kani proofs |
 | [fuzzing](fuzzing.md) | Parsers fed with hostile input, and clients that flood or do not read |
 | [benchmarks](benchmarks.md) | Latency and throughput of the order book |

@@ -167,7 +167,10 @@ Pages: [standard market](docs/confirmatory.md) · [informative depth](docs/infor
 - **CI:** formatting, Clippy with warnings denied (no `unwrap`, `expect` or `panic!` outside tests), all
   tests, the Kani proofs, the whole exchange run with killed nodes, and a documentation check.
 
-What each check covers, and the bugs planted to test it: [docs/testing.md](docs/testing.md).
+- **Planted bugs:** one set of 214 run against every check; **180 were caught**, and 26 of the 27 gaps
+  have a test now ([details](docs/planted-bugs.md)).
+
+What each check covers: [docs/testing.md](docs/testing.md).
 
 ## Quick start
 
@@ -244,7 +247,7 @@ The full list, with figures: [docs/limitations.md](docs/limitations.md).
 | `analysis` | Python: data pipeline, estimators, experiments |
 | `spec` | TLA+ specifications and exported behaviours |
 | `docs` | One page per topic ([index](docs/README.md)), figures, result files |
-| `scripts` | Documentation check |
+| `scripts` | Documentation check; planted bugs ([index](scripts/README.md)) |
 
 ## License
 
