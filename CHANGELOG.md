@@ -492,6 +492,9 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- A lying replica of the Byzantine-tolerant ordering could fill the memory of the others with messages
+  it signed correctly: headers and votes of any view or sequence number, view changes for any view, and
+  requests far ahead. Each is limited now. Agreement was not affected.
 - The benchmark of single book operations let the number of books in memory depend on how fast a design
   builds one, which made an insert on Windows look 2.5 times slower than before the book's redesign. It
   times one book at a time now; no difference is shown (`docs/benchmarks.md`).

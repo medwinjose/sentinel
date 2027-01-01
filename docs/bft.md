@@ -53,6 +53,12 @@ injected by the thousand and every run repeats exactly. The gateway binary does 
   or the stable checkpoint certificate. A replica collects single checkpoint messages for at most
   256 sequence numbers ahead, to bound its memory; one that is further behind is sent the whole
   certificate in one message, which it can check at once.
+- **What one replica can make another keep.** Correctly signed messages prove no fault, so a liar
+  could send them without end. A replica keeps headers, batches and votes only for the 64 sequence
+  numbers above its stable checkpoint and for views up to 16 above its own, of each replica only the
+  view change for the highest view, and of each client only requests up to 256 above its next one. What it drops is
+  sent again when it is needed. 40,000 signed view changes for different views raised the memory of a
+  replica from 3 to 81 MB before these limits; with them it stays at 3 MB.
 
 ## Over a network
 
@@ -145,7 +151,7 @@ replica receives both.
 
 ## How it is checked
 
-`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 30
+`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 35
 tests: signatures that break when any signed field changes; each kind of proof accepted when it
 is valid and refused when it is not (two headers for two different slots, a quorum of only f + 1
 checkpoints, a quorum that repeats one replica or contains the accused, a vote whose embedded
@@ -158,7 +164,8 @@ the window; a backup that still has its vote after a restart; the new view sent 
 behind; a state transfer that installs only the
 state whose hash, reply table included, matches the stable checkpoint; and short simulations of
 every faulty behaviour with 4 replicas, two of them with 7, exact replay from a seed, and a view
-change that replaces a silent primary. Five came from planting the bugs of the
+change that replaces a silent primary. One sends a replica 600 signed messages of each of five kinds and
+counts what it keeps. Five came from planting the bugs of the
 [specification](formal-verification.md) in the code: what a view change may hold, where a new view starts
 and which batch it takes, and that a primary signs one new view for a view and keeps the whole of it.
 
@@ -342,6 +349,8 @@ expire.
 
 ## Limits
 
+- What a faulty replica can make another keep is limited per view, and the views already left count
+  too until the next stable checkpoint. It cannot change the view alone.
 - The replicas have run on one machine only, on loopback ports, and refuse any other address.
   Messages are signed, not encrypted.
 - While a replica is stopped it counts as one of the f faulty ones. With four replicas, one that

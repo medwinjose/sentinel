@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 619 Rust tests (one of them for Windows only, and two longer checks run by name) and
+- **Tests.** 624 Rust tests (one of them for Windows only, and two longer checks run by name) and
   558 Python tests pass. The Rust tests are unit, property-based and differential tests of the
   order book, unit tests of the agents with hand-computed quotes and fills, simulation tests of
   mechanics and counts, the tests of the exchange described below, and three fixed-seed fingerprint

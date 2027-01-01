@@ -49,6 +49,12 @@ use crate::msg::{
 use crate::proof::{proposals_for, verify_proof, Proof, Verifier};
 use crate::store::{Kept, Memory, Stable};
 
+/// How many views above its own a replica keeps headers and votes of. What
+/// it drops is sent again once it is in that view.
+const VIEWS_AHEAD: u64 = 16;
+/// How far above a client's next number its requests are kept.
+const REQUESTS_AHEAD: u64 = 256;
+
 /// A fault a replica can be given, to model a faulty replica in tests and
 /// measurements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,10 +192,13 @@ pub struct Replica {
     slots: BTreeMap<u64, Slot>,
     headers: BTreeMap<(u64, u64), Header>,
     pending: BTreeMap<(u32, u64), (ClientRequest, u64)>,
-    verified: BTreeSet<Digest>,
+    /// Requests whose signature held, since the last checkpoint and in the
+    /// interval before it.
+    verified: [BTreeSet<Digest>; 2],
     next_seq: u64,
     proposed: BTreeSet<(u32, u64)>,
-    vcs: BTreeMap<u64, BTreeMap<ReplicaId, ViewChange>>,
+    /// The view change for the highest view each replica asked for.
+    vcs: BTreeMap<ReplicaId, ViewChange>,
     new_view: Option<NewView>,
     sent_new_view: BTreeSet<u64>,
     excluded: BTreeMap<ReplicaId, Proof>,
@@ -225,7 +234,7 @@ impl Replica {
             slots: BTreeMap::new(),
             headers: BTreeMap::new(),
             pending: BTreeMap::new(),
-            verified: BTreeSet::new(),
+            verified: Default::default(),
             next_seq: 1,
             proposed: BTreeSet::new(),
             vcs: BTreeMap::new(),
@@ -274,7 +283,7 @@ impl Replica {
         }
         if r.changing {
             let vc = r.view_change(r.view);
-            r.vcs.entry(r.view).or_default().insert(r.cfg.id, vc);
+            r.vcs.insert(r.cfg.id, vc);
             r.vc_deadline = now + r.timeout;
         } else if r.is_primary() {
             // It goes on after the last number it gave out.
@@ -462,6 +471,23 @@ impl Replica {
     pub fn votes(&self) -> impl Iterator<Item = &Vote> {
         self.slots.values().flat_map(|s| &s.own)
     }
+    /// How many headers, votes, batches, view changes, checkpoints and
+    /// requests it holds.
+    pub fn held(&self) -> usize {
+        let slot = |s: &Slot| {
+            s.batches.len()
+                + s.accepted.len()
+                + s.own.len()
+                + s.prepares.values().map(BTreeMap::len).sum::<usize>()
+                + s.commits.values().map(BTreeSet::len).sum::<usize>()
+        };
+        self.headers.len()
+            + self.slots.values().map(slot).sum::<usize>()
+            + self.vcs.len()
+            + self.ckpt_msgs.values().map(BTreeMap::len).sum::<usize>()
+            + self.pending.len()
+            + self.verified.iter().map(BTreeSet::len).sum::<usize>()
+    }
     pub fn is_primary(&self) -> bool {
         self.primary(self.view) == self.cfg.id
     }
@@ -548,7 +574,8 @@ impl Replica {
         self.now = now;
         if self.changing {
             if now >= self.vc_deadline {
-                let asked = self.vcs.get(&self.view).map_or(0, BTreeMap::len);
+                // Who asks for a later view has left this one too.
+                let asked = self.vcs.values().filter(|m| m.view >= self.view).count();
                 if asked >= self.quorum() {
                     self.start_view_change(self.view + 1);
                 } else {
@@ -588,7 +615,9 @@ impl Replica {
             }
             return;
         }
-        if r.client_seq > next + 256 || self.pending.contains_key(&(r.client, r.client_seq)) {
+        if r.client_seq > next + REQUESTS_AHEAD
+            || self.pending.contains_key(&(r.client, r.client_seq))
+        {
             return;
         }
         if !self.request_valid(&r) {
@@ -599,11 +628,11 @@ impl Replica {
 
     fn request_valid(&mut self, r: &ClientRequest) -> bool {
         let d = r.digest();
-        if self.verified.contains(&d) {
+        if self.verified.iter().any(|v| v.contains(&d)) {
             return true;
         }
         if self.cfg.verifier.request_ok(r) {
-            self.verified.insert(d);
+            self.verified[0].insert(d);
             true
         } else {
             false
@@ -611,6 +640,15 @@ impl Replica {
     }
 
     // ------------------------------------------------------------ normal case
+
+    /// Whether anything is kept for this place. Without a limit in both
+    /// directions a faulty replica could fill the memory of the others with
+    /// messages it signed correctly.
+    fn in_reach(&self, view: u64, seq: u64) -> bool {
+        seq > self.stable_seq
+            && seq <= self.stable_seq + self.cfg.window
+            && view <= self.view.saturating_add(VIEWS_AHEAD)
+    }
 
     /// Records a primary's header; a second header of the same slot with
     /// another digest convicts the primary.
@@ -636,7 +674,7 @@ impl Replica {
         if self.is_excluded(self.primary(h.view)) || !self.cfg.verifier.header_ok(&h) {
             return;
         }
-        if !self.record_header(&h) {
+        if !self.in_reach(h.view, h.seq) || !self.record_header(&h) {
             return;
         }
         if batch_digest(&p.batch) != h.digest {
@@ -668,7 +706,8 @@ impl Replica {
             return;
         }
         for r in &p.batch {
-            if r.client_seq >= self.exec.next(r.client) {
+            let next = self.exec.next(r.client);
+            if r.client_seq >= next && r.client_seq <= next + REQUESTS_AHEAD {
                 let now = self.now;
                 self.pending
                     .entry((r.client, r.client_seq))
@@ -728,10 +767,7 @@ impl Replica {
         if v.phase == Phase::Prepare && v.replica == self.primary(v.view) {
             return;
         }
-        if !self.record_header(&v.header()) {
-            return;
-        }
-        if v.seq <= self.stable_seq || v.seq > self.stable_seq + self.cfg.window {
+        if !self.in_reach(v.view, v.seq) || !self.record_header(&v.header()) {
             return;
         }
         let slot = self.slots.entry(v.seq).or_default();
@@ -848,7 +884,10 @@ impl Replica {
                     self.proposed.remove(&(r.client, r.client_seq));
                 }
             }
-            self.verified.remove(&r.digest());
+            let d = r.digest();
+            for v in &mut self.verified {
+                v.remove(&d);
+            }
         }
         let exec = &self.exec;
         self.pending.retain(|(c, k), _| *k >= exec.next(*c));
@@ -1035,6 +1074,7 @@ impl Replica {
         self.stable_cert = cert;
         self.slots = self.slots.split_off(&(s + 1));
         self.headers.retain(|(_, seq), _| *seq > s);
+        self.verified[1] = mem::take(&mut self.verified[0]);
         self.ckpt_msgs = self.ckpt_msgs.split_off(&(s + 1));
         self.own_ckpts = self.own_ckpts.split_off(&s);
         let own_ok = self.own_ckpts.get(&s).is_some_and(|(od, _)| *od == d);
@@ -1106,10 +1146,7 @@ impl Replica {
         self.vc_deadline = self.now + self.timeout;
         self.timeout = (self.timeout * 2).min(self.cfg.max_timeout_ms);
         let vc = self.view_change(target);
-        self.vcs
-            .entry(target)
-            .or_default()
-            .insert(self.cfg.id, vc.clone());
+        self.vcs.insert(self.cfg.id, vc.clone());
         self.broadcast(Msg::ViewChange(Box::new(vc)));
         let primary = self.primary(target);
         if self.is_excluded(primary) {
@@ -1147,11 +1184,7 @@ impl Replica {
     }
 
     fn resend_view_change(&mut self) {
-        let own = self
-            .vcs
-            .get(&self.view)
-            .and_then(|m| m.get(&self.cfg.id))
-            .cloned();
+        let own = self.vcs.get(&self.cfg.id).cloned();
         if let Some(vc) = own {
             self.broadcast(Msg::ViewChange(Box::new(vc)));
         }
@@ -1170,26 +1203,23 @@ impl Replica {
             }
             return;
         }
-        if self.cfg.verifier.view_change_ok(&vc).is_err() {
-            return;
-        }
         let (view, replica) = (vc.view, vc.replica);
-        self.vcs
-            .entry(view)
-            .or_default()
-            .entry(replica)
-            .or_insert(vc);
-        // f + 1 replicas ask for higher views: join the smallest of them.
-        let mut asked: BTreeMap<ReplicaId, u64> = BTreeMap::new();
-        for (v, m) in self.vcs.range(self.view + 1..) {
-            for r in m.keys() {
-                if *r != self.cfg.id {
-                    asked.entry(*r).or_insert(*v);
-                }
+        let known = self.vcs.get(&replica).map(|old| old.view);
+        if known.is_none_or(|old| old < view) {
+            if self.cfg.verifier.view_change_ok(&vc).is_err() {
+                return;
             }
+            self.vcs.insert(replica, vc);
         }
+        // f + 1 replicas ask for higher views: join the smallest of them.
+        let asked: Vec<u64> = self
+            .vcs
+            .values()
+            .filter(|m| m.replica != self.cfg.id && m.view > self.view)
+            .map(|m| m.view)
+            .collect();
         if asked.len() > self.f() {
-            if let Some(&smallest) = asked.values().min() {
+            if let Some(&smallest) = asked.iter().min() {
                 self.start_view_change(smallest);
             }
         }
@@ -1202,13 +1232,11 @@ impl Replica {
         if self.sent_new_view.contains(&v) {
             return;
         }
-        let Some(set) = self.vcs.get(&v) else {
-            return;
-        };
-        if set.len() < self.quorum() {
+        let set = self.vcs.values().filter(|m| m.view == v);
+        let chosen: Vec<ViewChange> = set.take(self.quorum()).cloned().collect();
+        if chosen.len() < self.quorum() {
             return;
         }
-        let chosen: Vec<ViewChange> = set.values().take(self.quorum()).cloned().collect();
         let (_, props) = proposals_for(&chosen);
         let proposals = props
             .into_iter()
@@ -1258,7 +1286,7 @@ impl Replica {
         if nv.view > 0 && self.stats.first_new_view_ms.is_none() {
             self.stats.first_new_view_ms = Some(self.now);
         }
-        self.vcs = self.vcs.split_off(&(nv.view + 1));
+        self.vcs.retain(|_, m| m.view > nv.view);
         let (min_s, _) = proposals_for(&nv.view_changes);
         if min_s > self.stable_seq {
             let best = nv

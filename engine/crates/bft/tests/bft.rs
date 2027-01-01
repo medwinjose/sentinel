@@ -739,6 +739,135 @@ fn a_vote_too_far_ahead_is_not_kept() {
     assert_eq!(votes_sent(&out, Phase::Commit), 3);
 }
 
+/// A view change that shows nothing prepared.
+fn plain_view_change(w: &World, replica: u32, view: u64) -> Msg {
+    let mut vc = ViewChange {
+        view,
+        replica,
+        stable_seq: 0,
+        stable_state: [0; 32],
+        stable_cert: Vec::new(),
+        prepared: Vec::new(),
+        sig: [0; 64],
+    };
+    vc.sign(&w.keys[replica as usize]);
+    Msg::ViewChange(Box::new(vc))
+}
+
+/// Everything here is signed correctly and proves nothing against its
+/// sender, so a limit is the only defence.
+#[test]
+fn one_replica_cannot_fill_the_memory_of_another() {
+    let w = world(4);
+    let vote = |view, seq| {
+        let h = Header::new(&w.keys[1], view, seq, [1; 32]);
+        Msg::Vote(Vote::new(&w.keys[1], Phase::Commit, &h, 1))
+    };
+    // Each kind of message, and how many items it may leave at most: the
+    // views 1, 5, 9 and 13 are the sender's.
+    type Make<'a> = Box<dyn Fn(u64) -> Msg + 'a>;
+    let kinds: [(&str, usize, Make); 5] = [
+        ("votes for any number", 2 * 64, Box::new(|i| vote(1, i))),
+        (
+            "votes for any view",
+            2 * 4,
+            Box::new(|i| vote(1 + 4 * i, 1)),
+        ),
+        (
+            "view changes",
+            1,
+            Box::new(|i| plain_view_change(&w, 1, 2 + i)),
+        ),
+        (
+            "batches for any view",
+            4 + 4 + 2,
+            Box::new(|i| {
+                Msg::PrePrepare(proposal(&w, 1 + 4 * i, 1, vec![order(&w, 0, 1 + i % 2)]))
+            }),
+        ),
+        (
+            "requests far ahead",
+            3 * 64,
+            Box::new(|i| Msg::PrePrepare(proposal(&w, 1, i, vec![order(&w, 0, 1_000 + i)]))),
+        ),
+    ];
+    for (what, most, make) in kinds {
+        let mut r = replica(&w, 3);
+        for i in 0..600 {
+            r.on_message(Dest::Replica(1), make(i), 1);
+        }
+        assert!(r.held() > 0, "{what}: nothing kept");
+        assert!(r.held() <= most, "{what}: {} kept", r.held());
+        assert!(r.excluded().is_empty(), "{what}");
+    }
+}
+
+/// Requests that were checked and never executed are forgotten two
+/// checkpoints later.
+#[test]
+fn checked_requests_are_forgotten_with_the_checkpoints() {
+    let w = world(4);
+    let mut r = replica(&w, 3);
+    for k in 0..8u64 {
+        for i in 1..=16 {
+            let seq = 16 * k + i;
+            let p = proposal(&w, 1, seq, vec![order(&w, 0, 1_000 + seq)]);
+            r.on_message(Dest::Replica(1), Msg::PrePrepare(p), 1);
+        }
+        let cert = [0, 1, 2]
+            .map(|i| CheckpointMsg::new(&w.keys[i as usize], 16 * (k + 1), [9; 32], i))
+            .to_vec();
+        r.on_message(Dest::Replica(0), Msg::Stable(cert), 2);
+        assert_eq!(r.stable_seq(), 16 * (k + 1));
+        assert_eq!(r.held(), 16, "after checkpoint {k}");
+    }
+}
+
+/// Of each replica only the latest view change is kept. One that went on
+/// to a later view must still count as having left this one, or the others
+/// would wait here for ever once a faulty replica is silent.
+#[test]
+fn a_replica_that_went_on_still_counts_as_having_left_the_view() {
+    let w = world(4);
+    let mut r = replica(&w, 3);
+    r.on_message(Dest::Replica(0), plain_view_change(&w, 0, 1), 1);
+    r.on_message(Dest::Replica(2), plain_view_change(&w, 2, 1), 1);
+    assert_eq!((r.view(), r.changing_view()), (1, true));
+    r.on_message(Dest::Replica(0), plain_view_change(&w, 0, 2), 2);
+    assert_eq!(r.view(), 1);
+    r.on_tick(10_000);
+    assert_eq!((r.view(), r.changing_view()), (2, true));
+}
+
+/// The network may deliver an earlier view change after a later one.
+#[test]
+fn a_late_view_change_does_not_replace_a_newer_one() {
+    let w = world(4);
+    let mut r = replica(&w, 3);
+    for (from, view) in [(0, 2), (0, 1), (2, 2)] {
+        r.on_message(Dest::Replica(from), plain_view_change(&w, from, view), 1);
+    }
+    assert_eq!((r.view(), r.changing_view()), (2, true));
+}
+
+/// A new view made from requests for different views would convict its
+/// correct primary.
+#[test]
+fn a_new_view_is_made_only_from_requests_for_it() {
+    let w = world(4);
+    let mut r = replica(&w, 1);
+    let mut given = |from, view| {
+        let out = r.on_message(Dest::Replica(from), plain_view_change(&w, from, view), 1);
+        out.iter()
+            .filter(|s| matches!(s.msg, Msg::NewView(_)))
+            .count()
+    };
+    assert_eq!(given(0, 1), 0);
+    assert_eq!(given(2, 2), 0, "two requests for view 1 and one for view 2");
+    assert_eq!(given(3, 1), 3);
+    assert_eq!((r.view(), r.changing_view()), (1, false));
+}
+
 #[test]
 fn only_a_replica_that_is_behind_is_sent_the_new_view() {
     let w = world(4);
