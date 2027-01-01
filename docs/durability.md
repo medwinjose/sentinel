@@ -117,7 +117,7 @@ together they cannot cross; a trade during the restore means corrupt input, and 
 
 ## How it is checked
 
-`cargo test -p sentinel-gateway --test durability` (20 tests). All file access goes through a
+`cargo test -p sentinel-gateway --test durability` (24 tests). All file access goes through a
 `Storage` trait with two implementations: files in a directory, and files in memory that record
 how many of their bytes are durable and can build the files a crash would leave.
 

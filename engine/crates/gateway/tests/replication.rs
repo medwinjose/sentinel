@@ -16,7 +16,9 @@ use sentinel_gateway::gateway::{Gateway, GatewayConfig};
 use sentinel_gateway::protocol::Request;
 use sentinel_gateway::replica_net::{serve, wait_until, ReplicaServer, TcpLink, ThreadLink};
 use sentinel_gateway::replication::*;
-use sentinel_gateway::snapshot::{decode_snapshot_bytes, recover, state_hash, DurableConfig};
+use sentinel_gateway::snapshot::{
+    decode_snapshot_bytes, encode_snapshot, recover, state_hash, DurableConfig,
+};
 use sentinel_gateway::storage::{MemStorage, Storage};
 use sentinel_gateway::wal::{Record, SyncPolicy};
 
@@ -802,6 +804,154 @@ fn a_crashed_replica_is_rebuilt_by_state_transfer_or_replay() {
             }
         }
     }
+}
+
+/// Numbered records of a workload.
+fn numbered(msgs: &[(u32, u64, Request)]) -> Vec<Record> {
+    msgs.iter()
+        .enumerate()
+        .map(|(i, (c, s, q))| Record {
+            seq: i as u64 + 1,
+            term: 0,
+            client: *c,
+            client_seq: *s,
+            request: Some(*q),
+        })
+        .collect()
+}
+
+#[test]
+fn a_rebuild_whose_source_goes_down_asks_another_replica() {
+    let mut m = monitor_with_flag();
+    let (a, _) = m.on_down(1);
+    assert_eq!(a, vec![Action::Send(2, ToReplica::StateRequest)]);
+    assert_eq!(m.status(3), Some(Status::Rebuilding));
+}
+
+#[test]
+fn a_report_from_before_a_crash_does_not_judge_the_restarted_replica() {
+    let mut m = Monitor::new([1, 2, 3]);
+    m.on_report(3, FromReplica::Hash { seq: 50, hash: 9 });
+    m.on_down(3);
+    m.on_up(3, Rejoin::Replay);
+    m.on_report(1, FromReplica::Hash { seq: 50, hash: 7 });
+    let (_, e) = m.on_report(2, FromReplica::Hash { seq: 50, hash: 7 });
+    assert_eq!(
+        e,
+        vec![Event::Agreed {
+            seq: 50,
+            hash: 7,
+            voters: 2
+        }]
+    );
+    assert_eq!(m.status(3), Some(Status::Rebuilding));
+}
+
+#[test]
+fn a_replay_ahead_of_the_vote_is_judged_when_the_checkpoint_is_decided() {
+    let mut m = Monitor::new([1, 2, 3]);
+    m.on_down(3);
+    m.on_up(3, Rejoin::Replay);
+    m.on_report(3, FromReplica::Hash { seq: 50, hash: 7 });
+    m.on_report(1, FromReplica::Hash { seq: 50, hash: 7 });
+    let (_, e) = m.on_report(2, FromReplica::Hash { seq: 50, hash: 7 });
+    assert!(
+        e.contains(&Event::Rebuilt {
+            replica: 3,
+            seq: 50
+        }),
+        "{e:?}"
+    );
+    assert_eq!(m.status(3), Some(Status::Live));
+}
+
+#[test]
+fn a_replayed_replica_does_not_vote_on_checkpoints_before_it_rejoined() {
+    let mut m = Monitor::new([1, 2, 3]);
+    m.on_down(3);
+    // Replica 2's report of checkpoint 50 was lost: it stays undecided.
+    m.on_report(1, FromReplica::Hash { seq: 50, hash: 7 });
+    m.on_report(1, FromReplica::Hash { seq: 100, hash: 8 });
+    m.on_report(2, FromReplica::Hash { seq: 100, hash: 8 });
+    m.on_up(3, Rejoin::Replay);
+    m.on_report(3, FromReplica::Hash { seq: 50, hash: 7 });
+    m.on_report(3, FromReplica::Hash { seq: 100, hash: 8 });
+    assert_eq!(m.status(3), Some(Status::Live));
+    let (_, e) = m.on_down(2);
+    assert!(
+        e.contains(&Event::Agreed {
+            seq: 50,
+            hash: 7,
+            voters: 1
+        }),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn a_gap_after_an_installed_state_is_asked_for_again() {
+    let msgs = workload(603, 20);
+    let recs = numbered(&msgs);
+    let (at_10, _) = reference(&msgs[..10]);
+    let mut r = Replica::new(gw_cfg(), 100);
+    r.on_frame(&ToReplica::Records(encode_records(&recs[..10])).encode());
+    let later = ToReplica::Records(encode_records(&recs[15..])).encode();
+    assert_eq!(r.on_frame(&later), vec![FromReplica::Need { from: 11 }]);
+    let state = encode_snapshot(10, &at_10.encode_state());
+    let out = r.on_frame(&ToReplica::Install(state).encode());
+    assert!(matches!(
+        out.as_slice(),
+        [FromReplica::Installed { seq: 10, .. }]
+    ));
+    assert_eq!(r.on_frame(&later), vec![FromReplica::Need { from: 11 }]);
+}
+
+#[test]
+fn the_log_is_sent_again_in_frames_of_a_bounded_number_of_records() {
+    let msgs = workload(604, RESEND_CHUNK + 10);
+    let mut s = sequencer(MemStorage::new());
+    let records = s.apply_batch(&msgs).unwrap();
+    assert_eq!(records.len(), RESEND_CHUNK + 10);
+    let frames = s.log_from(1).unwrap();
+    assert_eq!(
+        frames,
+        vec![
+            encode_records(&records[..RESEND_CHUNK]),
+            encode_records(&records[RESEND_CHUNK..])
+        ]
+    );
+}
+
+/// A link that cannot send and does not notice it when reading.
+struct DeafLink;
+
+impl ReplicaLink for DeafLink {
+    fn send(&mut self, _: Vec<u8>) -> io::Result<()> {
+        Err(io::Error::other("cannot send"))
+    }
+    fn try_recv(&mut self) -> io::Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn a_replica_that_cannot_be_sent_to_leaves_the_vote() {
+    let msgs = workload(605, K as usize);
+    let mut links = inline_links(2, &[]);
+    links.insert(3, Box::new(DeafLink));
+    let mut c = Cluster::new(sequencer(MemStorage::new()), links);
+    c.submit(&msgs).unwrap();
+    assert_eq!(c.monitor.status(3), Some(Status::Down));
+    c.pump();
+    let votes: Vec<_> = agreed(&c.events).iter().map(|(s, _, v)| (*s, *v)).collect();
+    assert_eq!(votes, vec![(K, 2)]);
+}
+
+#[test]
+fn a_crash_is_reported() {
+    let mut c = Cluster::new(sequencer(MemStorage::new()), inline_links(3, &[]));
+    c.crash(2);
+    assert_eq!(c.events, vec![Event::Down { replica: 2 }]);
 }
 
 // ------------------------------------------------- write-ahead rule

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- 21 tests of the exchange, and five existing ones extended, for rules that no test covered. Among them: a
+  node of the replicated exchange starts with its risk limits, a rebuild asks another replica when its source
+  goes down, votes of an excluded replica are not counted, and damaged or foreign log files are refused.
+  The code was correct.
 - A TLA+ specification of the ordering that tolerates lying replicas (`spec/Byzantine.tla`): agreement,
   votes that are never contradicted, also after a restart, and no proof against a correct replica,
   checked on small models with one liar; 17 planted bugs are reported. Two of the larger models did not

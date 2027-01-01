@@ -72,14 +72,16 @@ and the index where the log starts are kept in one file written atomically.
 ## How it is checked
 
 `engine/crates/gateway/tests/consensus.rs`, run by `cargo test -p sentinel-gateway --test consensus`
-from `engine/`, holds 32 tests: one vote per term kept across a restart; no vote for a log that is
+from `engine/`, holds 35 tests: one vote per term kept across a restart; no vote for a log that is
 less up to date; messages of an older term refused; a late copy of an append that does not remove
 later records; a commit only with a majority of five; no commit of an earlier term's record by
 counting the nodes that hold it; a follower that commits only records it has matched with the
 leader; a leader that loses its leadership, rolls back and sends nothing uncommitted; redirection
 to the leader; message encoding and damaged messages; clusters of 1, 3 and 5 nodes without faults;
 seeded runs with faults; exact replay from a seed; every sync policy; a node that restarts after a
-crash at every point of 60 records with snapshots and compaction; and the timer's sync interval.
+crash at every point of 60 records with snapshots and compaction; the timer's sync interval; a candidate that
+is behind and does not put off an election; no committed record asked for again; and a leader that stops
+when it meets another leader of its term.
 Ten of them cover the disk threads: a follower that does not acknowledge, and a leader that does not
 commit, before the sync is done; one sync at a time, covering only what was written when it was
 issued; reports about replaced records ignored; a log compacted only when its snapshot is written

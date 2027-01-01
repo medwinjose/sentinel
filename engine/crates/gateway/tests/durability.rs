@@ -789,6 +789,70 @@ fn a_reset_log_starts_at_the_number_given() {
 }
 
 #[test]
+fn only_files_with_a_whole_segment_name_belong_to_the_log() {
+    let (msgs, mut s) = written_log(14, 20, 1 << 20);
+    for name in [
+        "wal-1.log",
+        "wal-21.log",
+        "wal-+0000000000000000021.log",
+        "wal-.log",
+    ] {
+        s.put(name, b"not a segment".to_vec());
+    }
+    let (gw, report) = recover_mem(s).unwrap();
+    assert_eq!(report.last_seq, 20);
+    assert_eq!(gw.encode_state(), reference(&msgs, 20).encode_state());
+}
+
+/// A file that ends right after a record's header was cut there; a header
+/// that is whole and wrong was damaged.
+#[test]
+fn a_damaged_header_at_the_very_end_is_an_error() {
+    let (_, full) = written_log(15, 20, 1 << 20);
+    let name = segments(&full)[0].clone();
+    let whole = full.get(&name).unwrap().to_vec();
+    let last = records(&full).len() - 1;
+    // Where the last record starts: walk the records.
+    let mut at = SEG_HEADER;
+    for _ in 0..last {
+        at += REC_HEADER + u32::from_le_bytes(whole[at..at + 4].try_into().unwrap()) as usize;
+    }
+    let mut cut = full.clone();
+    cut.put(&name, whole[..at + REC_HEADER].to_vec());
+    assert_eq!(recover_mem(cut).unwrap().1.last_seq, last as u64);
+    let mut damaged = whole[..at + REC_HEADER].to_vec();
+    damaged[at + 4] ^= 1;
+    let mut s = full.clone();
+    s.put(&name, damaged);
+    assert!(matches!(recover_mem(s), Err(WalError::Corrupt { .. })));
+}
+
+/// Whatever the policy, a full segment is synced before the next one starts,
+/// and the log knows that its records are durable.
+#[test]
+fn a_full_segment_is_known_to_be_durable() {
+    let (_, wal) = termed_log(34, 120, 1_024);
+    let names = segments(wal.storage());
+    assert!(names.len() >= 3);
+    let first: u64 = names.last().unwrap()[4..24].parse().unwrap();
+    assert_eq!(wal.durable_seq(), first - 1);
+    let crashed = wal.storage().crash(|_, _| 0);
+    assert_eq!(records(&crashed).len() as u64, first - 1);
+}
+
+/// After a cut the log goes on in the segment that was cut.
+#[test]
+fn a_cut_segment_is_filled_further() {
+    let (_, mut wal) = termed_log(35, 120, 1_024);
+    let names = segments(wal.storage());
+    let start: u64 = names[1][4..24].parse().unwrap();
+    wal.truncate_after(start).unwrap();
+    wal.append_record(&Record::noop(start + 1, 9)).unwrap();
+    wal.commit().unwrap();
+    assert_eq!(segments(wal.storage()), names[..2]);
+}
+
+#[test]
 fn a_record_with_the_wrong_number_is_not_appended() {
     let (all, mut wal) = termed_log(33, 10, 1_024);
     assert!(wal.append_record(&Record::noop(10, 3)).is_err());

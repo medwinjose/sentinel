@@ -158,7 +158,7 @@ Pages: [standard market](docs/confirmatory.md) · [informative depth](docs/infor
 
 ## Engineering
 
-- **Tests:** **598** Rust and **558** Python tests: unit, property-based, differential against a separate
+- **Tests:** **619** Rust and **558** Python tests: unit, property-based, differential against a separate
   reference book, crash and network fault injection, and fixed-seed fingerprints.
 - **Formal methods:** TLA+ specifications of the order book, the replicated sequencer, the ordering that
   tolerates lying replicas and the divergence check; Kani proofs of the book's queues.

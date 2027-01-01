@@ -303,6 +303,23 @@ fn a_state_with_wrong_used_ids_is_refused() {
     assert_eq!(decode(&s), unused);
 }
 
+/// Two lists for one client: only the last would count.
+#[test]
+fn a_state_that_names_a_client_twice_is_refused() {
+    let mut g = Gateway::new(GatewayConfig::default(), Exchange::new());
+    g.apply_logged(1, 1, super_order(5)).unwrap();
+    g.apply_logged(2, 1, super_order(5)).unwrap();
+    let mut s = g.encode_state();
+    // Counters, two orders, the number of clients, client 1 with one id.
+    let second = 32 + 45 * 2 + 8 + (4 + 8 + 8 + 8);
+    assert_eq!(s[second..second + 4], 2u32.to_le_bytes());
+    s[second] = 1;
+    assert_eq!(
+        Gateway::decode_state(GatewayConfig::default(), &s).map(drop),
+        Err("clients of used ids not in ascending order")
+    );
+}
+
 fn super_order(id: u64) -> Request {
     order(id, SIDE_BID, 100, 1)
 }

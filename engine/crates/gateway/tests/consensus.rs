@@ -507,6 +507,75 @@ fn a_follower_commits_only_records_it_has_matched_with_the_leader() {
 }
 
 #[test]
+fn a_follower_never_asks_again_for_a_committed_record() {
+    let mut n = node(1, 3);
+    let append = |term, prev_index, prev_term, commit, entries| Msg::Append {
+        term,
+        prev_index,
+        prev_term,
+        commit,
+        entries,
+    };
+    let three = (1..=3).map(|i| Record::noop(i, 1)).collect();
+    n.on_message(2, append(1, 0, 0, 1, three), 1);
+    // Records 2 and 3 are of the conflicting term and not committed.
+    let a = n.on_message(3, append(3, 3, 2, 1, vec![]), 2);
+    let asked: Vec<_> = a
+        .iter()
+        .filter_map(|x| match x {
+            Action::Send(
+                3,
+                Msg::AppendReply {
+                    ok: false, index, ..
+                },
+            ) => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, vec![2]);
+}
+
+#[test]
+fn a_candidate_that_is_behind_does_not_put_off_a_followers_election() {
+    let follower = || {
+        let mut n = node(1, 3);
+        n.on_message(2, append(1, (0, 0), vec![Record::noop(1, 1)]), 1);
+        n
+    };
+    let mut n = follower();
+    let due = (2..1_000)
+        .find(|t| {
+            n.on_tick(*t);
+            n.role() == Role::Candidate
+        })
+        .unwrap();
+    let mut n = follower();
+    let vote = Msg::Vote {
+        term: 2,
+        last_index: 0,
+        last_term: 0,
+    };
+    let a = n.on_message(3, vote, due - 1);
+    assert!(!a
+        .iter()
+        .any(|x| matches!(x, Action::Send(_, Msg::VoteReply { granted: true, .. }))));
+    assert_eq!(n.term(), 2);
+    n.on_tick(due);
+    assert_eq!(n.role(), Role::Candidate);
+}
+
+#[test]
+fn a_leader_that_meets_another_of_its_term_stops() {
+    let mut n = node(1, 3);
+    n.on_tick(1_000);
+    let (term, granted) = (n.term(), true);
+    n.on_message(2, Msg::VoteReply { term, granted }, 1_000);
+    assert_eq!(n.role(), Role::Leader);
+    n.on_message(3, append(term, (0, 0), vec![]), 1_001);
+    assert!(n.failure().unwrap().contains("two leaders"));
+}
+
+#[test]
 fn a_follower_redirects_a_client_to_the_leader() {
     let mut net = Net::new(3);
     net.elect(1);
@@ -587,6 +656,19 @@ fn the_timer_syncs_unsynced_records_at_most_once_per_interval() {
     assert_eq!(n.durable_index(), 0);
     assert_eq!(acks(&n.on_tick(10)), 1, "synced and acknowledged");
     assert_eq!(n.durable_index(), 1);
+    // The next interval counts from that sync.
+    let second = Msg::Append {
+        term: 1,
+        prev_index: 1,
+        prev_term: 1,
+        commit: 0,
+        entries: vec![Record::noop(2, 1)],
+    };
+    n.on_message(2, second, 12);
+    n.on_tick(19);
+    assert_eq!(n.durable_index(), 1, "second interval not over");
+    n.on_tick(20);
+    assert_eq!(n.durable_index(), 2);
 }
 
 #[test]
@@ -1228,6 +1310,9 @@ fn a_snapshot_that_cannot_be_written_stops_the_node() {
     n.on_snapshot_written(&job, Err("disk".into()), 9);
     assert!(n.failure().unwrap().contains("disk"));
     assert_eq!(n.base_index(), 0);
+    // The first reason is kept.
+    n.on_compact_failed("later");
+    assert!(n.failure().unwrap().contains("disk"));
 }
 
 #[test]
@@ -1349,4 +1434,12 @@ fn a_log_waits_for_a_live_follower_that_is_behind() {
     go(&mut n, silent_after + 50, &|_| None);
     let kept = n.last_index() - n.base_index();
     assert!(n.base_index() > base && kept < 40, "{kept} kept for nobody");
+    // Follower 3 answers again with records the leader no longer holds: it
+    // is sent the state once, not once for every answer.
+    let sent = n.stats().installs_sent;
+    for now in [10_000, 10_001] {
+        let (ok, index) = (true, 1);
+        n.on_message(3, Msg::AppendReply { term, ok, index }, now);
+    }
+    assert_eq!(n.stats().installs_sent, sent + 1);
 }

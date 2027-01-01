@@ -417,7 +417,13 @@ fn a_view_change_holds_only_certificates_that_prove_what_they_say() {
         vc.prepared.push(c);
     });
     refused("a certificate of the view asked for", &|vc| {
-        vc.prepared = view_change(&w, 3, &proposal(&w, 1, 1, vec![])).prepared;
+        let p = proposal(&w, 1, 1, vec![]);
+        let prepares = vec![prepare(2, &p), prepare(3, &p)];
+        vc.prepared = vec![PreparedCert {
+            header: p.header,
+            batch: p.batch,
+            prepares,
+        }];
     });
 }
 
@@ -502,6 +508,29 @@ fn a_primary_signs_one_new_view_for_a_view_also_after_a_restart() {
         ask(&mut again, from, 11 + t as u64);
     }
     assert!(signed.iter().all(|nv| *nv == signed[0]), "two new views");
+}
+
+/// A backup that restarts after it accepted a batch counts its own vote for
+/// it, as it did before, and can send that vote again.
+#[test]
+fn a_backup_still_has_its_vote_after_a_restart() {
+    let w = world(4);
+    let p = proposal(&w, 0, 1, vec![order(&w, 0, 1)]);
+    let mut cfg = ReplicaConfig::new(3, w.verifier.clone());
+    cfg.durable = true;
+    let mut r = Replica::new(cfg.clone(), w.keys[3].clone());
+    r.on_message(Dest::Replica(0), Msg::PrePrepare(p.clone()), 1);
+    let before: Vec<Vote> = r.votes().copied().collect();
+    assert_eq!(before.len(), 1);
+    let memory = Memory {
+        stable: None,
+        kept: r.take_kept(),
+    };
+    let mut again = Replica::restore(cfg, w.keys[3].clone(), memory, 2).unwrap();
+    assert_eq!(again.votes().copied().collect::<Vec<_>>(), before);
+    let other = Vote::new(&w.keys[2], Phase::Prepare, &p.header, 2);
+    let out = again.on_message(Dest::Replica(2), Msg::Vote(other), 3);
+    assert_eq!(votes_sent(&out, Phase::Commit), 3, "its own and one more");
 }
 
 /// A primary can start a view below its own checkpoint, and restart from files
@@ -672,6 +701,77 @@ fn equivocation_seen_through_a_prepare_convicts_the_primary() {
     ));
 }
 
+#[test]
+fn a_vote_of_an_excluded_replica_is_not_counted() {
+    let w = world(4);
+    let mut r = replica(&w, 3);
+    let two = [[1; 32], [2; 32]].map(|d| Header::new(&w.keys[1], 1, 5, d));
+    let proof = Proof::ConflictingHeaders(two[0], two[1]);
+    r.on_message(Dest::Replica(2), Msg::Proof(Box::new(proof)), 1);
+    assert!(r.excluded().contains_key(&1));
+    let p = proposal(&w, 0, 1, vec![order(&w, 0, 1)]);
+    r.on_message(Dest::Replica(0), Msg::PrePrepare(p.clone()), 2);
+    for (from, sent) in [(1, 0), (2, 3)] {
+        let v = Vote::new(&w.keys[from as usize], Phase::Prepare, &p.header, from);
+        let out = r.on_message(Dest::Replica(from), Msg::Vote(v), 3);
+        assert_eq!(votes_sent(&out, Phase::Commit), sent, "vote of {from}");
+    }
+}
+
+#[test]
+fn a_vote_too_far_ahead_is_not_kept() {
+    let w = world(4);
+    let mut r = replica(&w, 3);
+    let far = ReplicaConfig::new(3, w.verifier.clone()).window + 1;
+    let p = proposal(&w, 0, far, vec![order(&w, 0, 1)]);
+    let v = Vote::new(&w.keys[2], Phase::Prepare, &p.header, 2);
+    r.on_message(Dest::Replica(2), Msg::Vote(v), 1);
+    // The window moves over it: the vote has to come again to count.
+    let cert = [0, 1, 2]
+        .map(|i| CheckpointMsg::new(&w.keys[i as usize], 16, [9; 32], i))
+        .to_vec();
+    r.on_message(Dest::Replica(0), Msg::Stable(cert), 2);
+    assert_eq!(r.stable_seq(), 16);
+    let out = r.on_message(Dest::Replica(0), Msg::PrePrepare(p), 3);
+    assert_eq!(votes_sent(&out, Phase::Prepare), 3);
+    assert_eq!(votes_sent(&out, Phase::Commit), 0);
+    let out = r.on_message(Dest::Replica(2), Msg::Vote(v), 4);
+    assert_eq!(votes_sent(&out, Phase::Commit), 3);
+}
+
+#[test]
+fn only_a_replica_that_is_behind_is_sent_the_new_view() {
+    let w = world(4);
+    let p = proposal(&w, 0, 1, vec![order(&w, 0, 1)]);
+    let vcs = [0, 2, 3].iter().map(|&i| view_change(&w, i, &p)).collect();
+    let nv = new_view(&w, vcs, vec![proposal(&w, 1, 1, p.batch.clone())]);
+    let mut r = replica(&w, 3);
+    r.on_message(Dest::Replica(1), Msg::NewView(Box::new(nv)), 1);
+    assert_eq!((r.view(), r.changing_view()), (1, false));
+    let given = |out: &[Send]| {
+        out.iter()
+            .filter(|s| matches!(s.msg, Msg::NewView(_)))
+            .count()
+    };
+    for (view, want) in [(1, 0), (0, 1)] {
+        let mut s = Status {
+            replica: 0,
+            view,
+            changing: false,
+            last_exec: 0,
+            stable_seq: 0,
+            excluded: 0,
+            sig: [0; 64],
+        };
+        s.sign(&w.keys[0]);
+        let out = r.on_message(Dest::Replica(0), Msg::Status(s), 2);
+        assert_eq!(given(&out), want, "status of view {view}");
+    }
+    // It still asks for the view that has begun.
+    let late = Msg::ViewChange(Box::new(view_change(&w, 0, &p)));
+    assert_eq!(given(&r.on_message(Dest::Replica(0), late, 3)), 1);
+}
+
 /// A replica that learns of a stable checkpoint above what it executed
 /// fetches the state and installs it only if its digest matches, the reply
 /// table included.
@@ -835,5 +935,6 @@ fn a_silent_primary_is_replaced_by_a_view_change() {
     let r = run(short(2, 4, Behaviour::Silent).quiet(5));
     assert!(r.passed(), "{:?}", r.violations);
     assert!(r.max_view >= 1);
+    assert!(r.first_view_change_ms.is_some());
     assert!(r.all_new_view_ms.is_some());
 }

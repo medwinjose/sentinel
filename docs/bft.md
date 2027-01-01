@@ -145,7 +145,7 @@ replica receives both.
 
 ## How it is checked
 
-`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 26
+`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 30
 tests: signatures that break when any signed field changes; each kind of proof accepted when it
 is valid and refused when it is not (two headers for two different slots, a quorum of only f + 1
 checkpoints, a quorum that repeats one replica or contains the accused, a vote whose embedded
@@ -153,7 +153,9 @@ signature holds); a new view refused when a proposal is altered, added or missin
 has fewer than 2f + 1 view changes; a replica that executes only with commits of 2f + 1 distinct
 replicas, counts no vote with a bad signature or one signed with another replica's key, refuses
 to prepare a batch with a forged client request and convicts its primary, and convicts a primary
-whose two headers it sees through a backup's prepare; a state transfer that installs only the
+whose two headers it sees through a backup's prepare; no vote counted of an excluded replica or outside
+the window; a backup that still has its vote after a restart; the new view sent only to a replica that is
+behind; a state transfer that installs only the
 state whose hash, reply table included, matches the stable checkpoint; and short simulations of
 every faulty behaviour with 4 replicas, two of them with 7, exact replay from a seed, and a view
 change that replaces a silent primary. Five came from planting the bugs of the

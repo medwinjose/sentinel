@@ -210,3 +210,21 @@ fn seeded_crashes_recover_positions_kills_and_rate_windows() {
     }
     assert_eq!(checked, 180);
 }
+
+/// A node of the replicated exchange, and a gateway that finds a log and no
+/// snapshot, begin with an empty machine: it must have the limits as well.
+#[test]
+fn an_empty_gateway_starts_with_the_limits_it_is_given() {
+    let too_large = Request::NewOrder {
+        cl_ord_id: 1,
+        side: SIDE_BID,
+        price: 100,
+        quantity: gateway_config().risk.max_order_quantity + 1,
+    };
+    let mut gw = Gateway::start(gateway_config());
+    connect_all(&mut gw);
+    deliver(&mut gw, &[(1, 1, too_large)]);
+    assert_eq!(gw.exchange().book().best_bid(), None);
+    let same = reference(&[(1, 1, too_large)], 1);
+    assert_eq!(gw.encode_state(), same.encode_state());
+}
