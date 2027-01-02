@@ -494,6 +494,9 @@ All notable changes to this project are documented here. The format follows
   price; its own profit is outside the threat model.
 
 ### Fixed
+- The Byzantine-tolerant ordering accepted a state whose table of replies was out of order or held an entry
+  twice, so one state had several encodings. No replica could be misled by it, because a state is
+  installed only under a digest that 2f + 1 replicas signed. Found by fuzzing.
 - A lying replica of the Byzantine-tolerant ordering could fill the memory of the others with messages
   it signed correctly: headers and votes of any view or sequence number, view changes for any view, and
   requests far ahead. Each is limited now. Agreement was not affected.

@@ -3,7 +3,7 @@
 What each part of SENTINEL is checked with and what each check found. "Planted bugs" are faults
 put into the code or a specification on purpose, one at a time, to see whether a test fails.
 
-- **Tests.** 624 Rust tests (one of them for Windows only, and two longer checks run by name) and
+- **Tests.** 625 Rust tests (one of them for Windows only, and two longer checks run by name) and
   558 Python tests pass. The Rust tests are unit, property-based and differential tests of the
   order book, unit tests of the agents with hand-computed quotes and fills, simulation tests of
   mechanics and counts, the tests of the exchange described below, and three fixed-seed fingerprint
@@ -232,7 +232,7 @@ put into the code or a specification on purpose, one at a time, to see whether a
 - **Hostile input.** Eight coverage-guided fuzz targets drive the message decoders, the gateway's
   sessions, the feed client, log recovery, the state decoder, the replication and consensus frames,
   the Byzantine-fault-tolerant replica with its files and the metrics endpoint, and check properties besides not crashing. On the code as it was
-  they found four overflows and a decoder that accepted states no gateway writes, each fixed and
+  they found four overflows and two decoders that accepted states in a form that nothing writes, each fixed and
   given an ordinary test; afterwards each ran for an hour without a failure. Tests over loopback TCP check that a client that floods
   or never reads its reports holds up nobody else. Each of 22 bugs planted for the targets was
   found, 6 of them only after the target was improved, and each of 43 in the parsers' limits, the

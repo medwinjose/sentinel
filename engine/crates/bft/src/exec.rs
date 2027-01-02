@@ -135,11 +135,14 @@ impl Executor {
         if !d.0.is_empty() {
             return None;
         }
-        Some(Self {
+        let state = Self {
             gw,
             replies,
             keep: keep.max(1),
-        })
+        };
+        // One state has one encoding: a table out of order or with an entry
+        // twice would read as the same state under another digest.
+        (state.state_bytes() == bytes).then_some(state)
     }
 }
 

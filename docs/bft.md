@@ -151,7 +151,7 @@ replica receives both.
 
 ## How it is checked
 
-`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 35
+`engine/crates/bft/tests/bft.rs`, run by `cargo test -p sentinel-bft` from `engine/`, holds 36
 tests: signatures that break when any signed field changes; each kind of proof accepted when it
 is valid and refused when it is not (two headers for two different slots, a quorum of only f + 1
 checkpoints, a quorum that repeats one replica or contains the accused, a vote whose embedded

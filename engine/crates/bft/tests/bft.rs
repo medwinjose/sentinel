@@ -965,6 +965,27 @@ fn the_state_encoding_round_trips() {
 
 // ------------------------------------------------------------------ simulations
 
+#[test]
+fn a_state_has_one_encoding_only() {
+    let w = world(4);
+    let mut e = Executor::new(4);
+    for client in 0..2 {
+        e.apply(&order(&w, client, 1), false);
+    }
+    let bytes = e.state_bytes();
+    assert!(Executor::from_state_bytes(&bytes, 4).is_some());
+    // The reply table, a count and two entries of one size, follows the
+    // gateway's state.
+    let gateway = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+    let (head, table) = bytes.split_at(8 + gateway + 8);
+    let (first, second) = table.split_at(table.len() / 2);
+    assert_eq!((first[0], second[0]), (0, 1), "the clients' numbers");
+    let swapped = [head, second, first].concat();
+    assert!(Executor::from_state_bytes(&swapped, 4).is_none());
+    let twice = [head, first, first].concat();
+    assert!(Executor::from_state_bytes(&twice, 4).is_none());
+}
+
 fn short(seed: u64, n: u32, b: Behaviour) -> SimConfig {
     let mut cfg = SimConfig::new(seed, n, b);
     cfg.clients = 3;

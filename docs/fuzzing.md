@@ -44,6 +44,7 @@ A fifth defect needed a longer run. Some of the rest came from reading the code 
 | `replica` | The same in a replica that installs a state under that number | Refused, as are consensus messages with that number |
 | `state` | A state with its resting orders out of priority order was accepted, so one state had two encodings, and with them two hashes in the check between replicas | A state must encode to the bytes it came from; counters and positions have a limit, and no order may be newer than the state |
 | `log_files` and `replica`, in the long campaign | The risk check added the best bid and ask in 64 bits. Any client could overflow it with a bid and an ask above about 4.6 × 10¹⁸ ticks and one more order: a debug build stopped, a release build compared the price collar with a wrong midpoint | Added in 128 bits |
+| `ordering`, in a later campaign | A state of the Byzantine-tolerant ordering was accepted with its table of replies out of order or with an entry twice, so one state had several encodings. No replica could be misled by it: a state is installed only under a digest that 2f + 1 replicas signed | A state must encode to the bytes it came from |
 | Reading, before the run | A feed client held messages ahead of a gap, unfinished snapshots and recovery times without a limit | 10,000 messages, 8 snapshots with 1,000,000 levels between them (a book with more levels cannot be taken over by snapshot), 65,536 times |
 | Reading, before the run | The queue in front of the core had no limit | 64 pieces of at most 4 KiB per connection |
 | Reading, after it | The core wrote to clients itself. A client that never read its reports stopped a cluster's leader for good, and a single gateway for up to a second at a time | One writer thread per client (below) |
@@ -111,6 +112,10 @@ None failed. `ordering` was written later, with the network version of the order
 executed nothing, so the code for replicas that lag behind was out of reach. Extended by a replica with
 a history it found all four, the slowest after 52 seconds. The figures above are those of its present
 form, with a second replica that remembers signatures.
+
+A later campaign of `ordering` found the second encoding of a state after about 13.5 million runs, more than
+the hour in the table had made. On the corrected code it ran again for 61 minutes, without the
+address sanitizer and so faster: 35,200,228 runs, none failed.
 
 Of the functions of the parsing modules that the first seven targets' programs contain, the kept
 inputs reach all but the ones that print values for debugging and, in the targets without
