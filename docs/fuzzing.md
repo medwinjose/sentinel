@@ -113,9 +113,9 @@ executed nothing, so the code for replicas that lag behind was out of reach. Ext
 a history it found all four, the slowest after 52 seconds. The figures above are those of its present
 form, with a second replica that remembers signatures.
 
-A later campaign of `ordering` found the second encoding of a state after about 13.5 million runs, more than
-the hour in the table had made. On the corrected code it ran again for 61 minutes, without the
-address sanitizer and so faster: 35,200,228 runs, none failed.
+A later campaign of `ordering`, built without the address sanitizer, found the second encoding of a
+state after about 13.5 million runs, more than the hour in the table had made. On the corrected code
+it ran again for 61 minutes, built the same way: 35,200,228 runs, none failed.
 
 Of the functions of the parsing modules that the first seven targets' programs contain, the kept
 inputs reach all but the ones that print values for debugging and, in the targets without
